@@ -7,7 +7,7 @@ import { resolveConfig, resolveImageConfig } from "../config/config.mjs";
 import { generateImage, inspectImage } from "../features/image.mjs";
 import { failureText } from "../llm/index.mjs";
 import { loadArgs } from "../config/settings.mjs";
-import { readState, recordTest } from "../core/state.mjs";
+import { readState, recordImageTest, recordTest } from "../core/state.mjs";
 import { testModel } from "../models/test-model.mjs";
 import { WAIT, plain, balanceDetails, editorArgs, imageConnectionId, ApiError } from "./api-common.mjs";
 import { draftArgs } from "./save.mjs";
@@ -57,7 +57,7 @@ export async function draw({ values, prompt, editingProvider }) {
 		result = { ok: false, error: failureText(error, ...requestSecrets(image)) };
 	}
 	const ms = Date.now() - started;
-	if (editingProvider !== undefined) recordTest({ kind: "image", ok: result.ok, ms, provider: image.provider, connectionId: imageConnectionId(image, args.Policy) });
+	recordImageTest(imageConnectionId(image, args.Policy), result.ok, editingProvider);
 	return { ...result, label: image.label, model: image.model, ms };
 }
 

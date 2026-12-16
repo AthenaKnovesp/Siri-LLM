@@ -52,20 +52,20 @@ export const imageRejected = error => error instanceof UpstreamError && [400, 41
  */
 export const failureText = (error, ...secrets) => safeError(error?.message ?? error, ...secrets);
 
-/** 只传递可识别的参数名，其他上游字段不带入错误对象。 */
-export function errorDetails(body, secrets) {
+/** 错误码仅用于分类，错误对象只携带脱敏说明和可识别的参数名。 */
+function errorDetails(body, secrets) {
 	let message = body.trim();
-	let param;
+	let code, param;
 	try {
 		const json = JSON.parse(body);
 		const error = json?.error ?? json?.message ?? json?.detail ?? json;
+		code = error?.code ?? json?.code;
 		message = typeof error === "string" ? error : error?.message ?? error?.code ?? "";
 		// 有些上游只在 param 里说明被拒绝的字段，message 仅写「Invalid value」。
 		const field = error?.param;
 		if (typeof field === "string" && field) {
 			param = /^(?:reasoning_effort|reasoning|reasoning\.effort|thinking|thinking\.type|output_config\.effort|service_tier|speed|tools|functions)$/.test(field) ? field : "other";
 			if (param !== "other") {
-				const code = error.code;
 				if (typeof code === "string" && /^(?:unsupported|invalid|unknown|unrecognized)_(?:parameter|value)$/.test(code) && !String(message).includes(code)) message = code + "：" + message;
 				if (!String(message).includes(param)) message = param + "：" + message;
 			}
@@ -73,7 +73,17 @@ export function errorDetails(body, secrets) {
 	} catch {
 		// 中转站可能返回纯文本，和 JSON 里的报错一起脱敏。
 	}
-	return { param, message: safeError(message, ...secrets).replace(/\s+/g, " ").slice(0, 200) || "（没有内容）" };
+	return { code, param, message: safeError(message, ...secrets).replace(/\s+/g, " ").slice(0, 200) || "（没有内容）" };
+}
+
+/** 对话、绘图和目录共用。429 也可能是额度或消费上限，不能只凭状态码判断。 */
+export function responseError(status, body, secrets) {
+	let { code, message, param } = errorDetails(body, secrets);
+	if (status === 429 && (code === "credit_balance_exhausted" || /^(?:you have )?no credits remaining\b/i.test(message))) message = "API 账户余额不足，请充值后重试。";
+	else if ([403, 429].includes(status) && /concurren|\u5e76\u53d1/i.test(message)) message += "（并发受限，请等待当前请求结束）";
+	else if ([402, 403, 429].includes(status) && /quota|balance|credits|\u989d\u5ea6|\u4f59\u989d/i.test(message)) message += "（请检查可用额度）";
+	else if (status === 429 && (code === "rate_limit_exceeded" || /rate[ _-]limit|too many requests/i.test(message))) message += "（请求频率受限）";
+	return new UpstreamError(`上游返回 ${status}：${message}`, status, param);
 }
 
 /** 从错误响应体里提取脱敏后的错误信息（最多 200 字）。 */

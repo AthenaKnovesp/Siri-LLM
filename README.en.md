@@ -76,13 +76,13 @@ You can save several named profiles for the same provider. Each profile has its 
 
 Only profiles that pass the connection test appear in Task assignments. You can assign separate profiles to chat, image generation, writing, and vision. New profiles use provider or template defaults. The panel has no editor for extra request headers or request bodies. Image generation is off by default. Before enabling it, check that your provider supports the [default image model](docs/USAGE.md#画图).
 
-The model picker defaults to **每系最新** (Latest in each family). Switch to **全部** (All) to find older versions. Icons indicate vision, reasoning, tools, faster responses, and image generation. The panel uses provider declarations first and fills gaps with local model information. Icons don’t confirm account access. Tap **刷新模型** (Refresh models) to update the cache for the current account and endpoint.
+By default, **每系最新** (Latest in each family) marks the latest models with dashed outlines. Older versions remain visible and selectable. Switch to **全部** (All) to hide the outlines. Icons indicate vision, reasoning, tools, faster responses, and image generation. The panel uses provider declarations first and fills gaps with local model information. Icons don’t confirm account access. Tap **刷新模型** (Refresh models) to update the cache for the current account and endpoint.
 
 To use `gpt-image-2`, add a separate GPT profile, select the model, and tap **测试绘图** (Test image generation). **This generates a real image and may incur charges.** After it passes, tap **完成** (Done), select the profile under **任务分配 → 绘图** (Task assignments → Image generation), and save. Keep a text model with tool support assigned to chat.
 
 **Test connection** requires a visible answer that finishes normally. Empty replies, reasoning alone, truncated replies, and interrupted streams fail the test. Renaming a profile preserves its test result. Changing the key, endpoint, model, reasoning effort, or speed requires a new test.
 
-In Task assignments, tap **测试** (Test) beside a task to check it individually. The chat test checks image tool calls and conversation history in sequence without generating an image. When chat is off, both **Overview → Test connection** and **一键测试** (Run all tests) skip chat and image generation. **When chat is on and an image model is assigned, testing image generation individually or as part of a batch generates a real image and may incur extra charges.**
+The image generation selector shows the model that will generate the image. Overview tracks chat and image tests separately, even when they share a profile. In Task assignments, tap **测试** (Test) beside a task to check it individually. The chat test checks image tool calls and conversation history in sequence without generating an image. When chat is off, both **Overview → Test connection** and **一键测试** (Run all tests) skip chat and image generation. **When chat is on and an image model is assigned, testing image generation individually or as part of a batch generates a real image and may incur extra charges.**
 
 | Test | Model | Passing result |
 | --- | --- | --- |

@@ -15,7 +15,7 @@ import { EFFORTS, SPEEDS, TASKS } from "../models/modes.mjs";
 import { describeEntry, describeTest } from "../panel/panel.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../config/providers.mjs";
 import { settingsSnapshot } from "../config/settings.mjs";
-import { passedConnections, readState } from "../core/state.mjs";
+import { passedConnections, readImageTests, readState } from "../core/state.mjs";
 import { matchingTest } from "../models/test-model.mjs";
 import { DEFAULT_VISION_PROMPT } from "../features/vision.mjs";
 import { plain, balanceDetails, modeTarget, providerConfig, providerIds, imageConnectionId } from "./api-common.mjs";
@@ -43,7 +43,7 @@ function describeLastAccount(record) {
  * 把配置的结果整理成给前端看的一小段（不含密钥）。
  * @param {object} cfg resolveConfig 的结果
  * @param {object|null} image resolveImageConfig 的结果（对话配置不完整时 cfg 里没有它，所以单独传）
- * @returns {{ok:boolean,error?:string,label?:string,model?:string,image:null|{ok:boolean,label?:string,model?:string,error?:string}}} 概况
+ * @returns {{ok:boolean,error?:string,label?:string,model?:string,image:null|{ok:boolean,label?:string,model?:string,error?:string,testOk?:boolean}}} 概况
  */
 function summarize(cfg, image) {
 	return {
@@ -96,14 +96,18 @@ function matchesConnection(cfg, saved) {
 }
 
 /** 只把仍然匹配的配置编号发给面板，指纹留在本机。 */
-export function testedProviders(args, state, connections = passedConnections(state)) {
+export function testedProviders(args, state, connections = passedConnections(state), draws = readImageTests(state)) {
 	return providerIds(args).filter(id => {
 		const saved = connections.find(entry => entry.provider === id);
-		if (!saved) return false;
+		if (!saved && !draws.some(entry => entry.provider === id)) return false;
 		const cfg = providerConfig(args, id);
-		if (cfg.imageOnly !== "provider") return matchesConnection(cfg, saved);
+		if (cfg.imageOnly !== "provider") return saved && matchesConnection(cfg, saved);
 		const image = resolveImageConfig({ ...args, ImageProvider: id });
-		return image.ok && saved.id === imageConnectionId(image, args.Policy);
+		if (!image.ok) return false;
+		const fingerprint = imageConnectionId(image, args.Policy);
+		const result = draws.find(entry => entry.id === fingerprint);
+		// 旧版的专用绘图测试保存在 connections 中。
+		return result?.ok !== false && (result?.provider === id || saved?.id === fingerprint);
 	});
 }
 
@@ -153,6 +157,13 @@ export function buildView({ saved, args } = settingsSnapshot(), cache) {
 	const balance = balanceInfo?.text;
 	const test = matchingTest(cfg, state.test);
 	const configs = taskConfigs(args, cfg);
+	const image = resolveImageConfig(args);
+	const config = summarize(cfg, image);
+	const draws = readImageTests(state);
+	if (image?.ok && draws.length) {
+		const id = imageConnectionId(image, args.Policy);
+		config.image.testOk = draws.find(entry => entry.id === id)?.ok;
+	}
 	const connections = passedConnections(state);
 	// 同一供应商可以有不同的任务模型和档位，按实际连接核对通过记录。
 	const testedTasks = Object.keys(configs).filter(task => {
@@ -180,7 +191,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache) {
 		fromArgs: ["Provider", ...SECRET_NAMES].filter(name => args[name] && !Object.hasOwn(saved, name)),
 		providers: describeProviders(),
 		imageOnlyPattern: IMAGE_ONLY_PATTERN.source,
-		testedProviders: testedProviders(args, state, connections),
+		testedProviders: testedProviders(args, state, connections, draws),
 		builtin: { plain: defaultSystemPrompt(false), draw: defaultSystemPrompt(true), compose: DEFAULT_COMPOSE_PROMPT, vision: DEFAULT_VISION_PROMPT },
 		limits: { timeout: TIMEOUT, custom: MAX_CUSTOM },
 		defaults: { userAgent: USER_AGENT },
@@ -193,7 +204,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache) {
 		stats,
 		performance: performanceByModel(records),
 		history: records.map(describeEntry),
-		config: summarize(cfg, resolveImageConfig(args)),
+		config,
 		status: {
 			testedTasks,
 			test: test ? describeTest(test) : "",

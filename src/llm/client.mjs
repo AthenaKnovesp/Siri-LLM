@@ -5,7 +5,7 @@ import { saveVerification } from "../models/model-cache.mjs";
 import { modeConflict } from "../models/mode-view.mjs";
 import { describeNow } from "../core/now.mjs";
 import { echoesCredentials, requestSecrets } from "../security/redact.mjs";
-import { UpstreamError, errorDetails, failureText, modeRejected, notJsonError } from "./errors.mjs";
+import { UpstreamError, failureText, modeRejected, notJsonError, responseError } from "./errors.mjs";
 import { buildRequest, isDashScopeChat } from "./request.mjs";
 import { extractReply, readReport, stripThinking } from "./response.mjs";
 import { parseStream } from "./stream.mjs";
@@ -65,14 +65,7 @@ export async function fetchWithRetry(request, now = Date.now, pause = wait, metr
  * @throws {UpstreamError} 状态码不是 2xx、内容不是 JSON、或上游返回了错误信息时
  */
 export function parseResponse(status, body, contentType, secrets = [], mode) {
-	if (status < 200 || status >= 300) {
-		const { message, param } = errorDetails(body, secrets);
-		let hint = "";
-		if ([403, 429].includes(status) && /concurren|\u5e76\u53d1/i.test(message)) hint = "（并发受限，请等待当前请求结束）";
-		else if ([402, 403, 429].includes(status) && /quota|balance|credits|\u989d\u5ea6|\u4f59\u989d/i.test(message)) hint = "（请检查可用额度）";
-		else if (status === 429) hint = "（请求频率受限）";
-		throw new UpstreamError(`上游返回 ${status}：${message}${hint}`, status, param);
-	}
+	if (status < 200 || status >= 300) throw responseError(status, body, secrets);
 	let reply;
 	if (/^\s*(?:data|event|id|retry)?:/.test(body)) {
 		reply = parseStream(body, secrets, mode);

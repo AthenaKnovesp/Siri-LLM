@@ -195,7 +195,7 @@ test("填好模型和密钥并测试后再分配任务，概览显示名字和�
 	assert.deepEqual(taskOptions(panel, "对话"), [name]);
 	assert.deepEqual(taskOptions(panel, "写作"), ["跟随对话", name]);
 	assert.deepEqual(taskOptions(panel, "识图"), ["跟随对话", name]);
-	assert.deepEqual(taskOptions(panel, "绘图"), ["不画图", name]);
+	assert.deepEqual(taskOptions(panel, "绘图"), ["不画图", "OpenRouter · gpt-image-2.6-flare"]);
 	assign(panel, "对话", selected);
 	panel.button("保存").click();
 	await panel.settle();
@@ -607,7 +607,7 @@ test("删除已经保存的：只改草稿，点「放弃」能恢复，点「�
 	panel.button("放弃").click();
 	panel.expand(TASKS);
 	assert.equal(panel.value(TASKS, "对话"), "OpenAI 兼容 · m1", "放弃就恢复了");
-	assert.equal(panel.value(TASKS, "绘图"), "OpenAI 兼容 · m1");
+	assert.equal(panel.value(TASKS, "绘图"), "OpenAI 兼容 · gpt-image-2.6-flare");
 
 	deleteButton(panel, selected).click();
 	panel.answer("删除");
@@ -718,7 +718,8 @@ test("绘图只列出测试通过且支持绘图的供应商，Claude 格式和 
 	assert.deepEqual(taskOptions(panel, "对话"), [...builtins, ...templates.map(name => name + " · model")]);
 	assert.deepEqual(
 		taskOptions(panel, "绘图"),
-		["不画图", ...builtins, "OpenAI 兼容 · model", "OpenAI Responses · model"],
+		["不画图", "Grok · grok-imagine-image-2.0", "GPT · gpt-image-2.6-flare", "Gemini · gemini-nano-banana-3",
+			"中转 · gpt-image-2.6-flare", "OpenAI 兼容 · gpt-image-2.6-flare", "OpenAI Responses · gpt-image-2.6-flare"],
 	);
 });
 
@@ -742,6 +743,45 @@ test("新分配绘图时，中转和 OpenAI 兼容的自定义服务商自动使
 	await panel.settle();
 	assert.equal(readSettings().RelayImageModel, PROVIDERS.openai.image.model);
 	assert.equal(field(savedId(), "ImageModel"), PROVIDERS.openai.image.model);
+});
+
+test("对话和绘图共用 GPT 配置时各自显示实际模型，保存后仍单独显示测试状态", async t => {
+	const panel = await openPanel({ args: { Provider: "openai", OpenAIModel: "gpt-6-luna", OpenAIKey: "test-key" } });
+	const requests = stubProvider(t);
+	openConfig(panel, "openai");
+	await verifyConnection(panel);
+	finish(panel);
+	assert.equal(providerRows(panel)[0].querySelector(".badge").textContent, "对话通过");
+	assert.deepEqual(taskOptions(panel, "绘图"), ["不画图", "GPT · gpt-image-2.6-flare"]);
+	assign(panel, "绘图", "openai");
+	assert.equal(panel.value(TASKS, "绘图"), "GPT · gpt-image-2.6-flare");
+	assert.equal(panel.value(TASKS, "对话"), "GPT · gpt-6-luna");
+	assert.equal(requests.length, 1);
+	await draw(panel);
+	assert.equal(JSON.parse(requests.at(-1).body).model, "gpt-image-2.6-flare");
+	panel.button("保存").click();
+	await panel.settle();
+	for (const task of ["对话", "绘图"]) assert.equal(panel.row("任务模型", task).querySelector(".badge").textContent, "测试通过");
+	assert.equal(panel.row("任务模型", "绘图").querySelector(".view-image"), null);
+});
+
+test("同品牌两份配置共用默认绘图型号时，按配置名区分并保留各自密钥", async t => {
+	const panel = await openPanel({ args: {
+		...GROK, OpenAIKey: "daily-key", CustomIds: "second", Custom_second_Builtin: "openai",
+		Custom_second_Key: "second-key", Custom_second_Model: "gpt-6-sol",
+	} });
+	const requests = stubProvider(t);
+	for (const id of ["openai", "custom:second"]) {
+		openConfig(panel, id);
+		await verifyConnection(panel);
+		finish(panel);
+	}
+	const options = taskOptions(panel, "绘图").slice(1);
+	assert.equal(new Set(options).size, 2);
+	for (const label of options) assert.ok(label.startsWith("GPT · gpt-image-2.6-flare"));
+	assign(panel, "绘图", "custom:second");
+	await draw(panel);
+	assert.equal(requests.at(-1).headers.Authorization, "Bearer second-key");
 });
 
 test("实际绘图向已测试的对话供应商发送内置绘图描述，复用它的密钥与请求头", async t => {
@@ -799,7 +839,7 @@ test("切换绘图供应商时，指定绘图模型只影响当前配置，其�
 	await verifyConnection(panel);
 	finish(panel);
 	panel.expand(TASKS);
-	for (const name of ["自选绘图", "默认绘图"]) {
+	for (const name of ["自选绘图 · image-custom", "默认绘图 · gpt-image-2.6-flare"]) {
 		assign(panel, "绘图", optionValue(panel.select(TASKS, "绘图"), name));
 		await draw(panel);
 	}
@@ -825,7 +865,7 @@ test("从旧版 ImageModel 切换绘图任务，将旧模型留在原供应商�
 	});
 	const requests = stubProvider(t);
 	panel.expand(TASKS);
-	assert.equal(panel.value(TASKS, "绘图"), "原配置");
+	assert.equal(panel.value(TASKS, "绘图"), "原配置 · image-legacy");
 	assert.deepEqual(taskOptions(panel, "绘图"), ["不画图"]);
 	await verifyConnection(panel);
 	panel.choose(panel.select(CARD, "供应商"), "custom:legacy");

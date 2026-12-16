@@ -7,6 +7,7 @@ import { build } from "esbuild";
 import { bundleOptions } from "../bundle-options.mjs";
 import { bytesToBase64 } from "../src/core/bytes.mjs";
 import { IMAGE_HOST, IMAGE_PATH } from "../src/core/constants.mjs";
+import { STYLE } from "../src/web/web-style.mjs";
 import { runPage } from "./fake-dom.mjs";
 import { argString, composeBody, fakePng, joinDeltas, parseFrames, reply, siriBody, startFakeProvider, startUpstream } from "./helpers.mjs";
 import { openPanel } from "./panel-harness.mjs";
@@ -213,6 +214,7 @@ test("设置面板（打包后）：入口直接跳到面板页；页面脚本�
 	const token = new URL(link).searchParams.get("t");
 	const page = await runBundle("SiriLLM.web.js", { surge, method: "GET", url: link, argument });
 	assert.equal(page.response.status, 200);
+	assert.ok(page.response.body.includes(STYLE), "打包脚本还原的面板样式与源码逐字一致");
 	const scripts = scriptsOf(page.response.body);
 	assert.equal(scripts.length, 1);
 	const [script] = scripts;

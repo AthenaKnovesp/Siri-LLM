@@ -118,12 +118,14 @@ test("下拉列表：保留原生选择，增强菜单限制尺寸，区分选�
 test("任务配置与测试按钮并排，选择区覆盖完整控件，长名称省略，检测按钮保留触控空间", () => {
 	assert.match(STYLE, /\.assignments \.row\.chevron\{[^}]*flex:1 1 110px;min-width:0;min-height:44px/);
 	assert.match(STYLE, /\.assignments \.row\.chevron \.value\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
+	assert.match(STYLE, /\.image-task \.row\.chevron \.value\{white-space:normal/);
 	assert.match(STYLE, /\.assignments \.row\.chevron select\{inset:0;max-width:100%/);
 	assert.match(STYLE, /\.check-action\{[^}]*min-height:44px;min-width:44px[^}]*white-space:nowrap/);
 	assert.match(STYLE, /\.row\.assignment\{flex-wrap:wrap;gap:8px/);
 });
 
 test("模型搜索和筛选并排，能力图标靠右排列", () => {
+	assert.match(STYLE, /\.row\.pick\.latest::after\{[^}]*border:1px dashed var\(--link\)[^}]*pointer-events:none/);
 	assert.match(STYLE, /\.model-filter\{display:flex/);
 	assert.match(STYLE, /\.model-filter \.segmented button\{[^}]*white-space:nowrap/);
 	assert.match(STYLE, /\.pick \.caps\{margin-left:auto;justify-content:flex-end/);

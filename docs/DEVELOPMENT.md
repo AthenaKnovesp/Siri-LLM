@@ -107,7 +107,7 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 - 本地图片：Surge 单个存储值最大 4MB，所以按每块 3,000,000 个 base64 字符拆开存（`SiriLLMImage_<id>`、`SiriLLMImage_<id>_<序号>`，第一块带 `parts`）。单张最多 4 块（9 MB），所有图合计最多 6 块；只有一块的图和旧格式相同。
 - 追问：Siri 接着问时发往 `/v1/sessions/<会话号>/responses`（抓包确认），请求里只有新的一句话和 `previous_choice_id`；这个地址不拦的话，请求会原样发给千问，千问返回 `session not exist or expired`，Siri 显示「无法从千问获得回答」。`SiriLLMSessions` 只保存消息、照片索引与会话归属，`SiriLLMPhotos` 单独保存追问照片。归属由服务商、实际接口、密钥和请求头计算，未标记归属的记录不会参与续聊。面板的 `clear-conversations` 清空这两项。视觉智能的追问请求里没有照片（抓包确认），不存的话模型只看到一句说明，会答「没收到图片」。各段对话的照片合计不超过 `KEEP_PHOTO_CHARS`（240 万个 base64 字符，给 Surge 单个存储值 4MB 的上限留足余量），超出的从最早的开始换成一句说明；照片写不进去时只存文字；模型不能识图时不存。追问的响应沿用地址里的会话号，开头不发 `session.created`：这一点是照首次回答推的，没抓到千问对追问的真实响应，只有 @Rabbit-Spec 在 iOS 和 Mac 上测试过这种写法。要对照，在设置里关掉「Siri 对话」接管，让千问真的答一次首问和一次追问，抓下来看。
 - 断流重发：连接被复用时，如果对方已经把它关掉，会报 `EOF`、`Connection reset by peer` 之类的错，原样重发一次通常就通（`src/llm/client.mjs` 的 `fetchWithRetry`，对话、画图、下载都走它）。只认这类错误：超时、DNS、证书不重发；剩下的时间不到 10 秒也不重发。不加 `Connection: close`，HTTP/2 不允许这个头。
-- 上游忙：抓包里 Gemini 回过一次 503（`UNAVAILABLE`，「This model is currently experiencing high demand」）。`fetchWithRetry` 对 503 隔 1 秒（util 的 `wait`，Surge 手册确认脚本支持 `setTimeout`）再发一次，同样只一次、剩不到 10 秒不发，重发的超时是剩下的秒数减去等的 1 秒。只认 503：429（限流）、502 / 504（网关）、529（Claude 过载）不重发，要加再说。日志里会有「上游回 503（太忙），1 秒后重发一次」。
+- 上游忙：抓包里 Gemini 回过一次 503（`UNAVAILABLE`，「This model is currently experiencing high demand」）。`fetchWithRetry` 对 503 隔 1 秒（util 的 `wait`，Surge 手册确认脚本支持 `setTimeout`）再发一次，同样只一次、剩不到 10 秒不发，重发的超时是剩下的秒数减去等的 1 秒。只认 503：429（限流或额度问题）、502 / 504（网关）、529（Claude 过载）不重发，要加再说。日志里会有「上游回 503（太忙），1 秒后重发一次」。
 
 ## 凭据与设置
 
@@ -123,7 +123,7 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 - 思考与速度分别优先使用供应商档位。空值兼容旧版任务档位和全局 `ReasoningEffort`、`Speed`，`original` 跳过旧档位。旧版写作和识图模型保留到用户重新分配该任务或主动清除。重新分配绘图前将旧 `ImageModel` 迁移到原配置。
 - `state` 和 `model-capabilities` 的 `testedProviders` 列出当前配置中通过连接测试的供应商 ID。后者按草稿核对，可用 `editingProvider` 指定正在编辑的配置。每份配置的连接指纹只保存在本机，不含提示词或配置名称，清除统计时一并删除。
 - `models` 仍返回 `models` 和 `hidden`，补充 `cache` 及可选 `warning`。`model-capabilities` 接受草稿 `values` 和任务 `target`（`chat`、`compose`、`vision`），返回档位来源、预览和冲突。两者共享目录，`force: true` 手动刷新。能力接口还可用 `cacheOnly: true` 只读本机，不可与强制刷新同时启用。`state.modes` 给出已保存配置的三项预览。
-- 目录查询参考 [Magpie 的实时列表与能力合并](https://github.com/yetone/magpie/blob/6e7acb5ee271f5d041bed06b6a4816221bd6d563/internal/catalog/live.go)。仅列出当前服务商返回的 ID。上游明确返回 `has_more` 和 `last_id` 时通过 `after_id` 翻页，Gemini 官方原生目录使用 `nextPageToken`。最多 20 页或 500 个模型，共享超时预算。翻页失败不会覆盖已有缓存。图标缺失时按型号匹配本地整理的 [models.dev](https://models.dev/) 和厂商文档资料，不向外部目录发送请求，也不改变档位校验。
+- 目录查询参考 [Magpie 的实时列表与能力合并](https://github.com/yetone/magpie/blob/6e7acb5ee271f5d041bed06b6a4816221bd6d563/internal/catalog/live.go)。仅列出当前服务商返回的 ID。「每系最新」只标出最新型号，搜索和选择仍覆盖整个目录。GPT 使用 API Key 查询 `/v1/models`，与 [Magpie 的 ChatGPT/Codex 订阅目录](https://github.com/yetone/magpie/blob/6e7acb5ee271f5d041bed06b6a4816221bd6d563/internal/provider/codex_models.go#L34-L45) 可能不同。上游明确返回 `has_more` 和 `last_id` 时通过 `after_id` 翻页，Gemini 官方原生目录使用 `nextPageToken`。最多 20 页或 500 个模型，共享超时预算。翻页失败不会覆盖已有缓存。图标缺失时按型号匹配本地整理的 [models.dev](https://models.dev/) 和厂商文档资料，不向外部目录发送请求，也不改变档位校验。
 - 目录按服务商、地址、协议、凭据和请求头的摘要隔离。索引 `SiriLLMModelIndex` 管理独立的 `SiriLLMModels_*` 记录，最多 26 个来源，合计 90 万字符。`SiriLLMModelChecks` 最多保存 100 条实测组合，另区分模型、规格、是否携带工具、思考和速度。缓存不按时间过期。`clear-model-cache` 删除目录和验证记录，保留设置、会话、余额及请求统计。
 - 设置页的「一键清除」调用 `clear-all`，合并执行 `clear-conversations`、`clear-stats` 和 `clear-model-cache` 对应的清理操作，返回更新后的面板状态。保留设置、余额和已生成的图片。
 - 连接测试、能力检测和请求历史的 `metrics.mode` 中，`selectedEffort/selectedSpeed` 表示面板指定值，`effort/speed` 表示最终请求，`reportedEffort/reportedSpeed` 为上游回报。只记录可识别的档位和非负整数 `reasoningTokens`。缺少回执时不推断档位，`accepted` 只说明参数组合是否被明确拒绝或返回了有效回答。
@@ -131,7 +131,7 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 ## 诊断和性能验证
 
 - `test` 不传 `capability` 时执行普通连接测试。传入 `tools`、`context`、`compose` 或 `vision` 时只运行对应样例，结果不覆盖连接测试。「一键测试」按页面顺序执行 `tools`、`context`、`draw`、`compose`、`vision`，跳过关闭的任务。批量测试仅在对话接管开启且已分配绘图模型时调用 `draw`。点击预览直接读取本次返回的图片。
-- 纯绘图配置在编辑器中单独调用 `draw`，传入 `editingProvider` 和草稿。成功后按实际绘图请求记录连接指纹，不覆盖最近的对话测试，不自动分配任务。普通配置仍沿用独立的 `ImageModel` 或预设图片模型。
+- 纯绘图配置在编辑器中单独调用 `draw`，传入 `editingProvider` 和草稿。成功后按实际绘图请求记录连接指纹，不覆盖最近的对话测试，不自动分配任务。普通配置仍沿用独立的 `ImageModel` 或预设图片模型。所有绘图测试按实际请求指纹记录到 `SiriLLM.imageTests`，最多保留 26 条，概览从 `config.image.testOk` 读取匹配的结果。测试图片和上游错误原文不写入这份记录。
 - `history[].metrics` 包括实际 HTTP 次数 `calls` 和按需记录的 `modelMs`、`imageMs`、`downloadMs`、`localMs`。总耗时从进入请求脚本算到组装完响应，含读取和保存前文，不含统计写入和交付给宿主的时间。模型阶段包含构造请求、等待、重发和解析。本地阶段是其余耗时。
 - `performance` 按功能、服务商、模型及发送的思考和速度档位分组。绘图仅按图片模型统计。`samples` 是成功计时样本数，`counted` 是有实际调用数的记录数。`balanceInfo` 提供缓存状态、是否刷新失败、毫秒时间戳和展示时间，原有 `balance` 仍为金额文本或 null。
 - 部分中转在 `stream:false` 时仍返回 SSE。解析器按工具序号合并 Chat、Responses、Claude 分片，收到完成事件中的完整副本时避免重复执行。仅执行本次调用允许且最终请求中实际声明的工具。Responses 明确未完成或取消时不触发绘图。损坏的工具参数会报错。脚本仍在完整响应到达后一次性交给 Siri。
@@ -157,6 +157,8 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 一次面板请求内复用已校验的模型目录和验证记录，三个任务共用大型目录时耗时下降约 73%。配置和连接指纹改用 SHA-256，加上凭据来源检查，多份独立配置的核对成本增加。大图和 SSE 的测量有波动，不据此推断真机快慢。
 
 ### 脚本体积
+
+构建时 `bundle-options.mjs` 将面板中重复的 CSS 声明提取到共享表，脚本生成页面时还原。打包测试会核对完整样式与源码一致。
 
 用 `node dev/size.mjs` 复查内存打包结果。以下为字节数，目标用于本轮优化，仓库测试仍执行每个脚本小于 200,000 字节的限制。
 

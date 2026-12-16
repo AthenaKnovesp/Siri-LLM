@@ -248,6 +248,7 @@ test("parseResponse：个别中转无视 stream:false 仍返回 SSE，也能拼�
 
 test("parseResponse：并发受限、额度不足和普通限流的提示不同", () => {
 	assert.throws(() => parseResponse(403, "Reached your concurrent request limit"), /并发受限/);
+	assert.throws(() => parseResponse(429, "You have no credits remaining."), /429：API 账户余额不足，请充值后重试/);
 	assert.throws(() => parseResponse(429, "Insufficient quota"), /检查可用额度/);
 	assert.throws(() => parseResponse(429, "Too many requests"), /频率受限/);
 });

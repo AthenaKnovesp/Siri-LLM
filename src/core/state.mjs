@@ -19,7 +19,7 @@ const KEEP_CONNECTIONS = 26;
 
 /**
  * 读取已保存的状态。
- * @returns {{last?:object,lastAccount?:{name:string,t:number},test?:object,connections?:object[],balance?:object,images?:{id:string,n:number}[],history?:object[],ok?:number,fail?:number,passed?:number}} 没有数据时是空对象
+ * @returns {{last?:object,lastAccount?:{name:string,t:number},test?:object,connections?:object[],imageTests?:object[],balance?:object,images?:{id:string,n:number}[],history?:object[],ok?:number,fail?:number,passed?:number}} 没有数据时是空对象
  */
 export function readState() {
 	const state = Storage.getItem(KEY, {});
@@ -74,11 +74,8 @@ export function passedConnections({ connections, test }) {
 	return [];
 }
 
-/**
- * 记录一次「测试模型」的结果（不计入累计次数）。只存这几项，模型的回答不存。
- * @param {{ok:boolean,ms:number,provider?:string,model?:string,configId?:string,connectionId?:string,error?:string,kind?:"image"}} result 测试结果
- */
-export function recordTest({ ok, ms, provider, model, configId, connectionId, error, kind }) {
+/** 记录对话连接测试，不保存模型回答，也不计入累计次数。 */
+export function recordTest({ ok, ms, provider, model, configId, connectionId, error }) {
 	const test = { ok, ms, provider, model, configId, t: Date.now(), error: error?.slice(0, 200) };
 	const state = readState();
 	const connections = passedConnections(state).filter(entry => {
@@ -88,8 +85,23 @@ export function recordTest({ ok, ms, provider, model, configId, connectionId, er
 	});
 	if (ok && provider && connectionId) connections.unshift({ provider, id: connectionId });
 	else if (ok && provider && configId) connections.unshift({ provider, id: configId, legacy: true });
-	// 纯绘图只更新分配资格，保留概览中最近一次对话测试。
-	patchState({ ...(kind !== "image" && { test }), connections: connections.slice(0, KEEP_CONNECTIONS) }, state);
+	patchState({ test, connections: connections.slice(0, KEEP_CONNECTIONS) }, state);
+}
+
+export function readImageTests({ imageTests }) {
+	if (!Array.isArray(imageTests)) return [];
+	return imageTests.slice(0, KEEP_CONNECTIONS).filter(entry =>
+		typeof entry?.id === "string" && /^[a-f0-9]{64}$/.test(entry.id) && typeof entry.ok === "boolean" &&
+		(entry.provider === undefined || typeof entry.provider === "string"));
+}
+
+/** 绘图按实际请求记录。只有在配置编辑器测过的绘图连接才标记供应商，供纯绘图任务分配。 */
+export function recordImageTest(id, ok, editingProvider) {
+	const state = readState();
+	const previous = readImageTests(state);
+	const provider = ok ? editingProvider ?? previous.find(entry => entry.id === id)?.provider : undefined;
+	const entry = { id, ok, provider };
+	patchState({ imageTests: [entry, ...previous.filter(item => item.id !== id)].slice(0, KEEP_CONNECTIONS) }, state);
 }
 
 /** 只留上次账号响应的显示名和时间，不记录身份信息，也不计入模型请求。 */
@@ -99,7 +111,7 @@ export function recordAccount(name) {
 
 /** 清除统计、请求记录、账号响应和测试结果（余额缓存和已生成的图片不动） */
 export function resetStats() {
-	patchState({ ok: 0, fail: 0, passed: 0, last: undefined, lastAccount: undefined, test: undefined, connections: undefined, history: undefined });
+	patchState({ ok: 0, fail: 0, passed: 0, last: undefined, lastAccount: undefined, test: undefined, connections: undefined, imageTests: undefined, history: undefined });
 }
 
 /**

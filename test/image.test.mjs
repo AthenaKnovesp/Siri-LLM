@@ -94,6 +94,20 @@ test("parseImageResponse：各种出错情形都给出中文原因", () => {
 	assert.throws(() => parseImageResponse(204, ""), /上游返回 204，但内容是空的。/);
 });
 
+test("绘图 429：明确余额耗尽才提示充值，限流和未知错误保留脱敏说明", () => {
+	for (const error of [
+		{ message: "You have no credits remaining. Add credits to continue using the API at https://example.test/billing" },
+		{ code: "credit_balance_exhausted", message: "Billing error" },
+	]) {
+		assert.throws(() => parseImageResponse(429, JSON.stringify({ error })), {
+			status: 429, message: "上游返回 429：API 账户余额不足，请充值后重试。",
+		});
+	}
+	assert.throws(() => parseImageResponse(429, "Too many requests"), /429：Too many requests.*频率受限/);
+	assert.throws(() => parseImageResponse(429, '{"error":{"code":"insufficient_quota","message":"Quota exceeded"}}'), /429：Quota exceeded.*检查可用额度/);
+	assert.throws(() => parseImageResponse(429, "Unexpected private-value", "", "private-value"), { status: 429, message: "上游返回 429：Unexpected [已隐藏]" });
+});
+
 test("generateImage：上游返回 200 但内容是空的（被防护拦了），报错里带状态码和 Content-Type", async t => {
 	const up = await startFakeProvider({ image: () => ({ bytes: new Uint8Array(0), type: "application/octet-stream" }) });
 	t.after(() => up.close());

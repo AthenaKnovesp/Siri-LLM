@@ -767,6 +767,51 @@ test("纯绘图配置：拒绝无效测试目标和对话、写作、识图分�
 	assert.ok((await api("save", { set: { OpenAIModel: "gpt-4o" } })).config.ok);
 });
 
+test("draw：同一账号的对话和绘图独立记录，失败、改密钥、换型号、清除统计不串用结果", async t => {
+	const args = { Provider: "openai", OpenAIKey: "chat-key", OpenAIModel: "gpt-6-luna", ImageProvider: "openai" };
+	fresh(args);
+	const png = bytesToBase64(fakePng(40, 40));
+	let fail = false;
+	stubHttp(t, "post", ({ url }, done) => {
+		if (url.endsWith("/images/generations")) {
+			if (fail) return done(null, { status: 429 }, '{"error":{"message":"You have no credits remaining. Add credits to continue using the API"}}');
+			return done(null, { status: 200 }, JSON.stringify({ data: [{ b64_json: png }] }));
+		}
+		done(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"}}]}');
+	});
+	assert.ok((await api("test", {})).ok);
+	const chat = readState().test;
+	const status = () => buildView().config.image.testOk;
+	assert.equal(status(), undefined);
+	assert.ok((await api("draw", { editingProvider: "openai", values: { OpenAIModel: "gpt-image-2" } })).ok);
+	assert.deepEqual(buildView().testedProviders, ["openai"], "编辑同一配置的绘图草稿不会覆盖原对话资格");
+	assert.equal(status(), undefined);
+	assert.ok((await api("draw", {})).ok);
+	assert.equal(status(), true);
+	assert.deepEqual(readState().test, chat);
+	assert.deepEqual(buildView().testedProviders, ["openai"]);
+	moduleArgs({ ...args, OpenAIImageModel: "gpt-image-2" });
+	assert.equal(status(), true, "显式指定与刚才绘图草稿相同的请求时复用绘图测试");
+	for (const patch of [{ OpenAIKey: "other" }, { OpenAIImageModel: "gpt-image-2.6-sunburst" }, { Policy: "other" }]) {
+		moduleArgs({ ...args, ...patch });
+		assert.equal(status(), undefined);
+	}
+	moduleArgs(args);
+	fail = true;
+	await api("draw", { values: { OpenAIKey: "other" } });
+	assert.equal(status(), true);
+	assert.match((await api("draw", {})).error, /429.*余额不足/);
+	assert.equal(status(), false);
+	assert.deepEqual(readState().test, chat);
+	assert.deepEqual(buildView().testedProviders, ["openai"]);
+	assert.ok((await api("test", {})).ok);
+	assert.equal(status(), false);
+	assert.ok(!JSON.stringify(readState()).includes(png));
+	assert.ok(!JSON.stringify(readState()).includes(args.OpenAIKey));
+	await api("clear-stats", {});
+	assert.equal(status(), undefined);
+});
+
 test("draw：用草稿画一张图，返回图片内容、格式、尺寸、大小；请求里是你写的描述；不保存", async t => {
 	const png = fakePng(640, 480, 2000);
 	const up = await imageServer(t, png);

@@ -2,7 +2,7 @@ import { secondsLeft } from "../core/budget.mjs";
 import { base64ToBytes, bytesToBase64, describeImage, randomHex } from "../core/bytes.mjs";
 import { IMAGE_HOST, IMAGE_PATH, USER_AGENT } from "../core/constants.mjs";
 import { headerOf } from "../core/headers.mjs";
-import { UpstreamError, apiRoot, endpoint, errorMessage, failureText, fetchWithRetry, mergeHeaders, notJsonError } from "../llm/index.mjs";
+import { UpstreamError, apiRoot, endpoint, errorMessage, failureText, fetchWithRetry, mergeHeaders, notJsonError, responseError } from "../llm/index.mjs";
 import { requestSecrets, safeError } from "../security/redact.mjs";
 import { CHUNK_CHARS, MAX_CHUNKS, saveImage } from "../core/state.mjs";
 import { GEMINI_ROOT, isGeminiURL, splitServiceURL } from "../config/urls.mjs";
@@ -88,7 +88,7 @@ function geminiImage(json, secrets) {
  * @throws {UpstreamError} 状态码不是 2xx、返回里没有图片时
  */
 export function parseImageResponse(status, body, contentType, ...secrets) {
-	if (status < 200 || status >= 300) throw new UpstreamError(`上游返回 ${status}：${errorMessage(body, ...secrets)}`, status);
+	if (status < 200 || status >= 300) throw responseError(status, body, secrets);
 	let json;
 	try {
 		json = JSON.parse(body);

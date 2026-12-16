@@ -85,6 +85,8 @@ button.row{border:0;background:none;text-align:left}
 .caps.legend{display:flex;flex-wrap:wrap;gap:6px 12px;margin:0 0 12px;font-size:12px;font-weight:500}
 .legend .cap{padding:0;background:none}
 .row.pick{gap:8px;padding-inline:12px;background:var(--surface)}
+.row.pick.latest{position:relative}
+.row.pick.latest::after{content:"";position:absolute;inset:4px;border:1px dashed var(--link);border-radius:14px;pointer-events:none}
 .model-filter{display:flex;align-items:center;gap:8px}
 .model-filter .segmented{flex:none}
 .model-filter .segmented button{height:40px;flex:auto;padding:0 12px;white-space:nowrap}
@@ -119,6 +121,7 @@ textarea[readonly]{color:var(--muted)}
 .task-name .label{font-weight:600}
 .assignments .row.chevron{flex:1 1 110px;min-width:0;min-height:44px;padding:0}
 .assignments .row.chevron .value{flex:1;min-width:0;min-height:44px;line-height:26px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.image-task .row.chevron .value{white-space:normal;line-height:1.4;align-content:center}
 .task-off{color:var(--muted);font-size:13px;white-space:nowrap}
 .check-action{display:inline-grid;place-items:center;min-height:44px;min-width:44px;white-space:nowrap;touch-action:manipulation}
 .link.check-action:disabled{cursor:default;color:var(--muted);text-decoration:none}

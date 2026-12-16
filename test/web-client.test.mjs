@@ -858,7 +858,7 @@ test("选择模型：弹出列表（按字母排序），可以搜索，点一�
 	assert.equal(panel.barCount(), "2 项未保存", "新填的密钥和选的模型都是草稿");
 });
 
-test("模型默认每系最新，搜索和筛选可叠加，不重复查询", async t => {
+test("每系最新标记各系列的最新型号，全部模式和搜索均保留旧型号，不重复查询", async t => {
 	const data = [
 		{ id: "gpt-5.9-mini", capabilities: { tools: true, vision: true } },
 		{ id: "gpt-5.10-mini", capabilities: { vision: true, thinking: true, tools: true, speed: ["fast"] } },
@@ -875,7 +875,9 @@ test("模型默认每系最新，搜索和筛选可叠加，不重复查询", as
 	const controls = panel.sheet().querySelector(".model-filter");
 	assert.ok(controls.querySelector("input") && controls.querySelector(".segmented"));
 	assert.equal(panel.button("每系最新").getAttribute("aria-pressed"), "true");
-	assert.deepEqual(panel.sheetItems(), ["gpt-5.10", "gpt-5.10-mini", "gpt-image-1"]);
+	const marked = () => items().filter(item => item.hasClass("latest")).map(item => item.textContent);
+	assert.deepEqual(panel.sheetItems(), ["gpt-5.10", "gpt-5.10-mini", "gpt-5.9-mini", "gpt-image-1"]);
+	assert.deepEqual(marked(), ["gpt-5.10", "gpt-5.10-mini", "gpt-image-1"]);
 	panel.button("全部").click();
 	assert.deepEqual(panel.sheetItems(), ["gpt-5.10", "gpt-5.10-mini", "gpt-5.9-mini", "gpt-image-1"]);
 	assert.doesNotMatch(panel.sheet().textContent, /显示另外/);
@@ -886,13 +888,31 @@ test("模型默认每系最新，搜索和筛选可叠加，不重复查询", as
 	const before = panel.calls.length;
 	panel.type(search, "MINI");
 	panel.button("每系最新").click();
-	assert.deepEqual(panel.sheetItems(), ["gpt-5.10-mini"]);
+	assert.deepEqual(panel.sheetItems(), ["gpt-5.10-mini", "gpt-5.9-mini"]);
+	assert.deepEqual(marked(), ["gpt-5.10-mini"]);
 	assert.equal(panel.button("每系最新").getAttribute("aria-pressed"), "true");
 	panel.button("全部").click();
+	assert.deepEqual(marked(), []);
 	assert.deepEqual(panel.sheetItems(), ["gpt-5.10-mini", "gpt-5.9-mini"]);
 	panel.type(search, "image");
 	assert.deepEqual(features(items()[0]), ["绘图"]);
 	assert.equal(panel.calls.length, before);
+});
+
+test("GPT 目录的 9 个型号全部可选，每系最新只标记 Astra、Sol、Terra 和 Luna 各自的最高版本", async t => {
+	const ids = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-6-astra", "gpt-5.6-luna"];
+	const panel = await openPanel({ args: { Provider: "openai", OpenAIKey: "test-key" } });
+	const gets = stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify({ data: ids.map(id => ({ id })) })));
+	panel.cardButton("模型供应商", "选择").click();
+	await panel.settle();
+	assert.deepEqual(panel.sheetItems(), [...ids].sort());
+	const marked = () => panel.sheet().findAll(item => item.hasClass("latest")).map(item => item.textContent);
+	assert.deepEqual(marked(), ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"].sort());
+	panel.type(panel.sheet().querySelector("input"), "5.6");
+	assert.deepEqual(marked(), []);
+	panel.button("gpt-5.6-luna").click();
+	assert.equal(panel.input("模型供应商", "模型").value, "gpt-5.6-luna");
+	assert.equal(gets.length, 1);
 });
 
 test("选择模型：出错时显示原因；点「取消」或点遮罩收起，点弹层里面不收起", async t => {
@@ -963,12 +983,12 @@ test("绘图任务只选择已测试且支持绘图的供应商，启用后才�
 	assert.equal(panel.value("任务分配", "绘图"), "不画图");
 	assert.deepEqual(
 		panel.select("任务分配", "绘图").children.map(option => option.textContent),
-		["不画图", "Grok · grok-4.7", "中转 · m1"],
+		["不画图", "Grok · grok-imagine-image-2.0", "中转 · gpt-image-2.6-flare"],
 		"只列能画图的",
 	);
 
 	panel.choose(panel.select("任务分配", "绘图"), "relay");
-	assert.equal(panel.value("任务分配", "绘图"), "中转 · m1");
+	assert.equal(panel.value("任务分配", "绘图"), "中转 · gpt-image-2.6-flare");
 	assert.equal(panel.value("任务分配", "对话"), "中转 · m1");
 	assert.ok(panel.row("任务分配", "绘图").querySelector(".check-action"));
 

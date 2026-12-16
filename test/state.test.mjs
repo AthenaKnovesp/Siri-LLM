@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { CHUNK_CHARS, KEEP_HISTORY, MAX_CHUNKS, loadImage, readState, recordPass, recordRequest, recordTest, resetStats, saveBalance, saveImage } from "../src/core/state.mjs";
+import { CHUNK_CHARS, KEEP_HISTORY, MAX_CHUNKS, loadImage, readImageTests, readState, recordImageTest, recordPass, recordRequest, recordTest, resetStats, saveBalance, saveImage } from "../src/core/state.mjs";
 
 const ID = "a".repeat(32);
 
@@ -64,6 +64,21 @@ test("通过记录只保留每个供应商的最近连接指纹，最多 26 份"
 	assert.deepEqual(connections[0], { provider: "custom:117", id: "abcd" });
 	assert.equal(connections.at(-1).provider, "custom:104");
 	assert.equal(connections.filter(entry => entry.provider === "custom:117").length, 1);
+});
+
+test("绘图测试按请求保留最近 26 条，忽略损坏记录，清除统计同时删除", () => {
+	surge.reset();
+	const id = n => n.toString(16).padStart(64, "0");
+	for (let n = 0; n < 30; n++) recordImageTest(id(n), true, "openai");
+	recordImageTest(id(15), false);
+	const tests = readImageTests(readState());
+	assert.equal(tests.length, 26);
+	assert.deepEqual(tests[0], { id: id(15), ok: false });
+	assert.equal(tests.filter(item => item.id === id(15)).length, 1);
+	assert.equal(tests.at(-1).id, id(4));
+	assert.deepEqual(readImageTests({ imageTests: [null, { id: "bad", ok: true }, { id: id(1), ok: "true" }, { id: id(2), ok: true, provider: [] }] }), []);
+	resetStats();
+	assert.equal(readState().imageTests, undefined);
 });
 
 test("resetStats：清掉累计次数、最近一次请求和测试结果；余额缓存和已生成的图片不动", () => {

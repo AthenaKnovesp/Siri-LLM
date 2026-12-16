@@ -2,7 +2,7 @@ import { requestSecrets, safeError } from "../security/redact.mjs";
 import { fetch } from "../core/deps.mjs";
 import { secondsLeft } from "../core/budget.mjs";
 import { headerOf } from "../core/headers.mjs";
-import { UpstreamError, apiRoot, errorMessage, failureText, notJsonError, requestHeaders } from "../llm/index.mjs";
+import { UpstreamError, apiRoot, errorMessage, failureText, notJsonError, requestHeaders, responseError } from "../llm/index.mjs";
 import { EFFORTS, SPEEDS, normalizeSpeed } from "./modes.mjs";
 import { cachedCatalog, saveCatalog, validCreated, validModelId } from "./model-cache.mjs";
 import { GEMINI_ROOT, splitServiceURL } from "../config/urls.mjs";
@@ -128,7 +128,7 @@ function modelCapabilities(item) {
  * @throws {UpstreamError} 状态码不是 2xx、内容不是 JSON、或上游返回了错误信息时
  */
 function parseCatalog(status, body, contentType, ...secrets) {
-	if (status < 200 || status >= 300) throw new UpstreamError(`上游返回 ${status}：${errorMessage(body, ...secrets)}`, status);
+	if (status < 200 || status >= 300) throw responseError(status, body, secrets);
 	let json;
 	try {
 		json = JSON.parse(body);
