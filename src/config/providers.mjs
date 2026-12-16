@@ -13,7 +13,7 @@ import { customProviderId, parseProviderId } from "./custom.mjs";
  * - maxTokensField：设置「最多生成多少 token」时用的字段名，默认 max_tokens
  * - image：这家有画图接口，一般是 OpenAI 风格的 /images/generations（Gemini 例外，走原生接口，见 image.mjs）。
  *   model 是默认模型名，body(model) 返回各家需要额外带的参数。画图和对话共用同一家的密钥
- * - thirdParty：第三方中转（不是官方服务）。Claude 格式时认证头两种都带，见 llm.mjs 的 authHeaders
+ * - thirdParty：第三方中转（不是官方服务）。Claude 格式时认证头两种都带，见 src/llm/request.mjs 的 authHeaders
  *
  * 除了这里的内置服务商，还可以在设置面板里添加自定义服务商（见 custom.mjs），Provider 填 custom:<编号>。
  */

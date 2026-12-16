@@ -25,6 +25,6 @@ export const bundleOptions = {
 	legalComments: "none",
 	// 固定严格模式，产物不随上级目录里的 tsconfig 变
 	tsconfigRaw: { compilerOptions: { alwaysStrict: true } },
-	// 设置面板的「关于」里显示版本号（src/web/web-api.mjs 里读它）
+	// 设置面板的「关于」里显示版本号（src/web/view.mjs 里读它）
 	define: { __SIRI_LLM_VERSION__: JSON.stringify(version) },
 };
