@@ -424,7 +424,7 @@ for (const [platform, create, argument] of [
 		const latest = (await post("state", {})).history[0];
 		assert.equal(latest.ok, true);
 		assert.equal(latest.model, "gpt-6-luna");
-		assert.equal((await post("clear-stats", {})).status.lastAccount, null);
+		assert.deepEqual((await post("clear-stats", {})).status.lastAccount, lastAccount);
 	});
 }
 
@@ -815,6 +815,27 @@ const search = {
 	body: "image=" + encodeURIComponent(searchPhoto),
 };
 
+test("Quantumult X：百度搜图一次调用生成名称、特征和分段详情，询问仍用原提示词", async t => {
+	const answer = "名称：银色笔记本电脑\n特征：带独立数字键盘\n\n## 外观\n配备 **触控板**。\n\n- 具体型号未知";
+	const up = await startFakeProvider({ chat: () => ({ body: openaiReply(answer) }) });
+	t.after(() => up.close());
+	const qx = createQuantumultX();
+	saveSettings(qx, relaySettings(up));
+	const out = await run(qx, "SiriLLM.request.js", search);
+	const { result } = JSON.parse(out.body);
+	const [item] = result.res_data.res_items;
+	assert.equal(item.title, "银色笔记本电脑");
+	assert.equal(result.guessword_res[0].word, "带独立数字键盘");
+	assert.doesNotMatch(out.body, /触控板|具体型号/);
+	const detail = await run(qx, "SiriLLM.web.js", { url: item.detail_page, method: "GET" });
+	assert.match(detail.body, /<h1>银色笔记本电脑<\/h1>.*带独立数字键盘.*<h2>外观<\/h2>.*<strong>触控板<\/strong>.*<li>具体型号未知<\/li>/s);
+	assert.equal(up.requests.length, 1);
+	assert.match(up.requests[0].body.messages[0].content, /名称：.*特征：/s);
+	await run(qx, "SiriLLM.request.js", { body: JSON.stringify(visionBody([photo])), headers: { "User-Agent": AGENTS.vision } });
+	assert.match(up.requests[1].body.messages[0].content, /先说明图里主要是什么/);
+	assert.doesNotMatch(up.requests[1].body.messages[0].content, /特征：/);
+});
+
 test("Quantumult X：百度搜图只调用指定识图模型，卡片、缩略图和全文均由本机提供", async t => {
 	const answer = "一只橘猫。\n第二行 <script>test()</script> & 详情";
 	const up = await startFakeProvider({ chat: () => ({ body: openaiReply(answer) }) });
@@ -834,6 +855,7 @@ test("Quantumult X：百度搜图只调用指定识图模型，卡片、缩略�
 	assert.equal(req.headers.authorization, "Bearer camera-key");
 	assert.equal(req.body.model, "viewer");
 	assert.match(req.body.messages[0].content, /请识别动物/);
+	assert.doesNotMatch(req.body.messages[0].content, /名称：|特征：/);
 	assert.deepEqual(req.body.messages[1].content, [{ type: "image_url", image_url: { url: "data:image/jpeg;base64," + searchPhoto } }]);
 	assert.equal(req.body.tools, undefined);
 	assert.doesNotMatch(JSON.stringify(req), /search-only/);
@@ -844,7 +866,7 @@ test("Quantumult X：百度搜图只调用指定识图模型，卡片、缩略�
 	assert.equal(result.res_data.res_items.length, 1);
 	const [guess] = result.guessword_res;
 	const [item] = result.res_data.res_items;
-	assert.deepEqual([guess.word, item.title, item.width, item.height], ["一只橘猫", "一只橘猫", 300, 400]);
+	assert.deepEqual([guess.word, item.title, item.width, item.height], ["查看完整识别结果", "一只橘猫", 300, 400]);
 	assert.equal(item.thumburl, guess.img_url);
 	assert.equal(item.objurl, item.thumburl);
 	assert.equal(item.detail_page, guess.word_search_url);

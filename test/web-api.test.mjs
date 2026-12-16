@@ -421,6 +421,11 @@ test("任务候选只包含当前配置测试通过的供应商，草稿、保�
 	assert.deepEqual(buildView().testedProviders, ["relay"], "未保存的供应商不出现在已保存候选中");
 	assert.deepEqual((await api("save", { set: draft })).testedProviders, both);
 	assert.deepEqual((await api("save", { set: { ImageProvider: "", SystemPrompt: "新提示词", Custom_abc_Name: "助手" } })).testedProviders, both);
+	const before = await api("state");
+	assert.deepEqual(before.testedProviders, both);
+	const cleared = await api("clear-stats");
+	assert.deepEqual(cleared.toolProviders, before.toolProviders);
+	assert.deepEqual(cleared.testedProviders, both);
 	assert.deepEqual((await api("state")).testedProviders, both);
 	assert.doesNotMatch(JSON.stringify([buildView(), result, await caps({})]), /credential-writer|connectionId|configId|connections/);
 	assert.doesNotMatch(JSON.stringify(readState()), /credential-writer|pong/);
@@ -432,7 +437,7 @@ test("任务候选只包含当前配置测试通过的供应商，草稿、保�
 	assert.deepEqual(buildView().testedProviders, both, "临时换密钥测试失败，已保存配置的有效结果应保留");
 	assert.equal((await testDraft()).ok, false);
 	assert.deepEqual((await caps({})).testedProviders, ["relay"]);
-	assert.deepEqual((await api("clear-stats")).testedProviders, []);
+	assert.deepEqual((await api("clear-stats")).testedProviders, ["relay"]);
 });
 
 test("单条历史测试不能替代连接指纹", async t => {
@@ -865,8 +870,8 @@ test("draw：同一账号的对话和绘图独立记录，失败、改密钥、�
 	assert.equal(status(), false);
 	assert.ok(!JSON.stringify(readState()).includes(png));
 	assert.ok(!JSON.stringify(readState()).includes(args.OpenAIKey));
-	await api("clear-stats", {});
-	assert.equal(status(), undefined);
+	assert.deepEqual((await api("clear-stats", {})).testedProviders, ["openai"]);
+	assert.equal(status(), false);
 });
 
 test("draw：用草稿画一张图，返回图片内容、格式、尺寸、大小；请求里是你写的描述；不保存", async t => {
@@ -979,6 +984,8 @@ test("clear-all：一并清理追问文字与照片、请求统计和模型缓�
 	surge.store.set("SiriLLMPhotos", JSON.stringify({ sid: ["photo"] }));
 	surge.store.set("SiriLLM", JSON.stringify({
 		ok: 1, fail: 2, passed: 3, images: ["a"], history: [{ t: 1, pass: true, feature: "chat" }],
+		lastAccount: { name: "m", t: 1 },
+		imageTests: [{ id: "a".repeat(64), ok: true, provider: "relay" }],
 		test: { ok: true, provider: "relay", model: "m", configId: configId(cfg), t: 1, ms: 100 },
 		connections: [{ provider: "relay", id: configId(cfg, { connectionOnly: true }) }],
 	}));
@@ -986,7 +993,8 @@ test("clear-all：一并清理追问文字与照片、请求统计和模型缓�
 	const view = await api("clear-all");
 	assert.deepEqual(view, buildView());
 	assert.deepEqual([view.stats.total, view.stats.passed, view.history, view.testedProviders], [0, 0, [], []]);
-	assert.equal(readState().test, undefined);
+	const state = readState();
+	assert.deepEqual([state.test, state.connections, state.imageTests, state.lastAccount], [undefined, undefined, undefined, undefined]);
 	assert.equal(surge.store.get("SiriLLMSessions"), "{}");
 	assert.equal(surge.store.get("SiriLLMPhotos"), "{}");
 	assert.equal(cachedCatalog(cfg), undefined);

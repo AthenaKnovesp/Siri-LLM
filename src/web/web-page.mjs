@@ -68,15 +68,49 @@ const LOGO =
 	'<span class="logo"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span>';
 
 /** 一个只有标志、大标题和一段话的简单页面 */
-const simplePage = ({ nonce, heading, lines, answer }) =>
+const simplePage = ({ nonce, heading, lines }) =>
 	shell({
 		nonce,
-		body: `<main class="notice${answer ? " answer" : ""}">
+		body: `<main class="notice">
 ${LOGO}
 <h1>${escapeHtml(heading)}</h1>
 <p>${escapeHtml(lines.join("\n"))}</p>
 </main>`,
 	});
+
+/** 先转义模型文字，只生成标题、段落、列表和粗体，不加载回答里的图片或链接。 */
+function answerBody(text) {
+	const blocks = [];
+	let tag = "";
+	for (const raw of text.split(/\r?\n/)) {
+		const line = raw.trim();
+		const marker = /^(#{1,6}|[-*+]|\d+[.)])\s+/.exec(line);
+		let next = line ? "p" : "";
+		if (marker) next = marker[1].startsWith("#") ? "h2" : marker[1].length === 1 ? "ul" : "ol";
+		if (tag !== next || tag === "h2") {
+			if (tag) blocks.push(`</${tag}>`);
+			tag = next;
+			if (tag) blocks.push(`<${tag}>`);
+		} else if (tag === "p") blocks.push("\n");
+		if (!tag) continue;
+		const content = escapeHtml(marker ? line.slice(marker[0].length) : line).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+		blocks.push(tag === "ul" || tag === "ol" ? `<li>${content}</li>` : content);
+	}
+	if (tag) blocks.push(`</${tag}>`);
+	return blocks.join("");
+}
+
+/** @param {{nonce:string,title:string,feature:string,body:string}} answer 搜图详情，普通回答只有正文 */
+export function renderSearchPage({ nonce, title, feature, body }) {
+	const heading = title ? `<h1>${escapeHtml(title)}</h1>` : '<h1 class="label">识图结果</h1>';
+	return shell({
+		nonce,
+		body: `<main class="notice answer">
+<header>${heading}${feature ? `<p>${escapeHtml(feature)}</p>` : ""}</header>
+<article>${answerBody(body)}</article>
+</main>`,
+	});
+}
 
 /**
  * 设置面板本体。内联图标供网页端程序引用，界面由脚本生成（见 web-client.mjs）。
@@ -94,7 +128,7 @@ export function renderPanelPage({ token, nonce }) {
 
 /**
  * 链接过期、打不开之类的提示页。
- * @param {{heading:string,lines:string[],nonce:string,answer?:boolean}} options heading 是大标题；lines 是正文，每项一行
+ * @param {{heading:string,lines:string[],nonce:string}} options heading 是大标题；lines 是正文，每项一行
  * @returns {string} 网页
  */
 export const renderNoticePage = simplePage;

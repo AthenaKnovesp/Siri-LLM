@@ -105,9 +105,12 @@ export function recordAccount(name, state) {
 	patchState({ lastAccount: { name, t: Date.now() } }, state);
 }
 
-/** 清除统计、请求记录、账号响应和测试结果（余额缓存和已生成的图片不动） */
-export function resetStats() {
-	patchState({ ok: 0, fail: 0, passed: 0, last: undefined, lastAccount: undefined, test: undefined, connections: undefined, imageTests: undefined, history: undefined });
+/** 清空请求统计与记录。只有「一键清除」才同时删除账号响应和测试结果。 */
+export function resetStats({ all = false } = {}) {
+	patchState({
+		ok: 0, fail: 0, passed: 0, last: undefined, history: undefined,
+		...(all && { lastAccount: undefined, test: undefined, connections: undefined, imageTests: undefined }),
+	});
 }
 
 /**

@@ -353,7 +353,7 @@ test("概览：按页面顺序测试对话、绘图、写作和识图，分别�
 	assert.equal(panel.page(), "模型");
 });
 
-test("概览：「最近请求」的「清除」先问一句，点取消什么都不做；确认后清空记录、统计和最近测试，提示「已清除」", async () => {
+test("概览：「最近请求」的「清除」先确认，只清空请求统计和记录，保留账号响应和供应商资格", async () => {
 	const panel = await openPanel({
 		args: GROK,
 		seed: () => {
@@ -368,7 +368,7 @@ test("概览：「最近请求」的「清除」先问一句，点取消什么�
 
 	panel.cardButton("最近请求", "清除").click();
 	assert.equal(panel.dialog().querySelector("h3").textContent, "清除统计");
-	assert.match(panel.dialog().textContent, /清除累计次数、请求记录、上次账号响应和测试结果？/);
+	assert.match(panel.dialog().textContent, /清除累计请求次数、成功率、耗时统计和最近请求记录？\n所有测试结果及其他数据均会保留。/);
 	panel.answer("取消");
 	assert.equal(panel.dialog(), null);
 	assert.equal(panel.log().length, 4);
@@ -387,8 +387,11 @@ test("概览：「最近请求」的「清除」先问一句，点取消什么�
 	assert.equal(panel.tiles()["成功率"].value, "—");
 	assert.equal(panel.tiles()["成功率"].meter, null);
 	assert.equal(panel.hasHeroRow("最近测试"), false);
-	assert.equal(readState().lastAccount, undefined);
+	assert.equal(panel.tiles()["平均耗时"].value, "—");
+	assert.equal(readState().lastAccount.name, "grok-4.7");
+	assert.ok(readState().test.ok);
 	assert.equal(panel.hero().querySelector(".badge"), null);
+	assert.equal(panel.select("任务分配", "对话").children.length, 1);
 });
 
 test("概览：关闭对话后跳过对话和绘图，其他任务也关闭时不发请求", async t => {
@@ -406,16 +409,31 @@ test("概览：关闭对话后跳过对话和绘图，其他任务也关闭时�
 	assert.equal(off.button("测试连接").disabled, true);
 });
 
-test("清除统计：顶部卡片里显示着的测试结果也一起清掉", async t => {
+test("清除统计：概览、任务分配和供应商测试结果都保留，一键清除才删除", async t => {
 	const up = await startFakeProvider({ chat: () => ({ body: { choices: [{ message: { content: "pong" } }] } }) });
 	t.after(() => up.close());
 	const panel = await openPanel({ args: { Provider: "relay", RelayURL: `${up.url}/v1`, RelayModel: "m1" } });
 	panel.button("测试连接").click();
 	await panel.settle();
 	assert.match(panel.heroValue("最近测试"), /^0\/3 通过/, "只返回 pong 无法通过多轮对话检测");
+	const latest = panel.heroValue("最近测试");
+	await testConnection(panel);
+	const count = up.requests.length;
 	panel.cardButton("维护", "请求统计").click();
 	panel.answer("清除");
 	await panel.settle();
+	assert.equal(panel.heroValue("最近测试"), latest);
+	assert.match(panel.row("任务分配", "对话").textContent, /未通过/);
+	panel.section("模型供应商").querySelector(".provider").click();
+	assert.equal(panel.section("模型供应商").querySelector(".reply").textContent, "pong");
+	assert.equal(panel.select("任务分配", "对话").children.length, 1);
+	assert.equal(up.requests.length, count);
+	panel.cardButton("维护", "一键清除").click();
+	panel.answer("清除");
+	await panel.settle();
+	panel.section("模型供应商").querySelector(".provider").click();
+	assert.equal(panel.section("模型供应商").querySelector(".result"), null);
+	assert.equal(panel.select("任务分配", "对话").children.length, 0);
 	panel.go("概览");
 	assert.equal(panel.hero().querySelector(".result"), null);
 	assert.equal(panel.hero().querySelector(".hero").querySelector(".badge"), null);
@@ -1379,7 +1397,7 @@ test("维护：「恢复为模块参数」先确认，点取消什么都不做�
 	assert.match(panel.dialog().textContent, /清掉面板里保存的设置，改用 Surge 模块参数里填的值？\n自定义服务商会保留。/);
 	panel.answer("取消");
 	panel.cardButton("维护", "请求统计").click();
-	assert.match(panel.dialog().textContent, /清除累计次数/);
+	assert.match(panel.dialog().textContent, /清除累计请求次数/);
 	panel.answer("取消");
 	await panel.settle();
 	assert.ok(!panel.calls.some(call => call.action === "reset" || call.action === "clear-stats"), "点了取消，不发请求");

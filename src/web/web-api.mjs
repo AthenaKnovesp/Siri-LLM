@@ -47,7 +47,7 @@ const ACTIONS = {
 		clearSettings({ keepCustom: true });
 		return buildView();
 	},
-	/** 清除累计次数、请求记录、账号响应和测试结果 */
+	/** 只清除请求次数和记录 */
 	"clear-stats": () => {
 		resetStats();
 		return buildView();
@@ -58,7 +58,7 @@ const ACTIONS = {
 	},
 	"clear-all": () => {
 		clearConversations();
-		resetStats();
+		resetStats({ all: true });
 		clearModelCache();
 		return buildView();
 	},

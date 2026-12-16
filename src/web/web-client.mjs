@@ -455,7 +455,7 @@ export function client(boot) {
 	const historyCard = () => {
 		const items = view.history.slice(0, 8);
 		return card(
-			{ title: "最近请求", action: items.length ? linkButton("清除", clearStats) : null },
+			{ title: "最近请求", action: items.length ? linkButton("清除", () => clearData("stats")) : null },
 			items.length ? list(items.map(logRow)) : div("empty", paragraph("t", "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};
@@ -845,7 +845,7 @@ export function client(boot) {
 	const PROMPTS = {
 		SystemPrompt: { feature: "chat", title: "Siri 对话提示词", builtin: () => (val("ImageProvider") ? view.builtin.draw : view.builtin.plain), notes: "每次提问，手机上的当前时间会自动附在最后。" },
 		ComposePrompt: { feature: "compose", title: "写作工具提示词", builtin: () => view.builtin.compose, notes: "给写作工具里的「撰写」用。\n输出格式的要求（正文加三条修改建议）会自动附在后面，不用写。\n每次请求，手机上的当前时间会自动附在最后。" },
-		VisionPrompt: { feature: "vision", title: "视觉智能提示词", builtin: () => view.builtin.vision, notes: "「询问」和「搜索」都会把照片和提示词发给识图模型。\n末尾会自动附上手机的当前时间。" },
+		VisionPrompt: { feature: "vision", title: "视觉智能提示词", builtin: () => view.builtin.vision, notes: "「询问」和「搜索」都会把照片和提示词发给识图模型。\n内置时这里显示「询问」提示词，「搜索」单独生成名称、特征和详情。自定义后两者共用。末尾自动附上当前时间。" },
 	};
 
 	/** 一份提示词：折叠着只显示是「内置」还是「自定义」，点开才能看和改。选自定义时先带出内置内容，方便在它的基础上改 */
@@ -927,12 +927,12 @@ export function client(boot) {
 			{
 				title: "维护",
 				hint: customs ? status + SEP + customs + " 个自定义服务商" : status,
-				action: h("button", { class: "link cleanup", onclick: () => clearWithCache(true) }, "一键清除"),
+				action: h("button", { class: "link cleanup", onclick: () => clearData("all") }, "一键清除"),
 			},
 			list([
 				cleanupRow("对话记录", clearConversations),
-				cleanupRow("请求统计", clearStats),
-				cleanupRow("模型缓存", () => clearWithCache(false)),
+				cleanupRow("请求统计", () => clearData("stats")),
+				cleanupRow("模型缓存", () => clearData("cache")),
 			]),
 			count > 0 && h("button", { class: "row reset", onclick: resetAll }, "恢复为" + source.name),
 		);
@@ -1322,29 +1322,22 @@ export function client(boot) {
 		toast(result.ok ? "已清除对话记录" : result.error, result.ok ? "" : "bad");
 	}
 
-	async function clearStats() {
-		if (!(await ask("清除统计", "清除累计次数、请求记录、上次账号响应和测试结果？", { confirm: "清除", danger: true }))) return;
-		await applyClear(api("clear-stats"), true, "已清除");
-	}
-
-	async function clearWithCache(all) {
-		if (waitCatalog()) return;
+	async function clearData(scope) {
+		const all = scope === "all";
+		const cache = scope === "cache";
+		if (scope !== "stats" && waitCatalog()) return;
+		const title = all ? "一键清除" : cache ? "清除模型缓存" : "清除统计";
 		const message = all
-			? "清除所有对话记录（含追问照片和百度搜图卡片）、请求统计、测试结果和模型缓存？设置和已生成的图片会保留。"
-			: "清除本机所有服务商的模型列表、能力和验证结果？已保存的设置和对话记录会保留。";
-		if (!(await ask(all ? "一键清除" : "清除模型缓存", message, { confirm: "清除", danger: true }))) return;
-		const request = updateCatalog(all ? api("clear-all") : api("clear-model-cache"));
-		await applyClear(request, all, all ? "已清除三项数据" : "已清除模型缓存");
-	}
-
-	async function applyClear(request, stats, message) {
+			? "清除所有对话记录（含追问照片和百度搜图卡片）、请求统计、上次账号响应、测试结果和模型缓存？设置和已生成的图片会保留。"
+			: cache ? "清除本机所有服务商的模型列表、能力和验证结果？已保存的设置和对话记录会保留。"
+			: "清除累计请求次数、成功率、耗时统计和最近请求记录？\n所有测试结果及其他数据均会保留。";
+		if (!(await ask(title, message, { confirm: "清除", danger: true }))) return;
 		const current = view;
-		const result = await request;
+		const result = scope === "stats" ? await api("clear-stats") : await updateCatalog(all ? api("clear-all") : api("clear-model-cache"));
 		if (!view || !result.ok) return toast(result.error, "bad");
-		// 清除前发出的状态、能力和测试请求即使迟到，也不能恢复旧记录。
+		// 防止迟到的响应恢复已清除的记录。
 		statusRevision++;
-		modeRequest = null;
-		if (stats) {
+		if (all) {
 			revision++;
 			ui.testResult = null;
 			ui.checks = {};
@@ -1354,15 +1347,15 @@ export function client(boot) {
 			reloadStatus();
 			return loadModes();
 		}
-		if (stats) applyRuntime(result);
+		if (!cache) applyRuntime(result);
 		else {
 			view.modes = result.modes;
 			renderOne("hero");
 		}
 		modeInfo = savedModes();
-		if (!stats || !modeInfo) loadModes();
+		if (cache || !modeInfo || modeRequest) loadModes();
 		else renderOne("modes");
-		toast(message);
+		toast(all ? "已清除三项数据" : cache ? "已清除模型缓存" : "已清除");
 	}
 
 	async function resetAll() {

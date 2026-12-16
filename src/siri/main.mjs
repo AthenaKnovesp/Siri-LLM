@@ -1,6 +1,6 @@
 import { secondsLeft } from "../core/budget.mjs";
 import { BAIDU_SEARCH_URL } from "../core/constants.mjs";
-import { isVisualSearch, readSearchPhoto, searchBody } from "../features/baidu.mjs";
+import { DEFAULT_SEARCH_PROMPT, isVisualSearch, readSearchPhoto, searchBody } from "../features/baidu.mjs";
 import { BLANK_REFINEMENTS, composeSystem, splitCompose } from "../features/compose.mjs";
 import { resolveConfig } from "../config/config.mjs";
 import { FEATURE_NAMES, identifyFeature, isEnabled } from "../features/features.mjs";
@@ -253,6 +253,7 @@ export async function run() {
 		const photo = baidu && readSearchPhoto(input);
 		if (baidu && !photo) return finish(searchError(400, "搜图请求缺少有效的 JPEG 照片或照片过大", entered));
 		const cfg = resolveConfig(args, feature);
+		if (baidu && cfg.ok && !args.VisionPrompt?.trim()) cfg.visionPrompt = DEFAULT_SEARCH_PROMPT;
 		const scope = !baidu && cfg.ok ? conversationScope(cfg) : null;
 		const { session, messages } = baidu
 			? { messages: [{ role: "user", parts: [photo.part] }] }

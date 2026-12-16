@@ -2,11 +2,12 @@ import { ENTRY_PATH, OAUTH_HOST, PANEL_PATH } from "../core/constants.mjs";
 import { complete, log, setLogLevel } from "../core/log.mjs";
 import { headerOf } from "../core/headers.mjs";
 import { safeError } from "../security/redact.mjs";
+import { parseSearchAnswer } from "../features/baidu.mjs";
 import { searchAnswer } from "../siri/session.mjs";
 import { loadArgs } from "../config/settings.mjs";
 import { ApiError, handleApi } from "./web-api.mjs";
 import { checkToken, issueToken, randomToken } from "../security/web-auth.mjs";
-import { pageHeaders, renderNoticePage, renderPanelPage } from "./web-page.mjs";
+import { pageHeaders, renderNoticePage, renderPanelPage, renderSearchPage } from "./web-page.mjs";
 
 /** 面板页面调用接口时，在这个请求头里带访问令牌（自定义请求头会让别的网页无法跨站发请求） */
 const TOKEN_HEADER = "x-siri-token";
@@ -96,10 +97,8 @@ export async function run() {
 		if (target.kind === "vision") {
 			const nonce = newNonce();
 			const answer = searchAnswer(target.token);
-			return complete(html(answer ? 200 : 404, nonce, renderNoticePage({
-				heading: answer ? "识图结果" : "识图结果已过期",
-				lines: [answer || "请重新打开视觉智能进行搜索。"], nonce, answer: Boolean(answer),
-			})));
+			if (!answer) return complete(html(404, nonce, renderNoticePage({ heading: "识图结果已过期", lines: ["请重新打开视觉智能进行搜索。"], nonce })));
+			return complete(html(200, nonce, renderSearchPage({ nonce, ...parseSearchAnswer(answer) })));
 		}
 		if (target.kind === "api") return complete(await api(request, target.action));
 		complete(respond(404, { "Content-Type": "text/plain; charset=utf-8" }, "Not Found"));

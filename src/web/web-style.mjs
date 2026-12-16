@@ -323,8 +323,16 @@ body:has(.mask){overflow:hidden}
 .notice .logo svg{width:28px;height:28px}
 .notice h1{font-size:22px;font-weight:700;letter-spacing:-.01em}
 .notice p{margin-top:10px;color:var(--muted);white-space:pre-line}
-.notice.answer{max-width:680px;margin-top:calc(env(safe-area-inset-top) + 24px)}
-.notice.answer p{text-align:left;color:var(--text);font-size:17px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
+.notice.answer{width:calc(100% - 2 * max(16px,env(safe-area-inset-left),env(safe-area-inset-right)));max-width:680px;margin:calc(env(safe-area-inset-top) + 16px) auto calc(env(safe-area-inset-bottom) + 16px);padding:20px;border-radius:24px;text-align:left;overflow-wrap:anywhere}
+.answer header{padding-bottom:16px;border-bottom:1px solid var(--line)}
+.answer h1{line-height:1.3;text-wrap:balance}
+.answer h1.label{font-size:16px;color:var(--muted)}
+.answer header p{margin-top:6px;font-size:16px}
+.answer article{display:flex;flex-direction:column;gap:12px;margin-top:16px;font-size:17px;line-height:1.6}
+.answer article p{margin:0;color:var(--text);white-space:pre-wrap}
+.answer article h2{font-size:18px;line-height:1.4}
+.answer article ul,.answer article ol{margin:0;padding-left:1.4em}
+.answer li+li{margin-top:4px}
 
 @media (min-width:600px){
 .mask.bottom{align-items:center;padding:24px}

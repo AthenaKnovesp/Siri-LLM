@@ -109,6 +109,7 @@ Image generation is off by default. ChatGPT can decide when to draw, but generat
 
 - The panel uses opaque cards and supports light, dark, and high-contrast modes. The Recent requests list shows the model, duration, and character count. Expand a request to see call counts, timing by stage, and reported settings. DeepSeek and custom providers with balance queries can show the balance and when it was cached.
 - Follow-ups are isolated by session, provider, endpoint, and credentials. Switching accounts or relay endpoints stops the script from attaching previous text and photos. Clearing conversation history under Settings → Maintenance keeps profiles, statistics, and generated images.
+- Clear Statistics resets request counters and history only. It preserves the last account response and all test results, so verified profiles remain available for task assignment.
 - Debug logs record question length and omit account display names. The script redacts recognized credentials in errors and blocks replies that echo configured credentials.
 - The parser combines streamed tool calls from OpenAI Chat Completions, Responses, and Claude. An explicit provider error stops image generation. If a stream breaks or the answer is truncated, Siri can show text already received. Incomplete tool calls never run.
 - On the [official DashScope endpoint](docs/USAGE.md#自定义服务商), `qwen3.5-122b-a10b` and `qwen3.5-27b` stream by default and keep your reasoning settings. The script retries without tools only when the provider explicitly reports that tools are unsupported.
@@ -132,7 +133,7 @@ See the [QX device checklist](docs/QX-CHECKLIST.md) and [known limitations](docs
 ## Usage notes and limitations
 
 - **Your selected provider receives questions, relevant context, and images** for enabled features. Ask and Search in [Visual Intelligence](docs/USAGE.md#视觉智能) share the Vision switch. Turning it off restores Qianwen for Ask and Baidu for Search. Enter credentials in the key field in the panel or proxy app. Keep them out of URLs and the repository.
-- The summary, photo preview, and full answer link on Baidu image search cards still need device testing.
+- On an iPhone with QX, Baidu image search cards showed the photo and opened the full answer. The updated cards supply a name and a distinctive feature with a link to formatted details. The order of the two labels still needs device testing.
 - The proxy app stores your keys. The scripts add no separate encryption, and the panel shows only whether a key is set. If you change a relay’s scheme, host, or port in the panel, you must re-enter the credentials. **HTTP sends keys and conversations in plain text.** Use HTTPS whenever possible.
 - **Siri displays the answer all at once**, even when the provider streams it.
 - For a relay, enter the base URL or the full chat endpoint. Chat, model listing, and image generation preserve routing parameters such as `?channel=1`. Leave credentials and URL fragments (`#`) out of the address.

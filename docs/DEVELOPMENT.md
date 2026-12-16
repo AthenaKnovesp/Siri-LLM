@@ -66,6 +66,7 @@ src/models/test-model.mjs   测试模型（Surge 面板和设置面板共用）
 src/core/now.mjs          「当前时间」说明
 src/features/compose.mjs      创作（写作工具里的「撰写」）：内置提示词、输出格式、把回答拆成正文和三条建议
 src/features/vision.mjs       视觉智能（相机识图）：内置提示词、不能识图时的说明、标题
+src/features/baidu.mjs        百度搜图：照片表单、搜图提示词及卡片文字和详情拆分
 src/features/features.mjs     接管项：按 User-Agent 认出是哪个功能发的请求、各自的开关和说明
 src/core/headers.mjs      读请求头（名字不分大小写）
 src/config/config.mjs       参数解析与校验
@@ -126,11 +127,12 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 - `Provider`、`ComposeProvider`、`VisionProvider`、`ImageProvider` 保存任务分配。编辑对象仅在前端记录，获取模型和测试时临时传入相应的配置。保存时发生档位冲突，接口返回 `providerId` 和可选的 `task`，用于定位错误。
 - 内置服务使用品牌参数前缀。新增配置使用 `Custom_<编号>_` 前缀，`Builtin` 指向官方预设，留空表示自定义服务。每份配置保存自己的 `Name`、`Model`、`Key`、`Effort`、`Speed` 和适用的 `ImageModel`。任务只引用配置，写作和识图留空时跟随对话。旧版全局档位、任务档位和任务模型覆盖不再参与解析。`original` 使用请求体、服务商预设或上游默认值。
 - GPT API Key 默认使用 Responses，可选 Chat Completions。仅 QX 的 GPT 配置可使用 ChatGPT 账号，固定 Responses，速度独立读取 `AccountSpeed`，默认不指定，Fast 请求 `service_tier: "priority"`。其他官方服务用 API Key，自建接口可免密。
-- `state` 和 `model-capabilities` 返回普通候选 `testedProviders` 和带工具的对话候选 `toolProviders`。文字配置先核对本机 `connectionId`，再检查目标组合的档位。改名不改变连接指纹，清除统计会移除测试记录。纯绘图配置单独核对绘图指纹。
+- `state` 和 `model-capabilities` 返回普通候选 `testedProviders` 和带工具的对话候选 `toolProviders`。文字配置先核对本机 `connectionId`，再检查目标组合的档位。改名不改变连接指纹，清除统计保留测试记录。纯绘图配置单独核对绘图指纹。
 - `models` 返回 `models`、`hidden`、`cache` 及可选 `warning`。`model-capabilities` 接受草稿 `values`、任务 `target`（`chat`、`compose`、`vision`）及可选的 `editingProvider`。两者共享目录，`force: true` 手动刷新。能力接口的 `cacheOnly: true` 只读本机，不能同时强制刷新。`state.modes` 给出已保存配置的三项预览。
 - 目录查询参考 [Magpie 的实时列表与能力合并](https://github.com/yetone/magpie/blob/6e7acb5ee271f5d041bed06b6a4816221bd6d563/internal/catalog/live.go)，只列出当前服务商返回的 ID。GPT API Key 查询 `/v1/models`，订阅读取账号目录。上游明确返回 `has_more` 和 `last_id` 时通过 `after_id` 翻页，Gemini 官方原生目录使用 `nextPageToken`。最多 20 页或 500 个模型，共享超时预算。翻页失败保留已有缓存。本地整理的 [models.dev](https://models.dev/) 型号资料只补充图标，不授予档位，也不向外部目录发送请求。
 - 目录按服务商、地址、协议、凭据和请求头的摘要隔离。索引 `SiriLLMModelIndex` 管理独立的 `SiriLLMModels_*` 记录，最多 26 个来源，合计 90 万字符。`SiriLLMModelChecks` 最多保存 100 条实测组合，另区分模型、规格、是否携带工具、思考和速度。缓存不按时间过期。`clear-model-cache` 删除目录和验证记录，保留设置、会话、余额及请求统计。
-- 设置页的「一键清除」调用 `clear-all`，合并执行 `clear-conversations`、`clear-stats` 和 `clear-model-cache` 对应的清理操作，返回更新后的面板状态。保留设置、余额和已生成的图片。
+- `clear-stats` 只重置成功、失败、放行次数和请求记录（`last`、`history`），保留账号响应、连接与绘图测试记录，以及页面上的临时测试结果。
+- 设置页的「一键清除」调用 `clear-all`，清理对话、请求统计和模型缓存，同时删除账号响应和测试结果，返回更新后的面板状态。保留设置、余额和已生成的图片。
 - 连接测试、能力检测和请求历史的 `metrics.mode` 中，`selectedEffort/selectedSpeed` 表示面板指定值，`effort/speed` 表示最终请求，`reportedEffort/reportedSpeed` 为上游回报。只记录可识别的档位和非负整数 `reasoningTokens`。缺少回执时不推断档位，`accepted` 只说明参数组合是否被明确拒绝或返回了有效回答。
 
 ### 档位依据

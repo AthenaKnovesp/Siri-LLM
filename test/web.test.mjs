@@ -4,6 +4,7 @@ import vm from "node:vm";
 import { surge } from "./surge-global.mjs";
 import { ENTRY_PATH, OAUTH_HOST, PANEL_PATH, PATTERNS } from "../src/core/constants.mjs";
 import { readSettings } from "../src/config/settings.mjs";
+import { saveSearchCard } from "../src/siri/session.mjs";
 import { route, run } from "../src/web/web.mjs";
 import { TOKEN_TTL } from "../src/security/web-auth.mjs";
 import { argString, startFakeProvider } from "./helpers.mjs";
@@ -97,6 +98,43 @@ test("入口：原来页面的查询参数不会带进跳转地址；重复点�
 	const first = tokenOf();
 	await call(ENTRY_PATH);
 	assert.equal(tokenOf(), first);
+});
+
+test("搜图详情：名称和特征各显示一次，正文支持标题、段落、列表和粗体，模型文字不能注入网页代码", async () => {
+	surge.reset();
+	const id = "a".repeat(32);
+	const text = [
+		"名称：笔记本 <Pro>", "特征：轻薄 & 便携", "",
+		"## 外观", "银色**机身**", "型号不确定", "",
+		"周边物品", "- **水瓶**", "- 鼠标", "### 其他",
+		"1. **<script>**", "2. <img src=x>", "不能确认**未闭合",
+	].join("\r\n");
+	saveSearchCard({ id, t: Date.now(), text, photo: "photo-secret" });
+	const page = await call(`${PANEL_PATH}vision/${id}`);
+	assert.equal(page.status, 200);
+	assert.equal(page.headers["Cache-Control"], "no-store");
+	assert.doesNotMatch(page.headers["Content-Security-Policy"], /script-src|connect-src/);
+	assert.ok(page.body.includes("<h1>笔记本 &lt;Pro&gt;</h1><p>轻薄 &amp; 便携</p>"));
+	assert.ok(page.body.includes("<h2>外观</h2><p>银色<strong>机身</strong>\n型号不确定</p><p>周边物品</p>"));
+	assert.ok(page.body.includes("<ul><li><strong>水瓶</strong></li><li>鼠标</li></ul><h2>其他</h2>"));
+	assert.ok(page.body.includes("<ol><li><strong>&lt;script&gt;</strong></li><li>&lt;img src=x&gt;</li></ol><p>不能确认**未闭合</p>"));
+	assert.doesNotMatch(page.body, /名称：|特征：|识图结果|class="logo"|photo-secret|<script|<img/);
+});
+
+test("搜图详情：普通回答保留全文和换行，失效后只显示原有提示页", async () => {
+	surge.reset();
+	const id = "b".repeat(32);
+	const path = `${PANEL_PATH}vision/${id}`;
+	const text = "这双鞋与 **Campus 系列**相似。\n无法确认型号。\n\n请查看鞋舌。";
+	saveSearchCard({ id, t: Date.now(), text, photo: "photo" });
+	const page = await call(path);
+	assert.match(page.body, /识图结果<\/h1>/);
+	assert.ok(page.body.includes("<p>这双鞋与 <strong>Campus 系列</strong>相似。\n无法确认型号。</p><p>请查看鞋舌。</p>"));
+	surge.reset();
+	const expired = await call(path);
+	assert.equal(expired.status, 404);
+	assert.match(expired.body, /<h1>识图结果已过期<\/h1>/);
+	assert.doesNotMatch(expired.body, /<article>|Campus|<script/);
 });
 
 test("面板页：令牌正确才给页面；页面带安全响应头，随机数在响应头和页面里一致，页面脚本语法正确", async () => {
