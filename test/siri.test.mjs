@@ -217,11 +217,13 @@ test("userText / deriveSummary：去掉唤醒词、取首行、摘要最多 20 �
 	assert.equal(deriveSummary([]), "对话");
 });
 
-test("describeShape 保留结构、折叠长文本（图片 base64 不会进日志）", () => {
+test("describeShape 只保留协议结构、字符串长度，不记录短句、密钥或图片前缀", () => {
 	const shape = describeShape({ input: [{ type: "message", message: { content: [{ image_url: { url: `data:image/jpeg;base64,${"A".repeat(5000)}` } }] } }], stream: true });
 	assert.equal(shape.input[0].type, "message");
 	assert.equal(shape.stream, true);
-	assert.match(shape.input[0].message.content[0].image_url.url, /^data:image\/j…<长度 5023>$/);
+	assert.equal(shape.input[0].message.content[0].image_url.url, "<长度 5023>");
+	const debug = describeShape({ role: "user", text: "私密短句", token: "隐私".repeat(20), type: "未知字段" });
+	assert.deepEqual(debug, { role: "user", text: "<长度 4>", token: "<长度 40>", type: "<长度 4>" });
 	assert.ok(!JSON.stringify(shape).includes("AAAA"));
 });
 

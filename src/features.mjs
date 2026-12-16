@@ -71,14 +71,15 @@ const FALLBACK = "chat";
  * 判断一条发往千问对话接口的请求是哪一类功能发的。
  * @param {string} userAgent 请求头里的 User-Agent
  * @param {object} [body] 请求体 JSON（User-Agent 认不出来时才看它）
+ * @param {"chat"|"compose"} [mode] 请求头、分组均未知时采用响应格式识别出的功能
  * @returns {"chat"|"compose"|"vision"} 功能 id
  */
-export function identifyFeature(userAgent, body) {
+export function identifyFeature(userAgent, body, mode = FALLBACK) {
 	const agent = String(userAgent ?? "").trim();
 	const byAgent = FEATURES.find(feature => feature.userAgent?.test(agent));
 	if (byAgent) return byAgent.id;
 	const group = String(body?.configuration?.response_configuration_group_id ?? "");
-	return FEATURES.find(feature => feature.group?.test(group))?.id ?? FALLBACK;
+	return FEATURES.find(feature => feature.group?.test(group))?.id ?? mode;
 }
 
 /**

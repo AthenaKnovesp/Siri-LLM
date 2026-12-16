@@ -97,7 +97,7 @@ export async function run() {
 		const balance = cfg.ok && cfg.accountText.includes("{balance}") ? await getBalance(cfg) : undefined;
 		const state = cfg.ok && (USES_HISTORY.test(cfg.accountText) || cfg.accountText.includes("{count}")) ? readState() : undefined;
 		const name = describeAccount(cfg, balance, { args, state });
-		log.info(`账号信息：${name}`);
+		log.info("已生成账号显示名");
 		// 手动访问 /me?check=1 核对配置时，不覆盖待排查的账号响应。
 		if (!/[?&]check=1(?:&|$)/.test(globalThis.$request?.url)) recordAccount(name);
 		// 账号地址固定，保存模型或修改模板后不应复用先前的账号名。

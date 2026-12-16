@@ -179,7 +179,7 @@ test("parseResponse（OpenAI Responses）：content 是字符串、拒绝回答�
 	assert.deepEqual(parseResponse(200, responsesBody([])), { text: "", toolCalls: [] });
 	const partial = JSON.stringify({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [message({ type: "output_text", text: "写到一半" })] });
 	assert.equal(parseResponse(200, partial).text, "写到一半");
-	assert.deepEqual(parseResponse(200, responsesBody([{ type: "function_call", name: "f", arguments: "不是 JSON" }])).toolCalls, [{ name: "f", arguments: {} }]);
+	assert.throws(() => parseResponse(200, responsesBody([{ type: "function_call", name: "f", arguments: "不是 JSON" }])), /工具调用参数/);
 });
 
 test("parseResponse（OpenAI Responses）：服务商报错（HTTP 错误、失败状态）都抛出中文信息", () => {
@@ -199,6 +199,69 @@ test("parseResponse（OpenAI Responses 的流式）：个别服务忽略 stream:
 	assert.deepEqual(parseResponse(200, sse), { text: "你好", toolCalls: [] });
 	const failed = `event: response.failed\ndata: ${JSON.stringify({ type: "response.failed", response: { error: { message: "额度用完了" } } })}\n\n`;
 	assert.throws(() => parseResponse(200, failed), /上游报错：.*额度用完了/);
+});
+
+const streamed = (...events) => parseResponse(200, events.map(event => "data: " + (event === "[DONE]" ? event : JSON.stringify(event))).join("\r\n\r\n"));
+const chatChunk = (delta, finish_reason = null) => ({ choices: [{ delta, finish_reason }] });
+const draw = { name: "generate_image", arguments: JSON.stringify({ prompt: "熊猫" }) };
+
+test("Chat SSE 按序号合并交错的工具调用，文字和参数与 JSON 相同", () => {
+	const tools = [{ function: draw }, { function: { name: "other", arguments: "{}" } }];
+	const full = parseResponse(200, JSON.stringify({ choices: [{ message: { content: "绘图", tool_calls: tools } }] }));
+	const stream = streamed(
+		chatChunk({ content: "绘", tool_calls: [{ index: 0, function: { name: "generate_", arguments: '{"prompt":"熊' } }] }),
+		chatChunk({ content: "图", tool_calls: [{ index: 1, ...tools[1] }] }),
+		chatChunk({ tool_calls: [{ index: 0, function: { name: "image", arguments: '猫"}' } }] }),
+		chatChunk({}, "tool_calls"),
+		"[DONE]",
+	);
+	assert.deepEqual(stream, full);
+});
+
+test("Responses SSE 参数分片与 done、completed 中的完整副本不重复计入", () => {
+	const item = { type: "function_call", id: "tool", ...draw };
+	const response = { output: [{ type: "message", content: "绘图" }, item] };
+	const full = parseResponse(200, JSON.stringify(response));
+	const parts = [
+		{ type: "response.output_text.delta", delta: "绘图" },
+		{ type: "response.output_item.added", output_index: 1, item: { ...item, arguments: "" } },
+		{ type: "response.function_call_arguments.delta", output_index: 1, delta: draw.arguments.slice(0, 6) },
+		{ type: "response.function_call_arguments.delta", output_index: 1, delta: draw.arguments.slice(6) },
+	];
+	assert.deepEqual(streamed(...parts, "[DONE]"), full);
+	parts.push({ type: "response.function_call_arguments.done", output_index: 1, arguments: draw.arguments });
+	parts.push({ type: "response.output_item.done", output_index: 1, item });
+	assert.deepEqual(streamed(...parts), full);
+	assert.deepEqual(streamed(...parts, { type: "response.completed", response }), full);
+});
+
+test("Claude SSE 合并 input_json_delta，忽略思考，工具调用与 JSON 相同", () => {
+	const tool = { type: "tool_use", name: draw.name, input: JSON.parse(draw.arguments) };
+	const full = parseResponse(200, JSON.stringify({ content: [{ type: "text", text: "绘图" }, tool] }));
+	const stream = streamed(
+		{ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "思考" } },
+		{ type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "绘图" } },
+		{ type: "content_block_start", index: 2, content_block: { ...tool, input: {} } },
+		{ type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: '{"prompt":' } },
+		{ type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: '"熊猫"}' } },
+		{ type: "content_block_stop", index: 2 },
+		{ type: "message_stop" },
+	);
+	assert.deepEqual(stream, full);
+});
+
+test("SSE 中断、参数类型错误、损坏的 JSON 不能触发绘图或泄露原文", () => {
+	const start = chatChunk({ tool_calls: [{ index: 0, function: draw }] });
+	assert.throws(() => streamed(start), /中断/);
+	assert.throws(() => streamed(start, chatChunk({}, "length"), "[DONE]"), /截断/);
+	assert.throws(() => streamed(start, chatChunk({}, "content_filter"), "[DONE]"), /拒绝/);
+	for (const args of ["{", "[]", "null", '{"prompt":42}', '{"caption":{}}']) {
+		const fn = { ...draw, arguments: args };
+		assert.throws(() => streamed(chatChunk({ tool_calls: [{ index: 0, function: fn }] }), "[DONE]"), UpstreamError);
+	}
+	assert.throws(() => parseResponse(200, 'data: {"private":"secret"'), error => error instanceof UpstreamError && !error.message.includes("secret"));
+	assert.equal(streamed({ type: "response.refusal.delta", delta: "不能答复" }).text, "不能答复");
+	assert.equal(parseResponse(200, ': ping\n\ndata: {"choices":\ndata: [{"delta":{"content":"好"}}]}\n\n').text, "好");
 });
 
 test("stripThinking：只去掉回答开头的思考（think / thinking / thought / reasoning），连着几段、前后空白、大小写都照顾到", () => {

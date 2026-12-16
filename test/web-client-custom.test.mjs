@@ -194,7 +194,7 @@ test("高级选项：默认折叠，摘要写「默认」；点开有识图能�
 	panel.row(CARD, "高级选项").click();
 	assert.equal(panel.row(CARD, "高级选项").getAttribute("aria-expanded"), "true");
 	assert.match(panel.section(CARD).querySelector(".foot").textContent, /「长度字段」只在设置了回答长度上限时才会用到。/);
-	assert.deepEqual(panel.labels(CARD), ["服务商", "名称", "接口格式", "地址", "模型", "密钥", "高级选项", "识图能力", "User-Agent", "长度字段"]);
+	assert.deepEqual(panel.labels(CARD), ["服务商", "名称", "接口格式", "地址", "模型", "密钥", "高级选项", "识图能力", "余额地址", "余额字段", "User-Agent", "长度字段"]);
 	assert.equal(panel.value(CARD, "识图能力"), "自动（按能识图处理）");
 	assert.equal(panel.input(CARD, "User-Agent").attrs.placeholder, USER_AGENT);
 	assert.equal(panel.value(CARD, "长度字段"), "默认（max_tokens）");

@@ -196,6 +196,14 @@ test("saveSettings：没有对应编号的残留设置项存不进去；remove �
 	assert.equal(readSettings()[C("Name")], "我的中转");
 });
 
+test("删除自定义服务商时，清除引用它的任务服务商和模型，保留其他任务", () => {
+	fresh();
+	saveSettings({ set: { ...draft(), VisionProvider: `custom:${ID}`, VisionModel: "vis", ComposeProvider: "claude", ComposeModel: "writer" } });
+	assert.equal(resolveConfig(loadArgs(), "vision").model, "vis");
+	saveSettings({ set: { CustomIds: "" } });
+	assert.deepEqual(readSettings(), { ComposeProvider: "claude", ComposeModel: "writer" });
+});
+
 test("clearSettings：默认全清；keepCustom 只保留自定义服务商（编号清单和各项设置），别的都清掉；没有自定义服务商就整个存储删掉", () => {
 	fresh();
 	saveSettings({ set: { ...draft({ Key: "k1" }), Provider: "claude", Timeout: "70" } });

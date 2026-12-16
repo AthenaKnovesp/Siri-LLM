@@ -159,11 +159,12 @@ export const resolveImageConfig = args => resolveImage(args);
  * 内置服务商的地址、格式、模型和密钥。
  * @param {string} name PROVIDERS 里的名称
  * @param {(key: string) => string} text 读取参数
+ * @param {string} override 本次任务单独指定的模型，空值沿用服务商设置
  * @returns {object} 成功时 { ok: true, provider, label, format, baseURL, key, model, vision, site, maxTokensField, thirdParty }（预设带 body 时还有 body）；失败时 { ok: false, error, issue, provider, label, model }
  */
-function resolveBuiltin(name, text) {
+function resolveBuiltin(name, text, override) {
 	const preset = PROVIDERS[name];
-	const model = text(`${preset.arg}Model`) || preset.model;
+	const model = override || text(`${preset.arg}Model`) || preset.model;
 	const key = text(`${preset.arg}Key`).replace(/^Bearer\s+/i, "");
 	const failed = (issue, error) => ({ ok: false, issue, error, provider: name, label: preset.label, model });
 	const body = preset.body?.(model) ?? {};
@@ -199,17 +200,21 @@ function resolveBuiltin(name, text) {
 /**
  * 把参数整理成一份可直接用的配置。
  * @param {Record<string, string>} args parseArgument 的结果（再加上设置面板里保存的）
+ * @param {string} [feature] compose 和 vision 可单独选服务商和模型，其余使用对话设置
  * @returns {object} 成功时 { ok: true, provider, label, format, baseURL, key, model, vision, site, maxTokensField, thirdParty, maxTokens, timeout, policy, system, composePrompt, visionPrompt, image, accountText }，
  *   自定义服务商还可能有 apiVersion（Azure）、userAgent、headers、body；
  *   失败时 { ok: false, error, issue?, provider?, label?, model? }（面板和 Siri 显示 error，账号名用简短的 issue）
  */
-export function resolveConfig(args) {
+export function resolveConfig(args, feature = "chat") {
 	const text = key => args[key] ?? "";
-	const name = resolveProviderName(text("Provider") || DEFAULT_PROVIDER);
-	if (!name) return { ok: false, error: `Provider 填得不对（${text("Provider")}）。可以填：${Object.keys(PROVIDERS).join("、")}` };
+	const task = feature === "compose" ? "Compose" : feature === "vision" ? "Vision" : "";
+	const provider = task && text(`${task}Provider`) ? `${task}Provider` : "Provider";
+	const name = resolveProviderName(text(provider) || DEFAULT_PROVIDER);
+	if (!name) return { ok: false, error: `${provider} 填得不对（${text(provider)}）。可以填：${Object.keys(PROVIDERS).join("、")}` };
 
+	const override = task && text(`${task}Model`);
 	const customId = parseProviderId(name);
-	const base = customId ? resolveCustom(args, customId) : resolveBuiltin(name, text);
+	const base = customId ? resolveCustom(args, customId, override) : resolveBuiltin(name, text, override);
 	if (!base.ok) return base;
 
 	const image = resolveImage(args);

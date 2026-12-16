@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { cachedBalance, getBalance, supportsBalance } from "../src/balance.mjs";
+import { cachedBalance, cachedBalanceInfo, getBalance, getBalanceInfo, supportsBalance } from "../src/balance.mjs";
 import { resolveConfig } from "../src/config.mjs";
+import { normalizeValues, validateBalanceSettings } from "../src/settings-rules.mjs";
 import { startFakeProvider } from "./helpers.mjs";
 
 const deepseek = (key = "sk-ds-1234567890") => resolveConfig({ Provider: "deepseek", DeepSeekKey: key });
@@ -18,10 +19,80 @@ async function fakeDeepSeek(t, handler) {
 	return up;
 }
 
-test("supportsBalance：目前只有 DeepSeek", () => {
+test("supportsBalance：内置服务商只有 DeepSeek", () => {
 	assert.equal(supportsBalance(deepseek()), true);
 	assert.equal(supportsBalance(resolveConfig({ GrokKey: "k" })), false);
 	assert.equal(supportsBalance(resolveConfig({ Provider: "claude", ClaudeKey: "k" })), false);
+});
+
+test("区分从未查询、失败、实时、缓存和过期；失败保留上次成功的时间", async t => {
+	let status = 401;
+	await fakeDeepSeek(t, () => ({ status, body: balanceBody(cny("5")) }));
+	const cfg = deepseek();
+	assert.deepEqual(cachedBalanceInfo(cfg), { status: "empty" });
+	assert.deepEqual(await getBalanceInfo(cfg), { status: "error", failed: true });
+	status = 200;
+	const fresh = await getBalanceInfo(cfg);
+	assert.deepEqual([fresh.status, fresh.text, typeof fresh.t], ["fresh", "¥5.00", "number"]);
+	assert.deepEqual(await getBalanceInfo(cfg), { ...fresh, status: "cached" });
+	status = 503;
+	assert.deepEqual(await getBalanceInfo(cfg, { force: true }), { ...fresh, status: "stale", failed: true });
+	const state = JSON.parse(surge.store.get("SiriLLM"));
+	state.balance.t -= 6 * 60 * 1000;
+	surge.store.set("SiriLLM", JSON.stringify(state));
+	assert.deepEqual(cachedBalanceInfo(cfg), { ...fresh, t: state.balance.t, status: "stale" });
+	assert.deepEqual(await getBalanceInfo(deepseek("other")), { status: "error", failed: true });
+	assert.deepEqual(cachedBalanceInfo(resolveConfig({ GrokKey: "g" })), { status: "unsupported" });
+});
+
+const custom = {
+	Provider: "custom:abc",
+	CustomIds: "abc",
+	Custom_abc_URL: "https://r.test/v1",
+	Custom_abc_Key: "demo-key",
+	Custom_abc_Model: "m",
+	Custom_abc_Headers: "X-Project: p",
+	Custom_abc_BalanceURL: "https://R.test:443/user/balance",
+	Custom_abc_BalancePath: "data.0.credit",
+};
+
+test("余额配置要求成对填写，拒绝跨源、URL 凭据和不安全的字段路径", async () => {
+	surge.reset();
+	assert.deepEqual(normalizeValues(custom).errors, []);
+	assert.equal(validateBalanceSettings(custom), "");
+	for (const url of ["", "https://r.test.evil/x", "https://r.test@evil/x", "http://r.test/x", "https://r.test:444/x", "https://r.test\\@evil/x", "https://r.test/x?key=demo", "https://r.test/#x"]) {
+		const args = { ...custom, Custom_abc_BalanceURL: url };
+		assert.ok(validateBalanceSettings(args), url);
+		assert.equal(await getBalance(resolveConfig(args)), undefined);
+	}
+	for (const path of ["data..credit", "constructor.name", "__proto__.credit", "foo[1]", "data.value\nkey"]) {
+		assert.equal(normalizeValues({ Custom_abc_BalancePath: path }).errors.length, 1);
+	}
+	assert.equal(surge.calls.length, 0);
+});
+
+test("自定义余额沿用认证头，禁用重定向，支持数组里的金额和零；不直接展示上游文本", async t => {
+	let credit = "10.50";
+	const up = await startFakeProvider({ other: () => ({ body: { data: [{ credit }] } }) });
+	t.after(() => up.close());
+	surge.reset();
+	surge.route = url => url.replace("https://R.test:443", up.url);
+	const cfg = resolveConfig(custom);
+	assert.equal(supportsBalance(cfg), true);
+	assert.equal(await getBalance(cfg), "10.50");
+	const first = up.requests[0];
+	assert.deepEqual([first.method, first.url, first.headers.authorization, first.headers["x-project"]], ["GET", "/user/balance", "Bearer demo-key", "p"]);
+	assert.equal(surge.calls[0]["auto-redirect"], false);
+	for (const patch of [{ Custom_abc_Key: "other" }, { Custom_abc_BalancePath: "other" }, { Custom_abc_Headers: "X-Project: z" }, { Custom_abc_BalanceURL: "https://r.test/other" }]) {
+		assert.equal(cachedBalance(resolveConfig({ ...custom, ...patch })), undefined);
+	}
+	credit = 0;
+	assert.equal(await getBalance(cfg, { force: true }), "0");
+	for (credit of [null, false, [], {}, " ", "sk-demo-key", "1.2e9999"]) {
+		const result = await getBalanceInfo(cfg, { force: true });
+		assert.deepEqual([result.status, result.text, result.failed], ["stale", "0", true]);
+	}
+	assert.ok(!surge.store.get("SiriLLM").includes("demo-key"));
 });
 
 test("DeepSeek：请求地址与认证头正确，余额格式化成 ¥110.00", async t => {

@@ -1,7 +1,8 @@
 import { describeAccount } from "./account.mjs";
 import { ARGUMENTS } from "./arguments.mjs";
-import { cachedBalance, getBalance, supportsBalance } from "./balance.mjs";
+import { cachedBalanceInfo, getBalanceInfo, supportsBalance } from "./balance.mjs";
 import { bytesToBase64 } from "./bytes.mjs";
+import { testCapability } from "./capability.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "./compose.mjs";
 import { TIMEOUT, defaultSystemPrompt, maskKey, resolveConfig, resolveImageConfig } from "./config.mjs";
 import { USER_AGENT } from "./constants.mjs";
@@ -13,8 +14,10 @@ import { failureText } from "./llm.mjs";
 import { isChatModel, listModels } from "./models.mjs";
 import { describeEntry, describeTest } from "./panel.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "./providers.mjs";
+import { requestSecrets } from "./redact.mjs";
+import { clearConversations } from "./session.mjs";
 import { clearSettings, loadArgs, readSettings, saveSettings } from "./settings.mjs";
-import { isSettingName, normalizeValues } from "./settings-rules.mjs";
+import { isSettingName, normalizeValues, validateBalanceSettings } from "./settings-rules.mjs";
 import { readState, recordTest, resetStats } from "./state.mjs";
 import { matchingTest, testModel } from "./test-model.mjs";
 import { DEFAULT_VISION_PROMPT } from "./vision.mjs";
@@ -82,6 +85,31 @@ function summarize(cfg, image) {
 	};
 }
 
+/** 最近请求按功能和实际模型统计。耗时只看成功样本，HTTP 次数包含失败、重发和下载。 */
+function performanceByModel(records) {
+	const groups = new Map();
+	for (const entry of records) {
+		if (entry.pass || !entry.model) continue;
+		const feature = entry.kind === "image" ? "image" : entry.feature ?? "chat";
+		const key = JSON.stringify([feature, entry.provider, entry.model]);
+		if (!groups.has(key)) groups.set(key, { feature, label: entry.label, model: entry.model, times: [], calls: 0, counted: 0 });
+		const group = groups.get(key);
+		if (entry.ok && Number.isFinite(entry.ms)) group.times.push(entry.ms);
+		if (Number.isInteger(entry.metrics?.calls)) {
+			group.calls += entry.metrics.calls;
+			group.counted++;
+		}
+	}
+	return Array.from(groups.values(), ({ times, ...group }) => {
+		times.sort((a, b) => a - b);
+		const n = times.length;
+		return { ...group, samples: n, medianMs: n ? (times[Math.floor((n - 1) / 2)] + times[Math.floor(n / 2)]) / 2 : null };
+	});
+}
+
+/** 保留原 balance 字符串，并补充读数来源和最后成功时间。 */
+const balanceDetails = info => ({ status: info.status, failed: Boolean(info.failed), updatedAt: info.t ?? null, when: info.t ? time("MM-dd HH:mm:ss", info.t) : "" });
+
 /**
  * 面板需要的全部信息：当前生效的设置（密钥只给遮蔽后的样子）、服务商清单、内置提示词、运行状态。
  * @returns {object} 一份 JSON
@@ -123,7 +151,9 @@ export function buildView() {
 		}
 	}
 
-	const balance = cfg.ok ? cachedBalance(cfg) : undefined;
+	for (const name of ["ComposeProvider", "ComposeModel", "VisionProvider", "VisionModel"]) values[name] = args[name] ?? "";
+	const balanceInfo = cfg.ok && supportsBalance(cfg) ? cachedBalanceInfo(cfg) : null;
+	const balance = balanceInfo?.text;
 	const test = matchingTest(cfg, state.test);
 	const records = Array.isArray(state.history) ? state.history : [];
 	const finished = records.filter(entry => entry.ok === true && typeof entry.ms === "number");
@@ -152,13 +182,15 @@ export function buildView() {
 		templates: TEMPLATES,
 		features,
 		stats,
+		performance: performanceByModel(records),
 		history: records.map(describeEntry),
 		config: summarize(cfg, resolveImageConfig(args)),
 		status: {
 			test: test ? describeTest(test) : "",
 			testOk: test ? test.ok : null,
 			balance: balance ?? null,
-			balanceSupported: cfg.ok && supportsBalance(cfg),
+			balanceSupported: Boolean(balanceInfo),
+			...(balanceInfo && { balanceInfo: balanceDetails(balanceInfo) }),
 			accountName: describeAccount(cfg, balance, { args, state }),
 			lastAccount: describeLastAccount(state.lastAccount),
 		},
@@ -206,18 +238,24 @@ function save({ set = {}, remove = [] }) {
 	const { values, errors } = normalizeValues(set);
 	if (errors.length > 0) throw new ApiError(errors.map(item => item.error).join("\n"));
 	if (!Array.isArray(remove) || remove.some(name => !isSettingName(name))) throw new ApiError("要恢复的设置项不对。");
+	const next = { ...readSettings(), ...values };
+	for (const name of remove) delete next[name];
+	const issue = validateBalanceSettings(loadArgs(next));
+	if (issue) throw new ApiError(issue);
 	saveSettings({ set: values, remove });
 	return buildView();
 }
 
 /**
  * 用草稿里的设置问模型一句话，并记下结果（Surge 里的面板也会显示）。
- * @param {{values?:object,prompt?:string}} body values 是草稿；prompt 是要问的话，不填就问 pong
+ * @param {{values?:object,prompt?:string,capability?:string}} body values 是草稿；prompt 是要问的话，不填就问 pong
  * @returns {Promise<object>} { ok, label, model, ms, reply | error }
  */
-async function test({ values, prompt }) {
-	const cfg = resolveConfig(draftArgs(values));
+async function test({ values, prompt, capability }) {
+	if (capability !== undefined && !["vision", "compose", "context", "tools"].includes(capability)) throw new ApiError("未知的检测项目。");
+	const cfg = resolveConfig(draftArgs(values), capability);
 	if (!cfg.ok) return { ok: false, error: plain(cfg.error) };
+	if (capability) return testCapability(cfg, capability, Math.min(cfg.timeout, WAIT.test));
 	const text = typeof prompt === "string" ? prompt.trim().slice(0, 2000) : "";
 	const { reply, ...result } = await testModel(cfg, { ...(text && { text }), timeout: Math.min(cfg.timeout, WAIT.test) });
 	recordTest(result);
@@ -226,27 +264,32 @@ async function test({ values, prompt }) {
 
 /**
  * 向服务商要模型列表，让面板里可以直接选。
- * @param {{values?:object,target?:"chat"|"image"}} body values 是草稿；target 是给对话还是给绘图选
+ * @param {{values?:object,target?:"chat"|"image"|"compose"|"vision"}} body values 是草稿；target 是给对话还是给绘图选
  * @returns {Promise<object>} { ok, models, hidden } 或 { ok: false, error }。选对话模型时，名字看起来不是对话的（嵌入、语音、画图……）放在 hidden 里，其余在 models 里；选绘图模型时全在 models 里
  */
-async function models({ values, target }) {
-	const args = withPlaceholderModels(draftArgs(values));
+async function models({ values, target = "chat" }) {
+	if (!["chat", "image", "compose", "vision"].includes(target)) throw new ApiError("未知的模型类型。");
+	const args = draftArgs(values);
+	if (target === "compose" || target === "vision") {
+		const task = target === "compose" ? "Compose" : "Vision";
+		args.Provider = args[task + "Provider"] || args.Provider;
+	}
 	let source;
 	if (target === "image") {
-		const image = resolveImageConfig(args);
+		const image = resolveImageConfig(withPlaceholderModels(args));
 		if (!image) return { ok: false, error: "还没有选绘图的服务商。" };
 		if (!image.ok) return { ok: false, error: plain(image.error) };
 		// 画图接口是 OpenAI 风格的，列模型也用 OpenAI 的写法
 		source = { ...image, format: "openai", ...(args.Policy && { policy: args.Policy }) };
 	} else {
-		source = resolveConfig(args);
+		source = resolveConfig(withPlaceholderModels(args), target);
 		if (!source.ok) return { ok: false, error: plain(source.error) };
 	}
 	try {
 		const all = await listModels(source, { timeout: WAIT.models });
 		return target === "image" ? { ok: true, models: all, hidden: [] } : { ok: true, models: all.filter(isChatModel), hidden: all.filter(id => !isChatModel(id)) };
 	} catch (error) {
-		return { ok: false, error: failureText(error) };
+		return { ok: false, error: failureText(error, ...requestSecrets(source)) };
 	}
 }
 
@@ -269,7 +312,7 @@ async function draw({ values, prompt }) {
 		const info = inspectImage(bytes);
 		return { ok: true, ...base, ms: Date.now() - started, mime: info.mime, width: info.width, height: info.height, size: bytes.length, b64: bytesToBase64(bytes) };
 	} catch (error) {
-		return { ok: false, ...base, ms: Date.now() - started, error: failureText(error) };
+		return { ok: false, ...base, ms: Date.now() - started, error: failureText(error, ...requestSecrets(image)) };
 	}
 }
 
@@ -283,8 +326,8 @@ async function balance({ force = false }) {
 	const args = loadArgs();
 	const cfg = resolveConfig(args);
 	if (!cfg.ok || !supportsBalance(cfg)) return { ok: true, balance: null };
-	const text = await getBalance(cfg, { force, timeout: WAIT.balance });
-	return { ok: true, balance: text ?? null, accountName: describeAccount(cfg, text, { args, state: readState() }) };
+	const info = await getBalanceInfo(cfg, { force, timeout: WAIT.balance });
+	return { ok: true, balance: info.text ?? null, balanceInfo: balanceDetails(info), accountName: describeAccount(cfg, info.text, { args, state: readState() }) };
 }
 
 const ACTIONS = {
@@ -303,6 +346,10 @@ const ACTIONS = {
 	"clear-stats": () => {
 		resetStats();
 		return buildView();
+	},
+	"clear-conversations": () => {
+		clearConversations();
+		return { ok: true };
 	},
 };
 

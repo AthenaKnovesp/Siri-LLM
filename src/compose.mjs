@@ -66,13 +66,15 @@ function cleanRefinement(line) {
  * 约定的格式是：正文，单独一行 @@@，再是 3 行建议。没有 @@@ 时整段都是正文；建议不够三条时用 DEFAULT_REFINEMENTS 补齐。
  * 以最后一个单独成行的 @@@ 为界，所以正文里即使写了一行 @@@ 也不会被误拆。
  * @param {string} raw 模型的回答
- * @returns {{body:string,refinements:string[]}} 正文（可能为空，调用方要判断）和恰好三条建议
+ * @param {boolean} [strict] 检测写作能力时要求三条来自模型的建议
+ * @returns {{body:string,refinements:string[]}|null} 正文和三条建议；严格检测未通过时返回 null
  */
-export function splitCompose(raw) {
+export function splitCompose(raw, strict = false) {
 	const lines = raw.trim().split(/\r?\n/);
 	const at = lines.findLastIndex(line => DIVIDER.test(line));
-	if (at < 0) return { body: lines.join("\n").trim(), refinements: [...DEFAULT_REFINEMENTS] };
+	if (at < 0) return strict ? null : { body: lines.join("\n").trim(), refinements: [...DEFAULT_REFINEMENTS] };
 	const refinements = [...new Set(lines.slice(at + 1).map(cleanRefinement).filter(Boolean))].slice(0, 3);
+	if (strict && refinements.length < 3) return null;
 	for (const fallback of DEFAULT_REFINEMENTS) if (refinements.length < 3 && !refinements.includes(fallback)) refinements.push(fallback);
 	return { body: lines.slice(0, at).join("\n").trim(), refinements };
 }

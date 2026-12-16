@@ -1,5 +1,5 @@
 import { IMAGE_PROVIDERS, TIMEOUT, normalizeRelayURL } from "./config.mjs";
-import { FORMATS, MAX_CUSTOM, TOKEN_FIELDS, VISION_MODES, isCustomId, parseBody, parseCustomName, parseHeaders, parseProviderId } from "./custom.mjs";
+import { FORMATS, MAX_CUSTOM, TOKEN_FIELDS, VISION_MODES, isBalancePath, isBalanceURL, isCustomId, parseBalance, parseBody, parseCustomName, parseHeaders, parseIds, parseProviderId } from "./custom.mjs";
 import { FEATURES } from "./features.mjs";
 import { PROVIDERS, resolveProviderName } from "./providers.mjs";
 
@@ -115,6 +115,8 @@ const RULES = {
 		return unique.length > MAX_CUSTOM ? fail(`最多添加 ${MAX_CUSTOM} 个自定义服务商。`) : ok(unique.join(","));
 	},
 	ImageModel: model("绘图的模型名称"),
+	ComposeModel: model("创作的模型名称"),
+	VisionModel: model("视觉智能的模型名称"),
 	SystemPrompt: raw => {
 		const value = raw
 			.replace(/\r\n?/g, "\n")
@@ -131,6 +133,8 @@ const RULES = {
 		return !level || LOG_LEVELS.includes(level) ? ok(level) : fail(`日志等级只能选：${LOG_LEVELS.join("、")}。`);
 	},
 };
+RULES.ComposeProvider = RULES.Provider;
+RULES.VisionProvider = RULES.Provider;
 // 创作提示词和系统提示词一样：保留换行和引号，限制长度；说明里的名字换成自己的
 RULES.ComposePrompt = raw => {
 	const out = RULES.SystemPrompt(raw);
@@ -166,6 +170,14 @@ const CUSTOM_RULES = {
 	},
 	Key: secret("服务商的密钥"),
 	Model: model("模型名称"),
+	BalanceURL: raw => {
+		const line = singleLine(raw, "余额查询地址", LIMIT.url);
+		return line.error || !line.value || isBalanceURL(line.value) ? line : fail("余额查询地址应是完整的 HTTP(S) 地址，不能带账号、查询参数或片段。");
+	},
+	BalancePath: raw => {
+		const line = singleLine(raw, "余额字段路径", LIMIT.line);
+		return line.error || !line.value || isBalancePath(line.value) ? line : fail("余额字段路径应填写为 data.balance 这样的格式。");
+	},
 	Vision: raw => {
 		const text = raw.trim().toLowerCase();
 		return !text || VISION_MODES.includes(text) ? ok(text) : fail("识图能力只能选：自动、能识图、不能识图。");
@@ -188,6 +200,15 @@ const CUSTOM_RULES = {
 	},
 };
 
+/** 单项校验之后，再检查余额设置是否成对、与服务商地址是否同源。 */
+export function validateBalanceSettings(args) {
+	for (const id of parseIds(args.CustomIds)) {
+		const { error } = parseBalance(args, id);
+		if (error) return error;
+	}
+	return "";
+}
+
 /**
  * 找一个设置项的规则：先看固定的几项，再看是不是某份自定义服务商的设置项。
  * @param {string} name 设置项名称
@@ -199,7 +220,7 @@ function ruleOf(name) {
 	return custom ? CUSTOM_RULES[custom.field] : undefined;
 }
 
-/** 面板里可以保存的固定设置项（和模块参数同名，另外加上自定义服务商的编号清单 CustomIds） */
+/** 固定设置项包含模块参数，以及面板专用的任务模型设置和自定义服务商编号清单。 */
 export const SETTING_NAMES = Object.freeze(Object.keys(RULES));
 
 /**

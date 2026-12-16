@@ -94,7 +94,9 @@ export function resetStats() {
  * @param {{id:string,text:string}} balance 余额文本与它属于哪个账号（服务商 + 密钥指纹）
  */
 export function saveBalance(balance) {
-	patchState({ balance: { ...balance, t: Date.now() } });
+	const t = Date.now();
+	patchState({ balance: { ...balance, t } });
+	return t;
 }
 
 const chunkKey = (id, index) => `${IMAGE_PREFIX}${id}${index ? `_${index}` : ""}`;

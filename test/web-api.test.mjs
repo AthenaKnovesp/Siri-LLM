@@ -446,7 +446,11 @@ test("balance：默认使用缓存，手动刷新忽略缓存并给出新的账�
 	fresh({ Provider: "deepseek", DeepSeekKey: "sk-ds-1234567890abcdef" });
 	surge.route = url => url.replace("https://api.deepseek.com", up.url);
 
-	assert.deepEqual(await api("balance"), { ok: true, balance: "¥88.80", accountName: "deepseek-flash · ¥88.80" });
+	const { balanceInfo, ...first } = await api("balance");
+	assert.deepEqual(first, { ok: true, balance: "¥88.80", accountName: "deepseek-flash · ¥88.80" });
+	assert.equal(balanceInfo.status, "fresh");
+	assert.equal(balanceInfo.updatedAt, readState().balance.t);
+	assert.match(balanceInfo.when, /^\d\d-\d\d \d\d:\d\d:\d\d$/);
 	assert.equal((await api("state")).status.balance, "¥88.80", "state 只读缓存，不发请求");
 	assert.equal(up.requests.length, 1);
 	amount = "66.00";
@@ -454,7 +458,9 @@ test("balance：默认使用缓存，手动刷新忽略缓存并给出新的账�
 	assert.equal((await api("balance", { force: false })).balance, "¥88.80");
 	for (const force of ["false", 0, null, {}, [true]]) await rejects(api("balance", { force }), 400, /布尔/);
 	assert.equal(up.requests.length, 1, "自动查询和无效参数都不会触发额外请求");
-	assert.deepEqual(await api("balance", { force: true }), { ok: true, balance: "¥66.00", accountName: "deepseek-flash · ¥66.00" });
+	const { balanceInfo: refreshed, ...second } = await api("balance", { force: true });
+	assert.deepEqual(second, { ok: true, balance: "¥66.00", accountName: "deepseek-flash · ¥66.00" });
+	assert.equal(refreshed.status, "fresh");
 	assert.equal(up.requests.length, 2, "手动刷新请求一次");
 	surge.route = url => url;
 
@@ -496,7 +502,7 @@ test("handleApi：不存在的操作 404；请求体不是 JSON / 不是对象�
 	await rejects(handleApi("state", '"text"'), 400, /格式不对/);
 	assert.equal((await handleApi("state", "")).ok, true);
 	assert.equal((await handleApi("state", undefined)).ok, true);
-	assert.deepEqual(ACTION_NAMES, ["state", "save", "test", "models", "draw", "balance", "reset", "clear-stats"]);
+	assert.deepEqual(ACTION_NAMES, ["state", "save", "test", "models", "draw", "balance", "reset", "clear-stats", "clear-conversations"]);
 });
 
 test("密钥只进不出：不管调哪个接口、成功还是失败，响应里都不会出现已保存或刚提交的密钥", async t => {

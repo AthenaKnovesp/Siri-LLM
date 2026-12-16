@@ -1,6 +1,5 @@
-import { USER_AGENT } from "./constants.mjs";
 import { fetch } from "./deps.mjs";
-import { failureText } from "./llm.mjs";
+import { requestHeaders } from "./llm.mjs";
 import { log } from "./log.mjs";
 import { fingerprint, readState, saveBalance } from "./state.mjs";
 
@@ -15,10 +14,26 @@ const SYMBOLS = { CNY: "¥", USD: "$" };
  * @returns {string} 格式化后的文本；金额不是数字时返回空字符串
  */
 function money(currency, value) {
+	if (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency) || !decimal(value)) return "";
 	const amount = Number(value);
-	if (!Number.isFinite(amount)) return "";
 	const symbol = SYMBOLS[currency];
 	return symbol ? `${symbol}${amount.toFixed(2)}` : `${amount.toFixed(2)} ${currency}`;
+}
+
+/** 只向界面和账号名传递金额，不直接显示上游的任意文本。 */
+function decimal(value) {
+	if (typeof value === "number") return Number.isFinite(value) ? String(value) : "";
+	const text = typeof value === "string" ? value.trim() : "";
+	return /^-?\d+(?:\.\d+)?$/.test(text) && text.length <= 40 && Number.isFinite(Number(text)) ? text : "";
+}
+
+function customAmount(json, path) {
+	let value = json;
+	for (const key of path.split(".")) {
+		if (!value || typeof value !== "object" || !Object.hasOwn(value, key)) return "";
+		value = value[key];
+	}
+	return decimal(value);
 }
 
 /**
@@ -38,55 +53,56 @@ const SOURCES = {
 	},
 };
 
-/** 缓存的余额属于哪个账号：服务商 + 密钥指纹 */
-const balanceId = cfg => `${cfg.provider}:${fingerprint(cfg.key)}`;
+/** 内置服务商保留原来的缓存标识，自定义服务商的认证头、接口和余额字段也要匹配。 */
+const balanceId = cfg => `${cfg.provider}:${fingerprint(cfg.balance ? JSON.stringify([cfg.balance, requestHeaders(cfg)]) : cfg.key)}`;
 
 /**
  * 这家服务商能不能查余额。
- * @param {{provider:string}} cfg resolveConfig 的成功结果
+ * @param {{provider:string,balance?:object}} cfg resolveConfig 的成功结果
  * @returns {boolean} 能查返回 true
  */
-export const supportsBalance = cfg => Object.hasOwn(SOURCES, cfg.provider);
+export const supportsBalance = cfg => Object.hasOwn(SOURCES, cfg.provider) || !!cfg.balance;
 
-/**
- * 只读缓存里的余额，不发请求。
- * @param {object} cfg resolveConfig 的成功结果
- * @returns {string|undefined} 缓存的余额文本；这家不支持、没有缓存、或缓存是别的密钥的，都是 undefined
- */
-export function cachedBalance(cfg) {
-	if (!supportsBalance(cfg) || !cfg.key) return undefined;
+/** 只读本账号的余额。过期仍能显示上次结果，面板同时标明读取时间。 */
+export function cachedBalanceInfo(cfg) {
+	if (!supportsBalance(cfg) || (!cfg.balance && !cfg.key)) return { status: "unsupported" };
 	const saved = readState().balance;
-	return saved?.id === balanceId(cfg) ? saved.text : undefined;
+	if (saved?.id !== balanceId(cfg)) return { status: "empty" };
+	return { text: saved.text, t: saved.t, status: Date.now() - saved.t < TTL ? "cached" : "stale" };
 }
 
 /**
- * 查询余额，带缓存；查不到时不报错，退回上一次的结果或返回 undefined。
+ * 自动查询使用五分钟缓存，刷新失败保留原来的时间，不把旧数据当成实时余额。
  * @param {object} cfg resolveConfig 的成功结果
  * @param {{force?:boolean,timeout?:number}} [options] force 为 true 时忽略缓存；timeout 是请求超时（秒）
- * @returns {Promise<string|undefined>} 如 ¥110.00；这家不支持或查不到时为 undefined
+ * @returns {Promise<{text?:string,t?:number,status:string,failed?:boolean}>} 金额、最后成功时间和查询状态
  */
-export async function getBalance(cfg, { force = false, timeout = 5 } = {}) {
-	if (!supportsBalance(cfg) || !cfg.key) return undefined;
-	const source = SOURCES[cfg.provider];
-	const id = balanceId(cfg);
-	const saved = readState().balance;
-	const cached = saved?.id === id ? saved : undefined;
-	if (cached && !force && Date.now() - cached.t < TTL) return cached.text;
+export async function getBalanceInfo(cfg, { force = false, timeout = 5 } = {}) {
+	const cached = cachedBalanceInfo(cfg);
+	if (cached.status === "unsupported" || (!force && cached.status === "cached")) return cached;
+	const source = cfg.balance ?? SOURCES[cfg.provider];
 	try {
 		const response = await fetch({
 			url: source.url,
 			method: "GET",
-			headers: { Authorization: `Bearer ${cfg.key}`, Accept: "application/json", "User-Agent": USER_AGENT },
+			headers: requestHeaders(cfg),
+			// util 分别从这两个字段读取 Surge 系列和 Quantumult X 的重定向开关。
+			...(cfg.balance && { redirection: false, "auto-redirect": false }),
 			timeout,
 			...(cfg.policy && { policy: cfg.policy }),
 		});
 		if (response.status < 200 || response.status >= 300) throw new Error(`HTTP ${response.status}`);
-		const text = source.read(JSON.parse(response.body));
+		const json = JSON.parse(response.body);
+		const text = cfg.balance ? customAmount(json, source.path) : source.read(json);
 		if (!text) throw new Error("返回里没有余额");
-		saveBalance({ id, text });
-		return text;
-	} catch (error) {
-		log.warn(`查询余额失败：${failureText(error)}`);
-		return cached?.text;
+		const t = saveBalance({ id: balanceId(cfg), text });
+		return { text, t, status: "fresh" };
+	} catch {
+		log.warn("余额查询失败，请检查服务商的地址、密钥和余额字段。");
+		return { ...cached, status: cached.text ? "stale" : "error", failed: true };
 	}
 }
+
+/** 账号名等只需要金额文本的调用方。 */
+export const cachedBalance = cfg => cachedBalanceInfo(cfg).text;
+export const getBalance = async (cfg, options) => (await getBalanceInfo(cfg, options)).text;

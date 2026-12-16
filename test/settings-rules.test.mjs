@@ -10,8 +10,15 @@ function check(name, raw) {
 	return errors.length ? { error: errors[0].error } : { value: values[name] };
 }
 
-test("每个模块参数都有校验规则，每条规则也都对应一个模块参数；只有 CustomIds（自定义服务商的编号清单，没法写进模块参数）是面板独有的", () => {
-	assert.deepEqual([...SETTING_NAMES].sort(), [...ARGUMENTS.map(item => item.name), "CustomIds"].sort());
+test("固定规则覆盖模块参数以及面板独有的服务商编号清单和任务模型", () => {
+	assert.deepEqual([...SETTING_NAMES].sort(), [...ARGUMENTS.map(item => item.name), "CustomIds", "ComposeProvider", "VisionProvider", "ComposeModel", "VisionModel"].sort());
+	for (const task of ["Compose", "Vision"]) {
+		assert.deepEqual(check(`${task}Provider`, " GPT "), { value: "openai" });
+		assert.deepEqual(check(`${task}Provider`, "Custom:ABC"), { value: "custom:abc" });
+		assert.match(check(`${task}Provider`, "unknown").error, /不认识/);
+		assert.deepEqual(check(`${task}Model`, "  "), { value: "" });
+		assert.match(check(`${task}Model`, "invalid model").error, /空格/);
+	}
 });
 
 test("Provider：别名和大小写规范成内置名称；不认识的报错；空值保留", () => {

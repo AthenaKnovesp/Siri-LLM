@@ -3,6 +3,7 @@ import { fetch, wait } from "./deps.mjs";
 import { headerOf } from "./headers.mjs";
 import { log } from "./log.mjs";
 import { describeNow } from "./now.mjs";
+import { echoesCredentials, requestSecrets, safeError } from "./redact.mjs";
 import { fingerprint } from "./state.mjs";
 import { DEFAULT_AZURE_VERSION } from "./urls.mjs";
 
@@ -21,11 +22,16 @@ export class UpstreamError extends Error {
 
 /**
  * 判断这个错误是不是「模型 / 中转不支持工具调用」。是的话可以去掉工具再试一次。
- * 正则里的「工具」用 Unicode 转义写，保证打包后的脚本全是 ASCII。
+ * 工具的参数或 JSON Schema 有误时，去掉工具只会掩盖错误。
  * @param {unknown} error 捕获到的错误
  * @returns {boolean} 是否应该改用不带工具的请求重试
  */
-export const toolsRejected = error => error instanceof UpstreamError && [400, 404, 422].includes(error.status) && /tool|function|\u5de5\u5177/i.test(error.message);
+export function toolsRejected(error) {
+	if (!(error instanceof UpstreamError) || ![400, 404, 422].includes(error.status)) return false;
+	const before = /\b(?:unsupported|unknown|unrecognized|(?:does not|doesn't|cannot) support)\s+(?:(?:parameter|field|argument)\s*:\s*)?['"]?(?:tools?|functions?)\b/i;
+	const after = /\b(?:tools?|tool[_ ](?:use|calling|calls)|functions?[_ ]calling)\s+(?:(?:is|are)\s+)?(?:not supported|unsupported|not available)/i;
+	return before.test(error.message) || after.test(error.message) || /\u4e0d\u652f\u6301(?:\u4f7f\u7528)?(?:\u5de5\u5177|\u51fd\u6570)/.test(error.message);
+}
 
 /**
  * \u5224\u65ad\u8fd9\u4e2a\u9519\u8bef\u662f\u4e0d\u662f\u300c\u6a21\u578b\u4e0d\u63a5\u53d7\u56fe\u7247\u300d\uff08\u6587\u5b57\u6a21\u578b\u6536\u5230\u56fe\u7247\u65f6\uff0c\u670d\u52a1\u5546\u901a\u5e38\u56de 400 / 415 / 422 \u5e76\u63d0\u5230 image\uff09\u3002
@@ -38,9 +44,10 @@ export const imageRejected = error => error instanceof UpstreamError && [400, 41
 /**
  * 网络请求失败时，把错误变成一句话（Surge 的 $httpClient 回调给的错误可能是字符串）。
  * @param {unknown} error 捕获到的错误
+ * @param {...string} secrets 请求中需要隐藏的值
  * @returns {string} 错误说明
  */
-export const failureText = error => (typeof error === "string" ? error : (error?.message ?? String(error)));
+export const failureText = (error, ...secrets) => safeError(error?.message ?? error, ...secrets);
 
 /** 连接被对方断开一类的瞬时错误（不含超时）：多半是复用了已经失效的空闲连接，重发一次就能通 */
 const DROPPED = /\bEOF\b|connection reset|broken pipe|socket hang up|stream closed|unexpected end/i;
@@ -57,26 +64,31 @@ const MIN_RETRY_SECONDS = 10;
  * @param {object} request 交给 fetch 的请求，timeout 单位是秒
  * @param {() => number} [now] 当前毫秒时间，供测试注入
  * @param {(ms:number) => Promise<void>} [pause] 等待一会儿，供测试注入
+ * @param {{calls?:number}} [metrics] 记录实际请求次数，包括重发
  * @returns {Promise<object>} 响应
  */
-export async function fetchWithRetry(request, now = Date.now, pause = wait) {
+export async function fetchWithRetry(request, now = Date.now, pause = wait, metrics) {
 	const started = now();
+	const send = options => {
+		if (metrics) metrics.calls = (metrics.calls ?? 0) + 1;
+		return fetch(options);
+	};
 	const secondsLeft = () => Math.floor(((Number(request.timeout) || 0) * 1000 - (now() - started)) / 1000);
 	let response;
 	let left;
 	try {
-		response = await fetch(request);
+		response = await send(request);
 	} catch (error) {
 		left = secondsLeft();
-		if (!DROPPED.test(failureText(error)) || left < MIN_RETRY_SECONDS) throw error;
-		return fetch({ ...request, timeout: left });
+		if (!DROPPED.test(error?.message ?? error) || left < MIN_RETRY_SECONDS) throw error;
+		return send({ ...request, timeout: left });
 	}
 	if (response.status !== BUSY_STATUS) return response;
 	left = secondsLeft();
 	if (left < MIN_RETRY_SECONDS) return response;
 	log.info(`上游回 ${BUSY_STATUS}（太忙），${BUSY_PAUSE_MS / 1000} 秒后重发一次`);
 	await pause(BUSY_PAUSE_MS);
-	return fetch({ ...request, timeout: left - BUSY_PAUSE_MS / 1000 });
+	return send({ ...request, timeout: left - BUSY_PAUSE_MS / 1000 });
 }
 
 /**
@@ -222,38 +234,47 @@ export function configId(cfg) {
 /**
  * 从错误响应体里挑出人能看懂的一句话。
  * @param {string} body 响应体
+ * @param {...string} secrets 请求中需要隐藏的值
  * @returns {string} 错误信息（最多 200 字）
  */
-export function errorMessage(body) {
+export function errorMessage(body, ...secrets) {
 	let message = body.trim();
 	try {
 		const json = JSON.parse(body);
-		const error = json.error ?? json.message ?? json.detail ?? json;
-		message = typeof error === "string" ? error : (error.message ?? JSON.stringify(error));
+		const error = json?.error ?? json?.message ?? json?.detail ?? json;
+		message = typeof error === "string" ? error : error?.message ?? error?.code ?? "";
 	} catch {
-		// 不是 JSON（比如中转站返回的网页），直接用原文
+		// 中转站可能返回纯文本，和 JSON 里的报错一起脱敏。
 	}
-	return message.replace(/\s+/g, " ").slice(0, 200) || "（没有内容）";
+	return safeError(message, ...secrets).replace(/\s+/g, " ").slice(0, 200) || "（没有内容）";
 }
 
 /** 「内容不是 JSON」的报错；内容是空的时单独说明，多半是入口没开放这个接口，或被它前面的防护拦了 */
-export function notJsonError(status, body, contentType = "") {
-	if (body.trim()) return new UpstreamError(`上游返回的不是 JSON：${errorMessage(body)}`);
+export function notJsonError(status, body, contentType = "", ...secrets) {
+	if (body.trim()) return new UpstreamError(`上游返回的不是 JSON：${errorMessage(body, ...secrets)}`);
+	contentType = safeError(contentType, ...secrets);
 	return new UpstreamError(`上游返回 ${status}，但内容是空的${contentType ? `（Content-Type: ${contentType}）` : ""}。可能是这个入口没开放这个接口，或被它前面的防护拦了。`);
 }
 
 /**
- * 工具调用的参数：OpenAI 给的是 JSON 字符串，Claude 给的是对象。
- * @param {unknown} raw 原始参数
- * @returns {object} 参数对象，解析不了时为空对象
+ * OpenAI 返回 JSON 字符串，Claude 返回对象。坏参数不能当成空对象，否则会把用户原话当绘图提示词。
  */
-function toolArguments(raw) {
-	if (raw && typeof raw === "object") return raw;
-	try {
-		return JSON.parse(String(raw));
-	} catch {
-		return {};
+function toolCall(name, raw) {
+	if (typeof raw === "string") {
+		try {
+			raw = JSON.parse(raw);
+		} catch {
+			throw new UpstreamError("上游工具调用参数不是完整的 JSON。");
+		}
 	}
+	if (typeof name !== "string" || !name || !raw || typeof raw !== "object" || Array.isArray(raw)) throw new UpstreamError("上游工具调用格式错误。");
+	if (name === "generate_image" && ["prompt", "caption"].some(key => key in raw && typeof raw[key] !== "string")) throw new UpstreamError("上游绘图参数必须是文字。");
+	return { name, arguments: raw };
+}
+
+function checkFinish(reason, text, hasTool) {
+	if (["content_filter", "refusal"].includes(reason) && (hasTool || !text)) throw new UpstreamError("上游拒绝了请求，未返回可用内容。");
+	if (["length", "max_tokens", "incomplete"].includes(reason) && (hasTool || !text)) throw new UpstreamError("上游回答被截断，请检查输出长度限制。");
 }
 
 /**
@@ -276,82 +297,213 @@ function extractResponses(json) {
 		.join("");
 	return {
 		text: text || refusal || (typeof json.output_text === "string" ? json.output_text : ""),
-		toolCalls: json.output.filter(item => item.type === "function_call").map(item => ({ name: item.name, arguments: toolArguments(item.arguments) })),
+		toolCalls: json.output.filter(item => item.type === "function_call").map(item => toolCall(item.name, item.arguments)),
 	};
 }
 
 /**
- * 从一个 JSON 对象里取出回答和工具调用（OpenAI / OpenAI Responses / Anthropic 三种格式，含流式分片）。
+ * 从一个 JSON 对象里取出回答和工具调用（OpenAI / OpenAI Responses / Anthropic 三种格式）。
  * @param {object} json 解析后的响应
+ * @param {string[]} secrets 不能回显的值
  * @returns {{text:string,toolCalls:{name:string,arguments:object}[]}} 回答文本与工具调用
  */
-function extractReply(json) {
-	if (json.type === "error" || json.error) throw new UpstreamError(`上游报错：${errorMessage(JSON.stringify(json))}`);
-	// OpenAI Responses：整段返回的是 output 数组；流式分片的事件名都以 response. 开头，只有 output_text.delta 里有文字
-	if (json.type === "response.output_text.delta") return { text: String(json.delta ?? ""), toolCalls: [] };
-	if (json.type === "response.failed") throw new UpstreamError(`上游报错：${errorMessage(JSON.stringify(json.response?.error ?? json))}`);
-	if (Array.isArray(json.output)) return extractResponses(json);
-	if (typeof json.type === "string" && json.type.startsWith("response.")) return { text: "", toolCalls: [] };
-	// Anthropic：content 是 block 数组；流式分片是 content_block_delta
-	if (json.type === "content_block_delta") return { text: json.delta?.type === "text_delta" ? json.delta.text : "", toolCalls: [] };
+function extractReply(json, secrets) {
+	if (!json || typeof json !== "object") throw new UpstreamError("上游返回的回答格式错误。");
+	if (json.type === "error" || json.error || json.type === "response.failed") throw new UpstreamError(`上游报错：${errorMessage(JSON.stringify(json.response?.error ?? json), ...secrets)}`);
+	if (Array.isArray(json.output)) {
+		const result = extractResponses(json);
+		checkFinish(json.status, result.text, result.toolCalls.length);
+		return result;
+	}
 	if (Array.isArray(json.content)) {
-		return {
+		const result = {
 			text: json.content
 				.filter(block => block.type === "text")
 				.map(block => block.text)
 				.join(""),
-			toolCalls: json.content.filter(block => block.type === "tool_use").map(block => ({ name: block.name, arguments: toolArguments(block.input) })),
+			toolCalls: json.content.filter(block => block.type === "tool_use").map(block => toolCall(block.name, block.input)),
 		};
+		checkFinish(json.stop_reason, result.text, result.toolCalls.length);
+		return result;
 	}
 	// OpenAI：message.content 可能是字符串或分段数组；流式分片是 delta.content
 	const choice = json.choices?.[0];
-	const message = choice?.message;
-	const content = message?.content ?? choice?.delta?.content ?? message?.refusal;
-	return {
+	const message = choice?.message ?? choice?.delta;
+	const content = message?.content || message?.refusal;
+	const result = {
 		text: Array.isArray(content) ? content.map(part => part.text ?? "").join("") : typeof content === "string" ? content : "",
-		toolCalls: (message?.tool_calls ?? []).map(call => ({ name: call.function?.name, arguments: toolArguments(call.function?.arguments) })),
+		toolCalls: (message?.tool_calls ?? []).map(call => toolCall(call.function?.name, call.function?.arguments)),
 	};
+	checkFinish(choice?.finish_reason, result.text, result.toolCalls.length);
+	return result;
 }
 
 /**
- * 解析模型返回的内容。个别中转站无视 stream:false 仍返回 SSE，这里一并兼容（这种情况下拿不到工具调用）。
+ * 个别中转忽略 stream:false。逐行处理完整的 SSE 响应，不为每一步生成中间数组。
+ */
+function* streamEvents(body) {
+	let pending = "";
+	for (let pos = 0; pos < body.length; ) {
+		let end = body.indexOf("\n", pos);
+		if (end === -1) end = body.length;
+		const start = pos;
+		pos = end + 1;
+		if (!body.startsWith("data:", start)) continue;
+		if (body.charCodeAt(end - 1) === 13) end--;
+		let data = body.slice(start + 5, end).trim();
+		if (!data) continue;
+		if (data === "[DONE]") {
+			if (pending) throw new UpstreamError("上游 SSE 事件不完整。");
+			yield data;
+			return;
+		}
+		// 同一事件的多条 data 需要合并。也保留中转每行一个完整 JSON、行间没有空行的写法。
+		if (body.startsWith("data:", pos) && (pending || !data.endsWith("}"))) {
+			pending += data + "\n";
+			continue;
+		}
+		if (pending) {
+			data = pending + data;
+			pending = "";
+		}
+		let item;
+		try {
+			item = JSON.parse(data);
+		} catch {
+			// 解析异常可能包含上游响应原文。
+			throw new UpstreamError("上游 SSE 事件不完整或不是 JSON。");
+		}
+		if (!item || typeof item !== "object" || Array.isArray(item)) throw new UpstreamError("上游 SSE 事件格式错误。");
+		yield item;
+	}
+	if (pending) throw new UpstreamError("上游 SSE 事件不完整。");
+}
+
+/** 以工具在本次回答中的位置合并分片，只有收到结束事件、参数完整时才返回工具调用。 */
+function parseStream(body, secrets) {
+	let text = "";
+	let refusal = "";
+	let finish;
+	let ended = false;
+	const calls = new Map();
+	const at = index => {
+		if (!Number.isSafeInteger(index) || index < 0) throw new UpstreamError("上游工具调用序号错误。");
+		if (!calls.has(index)) calls.set(index, { name: "", args: "" });
+		return calls.get(index);
+	};
+	const append = (call, delta) => {
+		if (typeof delta !== "string") throw new UpstreamError("上游工具调用参数分片格式错误。");
+		call.args += delta;
+	};
+	for (const item of streamEvents(body)) {
+		if (item === "[DONE]") {
+			ended = true;
+			break;
+		}
+		const choice = item.choices?.[0];
+		if (choice?.finish_reason) finish = choice.finish_reason;
+		if (choice?.delta) {
+			const { content, refusal: rejected, tool_calls } = choice.delta;
+			if (typeof content === "string") text += content;
+			else if (Array.isArray(content)) {
+				for (const part of content) if (typeof part?.text === "string") text += part.text;
+			}
+			if (typeof rejected === "string") refusal += rejected;
+			if (tool_calls) {
+				if (!Array.isArray(tool_calls)) throw new UpstreamError("上游工具调用格式错误。");
+				for (const part of tool_calls) {
+					const call = at(part?.index ?? (tool_calls.length === 1 ? 0 : undefined));
+					const fn = part?.function;
+					if (typeof fn?.name === "string") call.name += fn.name;
+					if (fn?.arguments !== undefined) append(call, fn.arguments);
+				}
+			}
+		} else if (item.type === "content_block_start" && item.content_block?.type === "tool_use") {
+			const call = at(item.index);
+			call.name = item.content_block.name;
+			call.initial = item.content_block.input;
+		} else if (item.type === "content_block_delta") {
+			if (item.delta?.type === "text_delta" && typeof item.delta.text === "string") text += item.delta.text;
+			if (item.delta?.type === "input_json_delta") append(at(item.index), item.delta.partial_json);
+		} else if (item.type === "content_block_stop") {
+			if (calls.has(item.index)) calls.get(item.index).done = true;
+		} else if (item.type === "message_delta") {
+			finish = item.delta?.stop_reason;
+		} else if (item.type === "message_stop") {
+			ended = true;
+		} else if (item.type === "response.output_text.delta" && typeof item.delta === "string") {
+			text += item.delta;
+		} else if (item.type === "response.refusal.delta" && typeof item.delta === "string") {
+			refusal += item.delta;
+		} else if ((item.type === "response.output_item.added" || item.type === "response.output_item.done") && item.item?.type === "function_call") {
+			const call = at(item.output_index);
+			call.name = item.item.name;
+			call.done = item.type === "response.output_item.done";
+			// done 携带完整参数，不再拼到 delta 后面。
+			if (item.item.arguments) call.args = item.item.arguments;
+		} else if (item.type === "response.function_call_arguments.delta") {
+			append(at(item.output_index), item.delta);
+		} else if (item.type === "response.function_call_arguments.done") {
+			const call = at(item.output_index);
+			if (item.arguments) call.args = item.arguments;
+			if (item.name) call.name = item.name;
+			call.done = true;
+		} else if (item.type === "response.completed") {
+			ended = true;
+			if (Array.isArray(item.response?.output)) {
+				const final = extractReply(item.response, secrets);
+				if (final.toolCalls.length) return { text: final.text || text, toolCalls: final.toolCalls };
+				if (!text) text = final.text;
+			}
+		} else if (item.type === "response.incomplete") {
+			finish = "incomplete";
+		} else if (item.error || item.type === "error" || item.type === "response.failed" || choice?.message) {
+			const result = extractReply(item, secrets);
+			text += result.text;
+			for (const call of result.toolCalls) calls.set(calls.size, { name: call.name, args: call.arguments, done: true });
+		}
+	}
+	checkFinish(finish, text || refusal, calls.size);
+	const toolCalls = [];
+	for (const index of [...calls.keys()].sort((a, b) => a - b)) {
+		const call = calls.get(index);
+		if (!call.done && !ended && !finish) throw new UpstreamError("上游工具调用中断，未收到结束标记。");
+		toolCalls.push(toolCall(call.name, call.args || call.initial));
+	}
+	return { text: text || refusal, toolCalls };
+}
+
+/**
+ * 解析模型返回的内容，兼容普通 JSON 和 SSE。
  * @param {number} status HTTP 状态码
  * @param {string} body 响应体文本
  * @param {string} [contentType] 响应的 Content-Type（只用在「内容是空的」的报错里）
+ * @param {string[]} [secrets] 错误里需要隐藏的值
  * @returns {{text:string,toolCalls:{name:string,arguments:object}[]}} 回答文本与工具调用
  * @throws {UpstreamError} 状态码不是 2xx、内容不是 JSON、或上游返回了错误信息时
  */
-export function parseResponse(status, body, contentType) {
-	if (status < 200 || status >= 300) throw new UpstreamError(`上游返回 ${status}：${errorMessage(body)}`, status);
-	const reply = parseReplyBody(body, status, contentType);
+export function parseResponse(status, body, contentType, secrets = []) {
+	if (status < 200 || status >= 300) {
+		const message = errorMessage(body, ...secrets);
+		let hint = "";
+		if ([403, 429].includes(status) && /concurren|\u5e76\u53d1/i.test(message)) hint = "（并发受限，请等待当前请求结束）";
+		else if ([402, 403, 429].includes(status) && /quota|balance|credits|\u989d\u5ea6|\u4f59\u989d/i.test(message)) hint = "（请检查可用额度）";
+		else if (status === 429) hint = "（请求频率受限）";
+		throw new UpstreamError(`上游返回 ${status}：${message}${hint}`, status);
+	}
+	let reply;
+	if (/^\s*(?:data|event|id|retry)?:/.test(body)) {
+		reply = parseStream(body, secrets);
+	} else {
+		let json;
+		try {
+			json = JSON.parse(body);
+		} catch {
+			throw notJsonError(status, body, contentType, ...secrets);
+		}
+		reply = extractReply(json, secrets);
+	}
 	return { ...reply, text: stripThinking(reply.text) };
-}
-
-/**
- * 把响应体解析成回答和工具调用（还没去掉思考过程）。
- * @param {string} body 响应体文本
- * @param {number} status HTTP 状态码
- * @param {string} [contentType] 响应的 Content-Type
- * @returns {{text:string,toolCalls:{name:string,arguments:object}[]}} 回答文本与工具调用
- */
-function parseReplyBody(body, status, contentType) {
-	if (/^\s*(data|event):/.test(body)) {
-		const text = body
-			.split(/\r?\n\r?\n/)
-			.flatMap(block => block.split(/\r?\n/).filter(line => line.startsWith("data:")))
-			.map(line => line.slice(5).trim())
-			.filter(data => data && data !== "[DONE]")
-			.map(data => extractReply(JSON.parse(data)).text)
-			.join("");
-		return { text, toolCalls: [] };
-	}
-	let json;
-	try {
-		json = JSON.parse(body);
-	} catch {
-		throw notJsonError(status, body, contentType);
-	}
-	return extractReply(json);
 }
 
 /** 回答开头一整段思考：<think>…</think>（也认 thinking、thought、reasoning），前后的空白一起去掉 */
@@ -373,18 +525,29 @@ export function stripThinking(text) {
  * 调用模型并返回完整回答。连接被对方断开、或上游回 503（太忙）且时间够用时，会自动重发一次（见 fetchWithRetry）。
  * @param {object} cfg resolveConfig 的成功结果
  * @param {{role:string,parts:object[]}[]} messages 内部消息
- * @param {{maxTokens?:number,timeout?:number,tools?:object[],now?:Date,system?:string}} [options] 覆盖 cfg 里的 maxTokens / timeout（秒）、系统提示词（默认用 cfg.system，写作工具用自己的），可调用的工具，以及写进系统提示词的「当前时间」（默认取现在，测试时可以传入）
+ * @param {{maxTokens?:number,timeout?:number,tools?:object[],now?:Date,system?:string,metrics?:{calls?:number,modelMs?:number}}} [options] 可覆盖请求配置、注入时间，或累计调用次数和耗时
  * @returns {Promise<{text:string,toolCalls:{name:string,arguments:object}[]}>} 回答文本与工具调用
  * @throws {UpstreamError} 网络失败、非 2xx、上游报错时，message 是可直接给用户看的中文
  */
-export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeout, tools, now = new Date(), system = cfg.system } = {}) {
-	// 每次请求都在系统提示词最后附上手机上的当前时间（见 src/now.mjs）
-	const request = buildRequest(cfg, `${system}\n\n${describeNow(now)}`, messages, { ...(maxTokens !== undefined && { maxTokens }), tools });
-	let response;
-	try {
-		response = await fetchWithRetry({ url: request.url, method: "POST", headers: request.headers, body: request.body, timeout, ...(cfg.policy && { policy: cfg.policy }) });
-	} catch (error) {
-		throw new UpstreamError(`连不上模型服务：${failureText(error)}`);
+export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeout, tools, now = new Date(), system = cfg.system, metrics } = {}) {
+	const started = Date.now();
+	const secrets = [...requestSecrets(cfg), system];
+	for (const message of messages) {
+		for (const part of message.parts) if (part.type === "text") secrets.push(part.text);
 	}
-	return parseResponse(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"));
+	try {
+		// 每次请求都在系统提示词最后附上手机上的当前时间（见 src/now.mjs）
+		const request = buildRequest(cfg, `${system}\n\n${describeNow(now)}`, messages, { maxTokens, tools });
+		let response;
+		try {
+			response = await fetchWithRetry({ ...request, method: "POST", timeout, ...(cfg.policy && { policy: cfg.policy }) }, Date.now, wait, metrics);
+		} catch (error) {
+			throw new UpstreamError(`连不上模型服务：${failureText(error, ...secrets)}`);
+		}
+		const reply = parseResponse(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"), secrets);
+		if (echoesCredentials(cfg, reply)) throw new UpstreamError("上游回答包含认证信息，已拦截。");
+		return reply;
+	} finally {
+		if (metrics) metrics.modelMs = (metrics.modelMs ?? 0) + Date.now() - started;
+	}
 }

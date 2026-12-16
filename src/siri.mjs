@@ -157,14 +157,19 @@ export function deriveSummary(messages) {
 }
 
 /**
- * 把请求体压缩成只看结构的样子（长文本折叠），用于 DEBUG 日志，方便对照追问等新格式。
+ * DEBUG 日志只保留结构和已知的协议枚举，短句和长文本都不记录原文。
  * @param {unknown} value 任意 JSON 值
- * @returns {unknown} 结构相同、长字符串被折叠的副本
+ * @returns {unknown} 结构相同、字符串已脱敏的副本
  */
 export function describeShape(value) {
-	if (typeof value === "string") return value.length > 24 ? `${value.slice(0, 12)}…<长度 ${value.length}>` : value;
+	if (typeof value === "string") return `<长度 ${value.length}>`;
 	if (Array.isArray(value)) return value.map(describeShape);
-	if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, describeShape(v)]));
+	if (value && typeof value === "object") {
+		return Object.fromEntries(Object.entries(value).map(([key, v]) => {
+			const known = (key === "type" && ["message", "text", "image_url"].includes(v)) || (key === "role" && ["user", "assistant"].includes(v));
+			return [key, known ? v : describeShape(v)];
+		}));
+	}
 	return value;
 }
 

@@ -96,12 +96,12 @@ test("parseResponse：OpenAI 的各种返回形态", () => {
 	assert.equal(parseResponse(200, JSON.stringify({ choices: [] })).text, "");
 });
 
-test("parseResponse：OpenAI 的工具调用（参数是 JSON 字符串；参数坏了就当空对象）", () => {
+test("parseResponse：OpenAI 的工具调用（参数是 JSON 字符串，坏参数不能触发绘图）", () => {
 	const call = args => ({ choices: [{ finish_reason: "tool_calls", message: { content: "我来画", tool_calls: [{ id: "c1", type: "function", function: { name: "generate_image", arguments: args } }] } }] });
 	const reply1 = parseResponse(200, JSON.stringify(call(JSON.stringify({ prompt: "a penguin", caption: "小企鹅" }))));
 	assert.equal(reply1.text, "我来画");
 	assert.deepEqual(reply1.toolCalls, [{ name: "generate_image", arguments: { prompt: "a penguin", caption: "小企鹅" } }]);
-	assert.deepEqual(parseResponse(200, JSON.stringify(call("{坏的"))).toolCalls, [{ name: "generate_image", arguments: {} }]);
+	assert.throws(() => parseResponse(200, JSON.stringify(call("{坏的"))), /工具调用参数/);
 });
 
 test("parseResponse：Claude 只取 text block，忽略思考；tool_use 变成工具调用", () => {
@@ -144,11 +144,14 @@ test("notJsonError：有内容时给原文；内容是空的（200 / 204 / 只�
 	assert.throws(() => parseResponse(500, "", "text/plain"), /上游返回 500：（没有内容）/, "非 2xx 的空内容还是老说法");
 });
 
-test("toolsRejected：只有 400/404/422 并且提到工具 / 函数时才算「不支持工具」", () => {
+test("toolsRejected：仅当 400/404/422 明确拒绝工具能力时去掉工具", () => {
 	const err = (status, message) => new UpstreamError(message, status);
 	assert.equal(toolsRejected(err(400, "上游返回 400：Unsupported parameter: tools")), true);
 	assert.equal(toolsRejected(err(422, "上游返回 422：function calling is not supported")), true);
 	assert.equal(toolsRejected(err(400, "上游返回 400：该模型不支持工具调用")), true);
+	assert.equal(toolsRejected(err(404, "Model does not support tools")), true);
+	assert.equal(toolsRejected(err(400, "Invalid tool schema: unknown property")), false);
+	assert.equal(toolsRejected(err(422, "Missing function argument")), false);
 	assert.equal(toolsRejected(err(400, "上游返回 400：model not found")), false);
 	assert.equal(toolsRejected(err(401, "上游返回 401：invalid tool key")), false);
 	assert.equal(toolsRejected(new Error("tool")), false);
@@ -166,6 +169,53 @@ test("parseResponse：个别中转无视 stream:false 仍返回 SSE，也能拼�
 	].join("\r\n\r\n");
 	assert.equal(parseResponse(200, claude).text, "你好");
 	assert.throws(() => parseResponse(200, 'data: {"error":{"message":"中途出错"}}\n\n'), /上游报错：中途出错/);
+});
+
+test("parseResponse：并发受限、额度不足和普通限流的提示不同", () => {
+	assert.throws(() => parseResponse(403, "Reached your concurrent request limit"), /并发受限/);
+	assert.throws(() => parseResponse(429, "Insufficient quota"), /检查可用额度/);
+	assert.throws(() => parseResponse(429, "Too many requests"), /频率受限/);
+});
+
+test("callModel：上游回显密钥、额外请求头、问题和地址时先脱敏再截断", async t => {
+	const key = "private-credential-012345";
+	const cfg = relay({ RelayURL: "https://example.test", RelayKey: key });
+	cfg.headers = { Authorization: "Bearer header-credential-67890", "X-Title": "普通标题" };
+	const prompt = "不应再次显示的私密问题";
+	const leaked = [key, "header-credential-67890", prompt, "query-credential"];
+	const check = error => error instanceof UpstreamError && !leaked.some(part => error.message.includes(part));
+	const message = leaked.slice(0, 3).join(" ") + " https://host.test/?sig=query-credential";
+	const seen = stubHttp(t, "post", (_, callback, count) => {
+		if (count === 1) return callback(message);
+		if (count === 2) return callback(null, { status: 401 }, JSON.stringify({ error: { message } }));
+		if (count === 3) return callback(null, { status: 200 }, "data: " + JSON.stringify({ error: { message } }));
+		if (count === 4) return callback(null, { status: 403 }, "a".repeat(190) + key);
+		const content = [key, "header-credential-67890", "普通标题"][count - 5];
+		callback(null, { status: 200 }, JSON.stringify({ choices: [{ message: { content } }] }));
+	});
+	const ask = () => callModel(cfg, [text(prompt)]);
+	await assert.rejects(ask(), check);
+	await assert.rejects(ask(), error => error.status === 401 && check(error));
+	await assert.rejects(ask(), check);
+	await assert.rejects(ask(), error => error.status === 403 && !error.message.includes("private"));
+	await assert.rejects(ask(), /包含认证信息/);
+	await assert.rejects(ask(), /包含认证信息/);
+	assert.equal((await ask()).text, "普通标题");
+	assert.equal(seen.length, 7);
+});
+
+test("callModel：累计实际调用次数和耗时，含断线重发和最终失败", async t => {
+	const cfg = relay({ RelayURL: "https://example.test" });
+	const metrics = { calls: 0, modelMs: 10 };
+	stubHttp(t, "post", (_, callback, count) => {
+		if (count === 1) return callback("Connection reset");
+		callback(null, { status: count === 2 ? 200 : 429 }, JSON.stringify({ choices: [{ message: { content: "ok" } }] }));
+	});
+	await callModel(cfg, [text("abc")], { metrics });
+	assert.equal(metrics.calls, 2);
+	assert.ok(metrics.modelMs >= 10);
+	await assert.rejects(callModel(cfg, [text("abc")], { metrics }), /429/);
+	assert.equal(metrics.calls, 3);
 });
 
 test("callModel：真的发请求、带上超时与策略，并返回回答", async t => {

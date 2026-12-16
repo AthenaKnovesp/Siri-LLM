@@ -4,11 +4,11 @@ import { resolveConfig } from "./config.mjs";
 import { FEATURE_NAMES, identifyFeature, isEnabled } from "./features.mjs";
 import { headerOf } from "./headers.mjs";
 import { IMAGE_TOOL, generateImage, publishImage } from "./image.mjs";
-import { callModel, configId, imageRejected, toolsRejected } from "./llm.mjs";
+import { callModel, configId, failureText, imageRejected, toolsRejected } from "./llm.mjs";
 import { complete, log, setLogLevel } from "./log.mjs";
 import { notify } from "./notify.mjs";
 import { APP, FIX_HINT, PARAMS } from "./platform.mjs";
-import { recallConversation, rememberConversation } from "./session.mjs";
+import { conversationScope, recallConversation, rememberConversation } from "./session.mjs";
 import { loadArgs } from "./settings.mjs";
 import { IMAGE_GONE, SIRI_VISION_MODEL_ID, buildComposeBody, buildSiriBody, buildSiriImageBody, deriveSummary, describeShape, detectRequest, newSessionId, parseSiriRequest, sessionIdOf, stripImages, userText } from "./siri.mjs";
 import { recordPass, recordRequest } from "./state.mjs";
@@ -20,7 +20,7 @@ const FALLBACK_SITE = "https://m.qianwen.com/";
 /** 总共允许的时间用掉大半之后，剩下不足这么多秒就不再发起新的请求（画图、重试），直接说明原因 */
 const MIN_SECONDS = 5;
 
-const reasonOf = error => error?.message ?? String(error);
+const reasonOf = error => error instanceof SyntaxError ? "数据格式有误" : failureText(error);
 /** 把几行字拼成一段，空的行去掉 */
 const lines = (...parts) => parts.filter(Boolean).join("\n");
 /** 请求失败时显示给用户的回答（显示在 Siri 的回答里，或写作工具的正文里）。hint 是原因后面补充的一行建议 */
@@ -36,7 +36,7 @@ const ACTION = { chat: "对话", compose: "创作", vision: "视觉" };
  * @param {unknown} error 捕获到的错误
  * @returns {string} 一句话
  */
-const safeReason = error => (error instanceof SyntaxError ? "数据格式有误" : reasonOf(error).slice(0, 80));
+const safeReason = error => reasonOf(error).slice(0, 80);
 
 /**
  * 这条请求没有用上你的模型、原样交给了千问：弹一条通知告诉你。
@@ -55,7 +55,8 @@ function readRequest(raw, headers) {
 	try {
 		const body = typeof raw === "string" ? JSON.parse(raw) : raw;
 		log.debug("Siri 请求结构：", JSON.stringify(describeShape(body)));
-		const format = { ...detectRequest(body), feature: identifyFeature(headerOf(headers, "user-agent"), body) };
+		const format = detectRequest(body);
+		format.feature = identifyFeature(headerOf(headers, "user-agent"), body, format.mode);
 		// 只有 Siri 的话是语音转写出来的，才需要去掉「问千问」这类唤起说法；写作工具里是打字输入的要求，视觉智能是照片
 		const messages = parseSiriRequest(body, { clean: format.feature === "chat" });
 		return messages.length ? { messages, ...format } : null;
@@ -70,15 +71,16 @@ function readRequest(raw, headers) {
  * @param {object[]} input 内部消息
  * @param {object[]|undefined} tools 可以让模型调用的工具
  * @param {() => number} left 还剩多少秒
+ * @param {object} metrics 调用次数和各阶段耗时
  * @returns {Promise<{text:string,toolCalls:object[]}>} 模型的回答
  */
-async function askModel(cfg, input, tools, left) {
+async function askModel(cfg, input, tools, left, metrics) {
 	try {
-		return await callModel(cfg, input, { tools, timeout: left() });
+		return await callModel(cfg, input, { tools, timeout: left(), metrics });
 	} catch (error) {
 		if (!tools || !toolsRejected(error) || left() < MIN_SECONDS) throw error;
 		log.warn("模型或中转不支持工具调用，改用普通对话（这样不能画图）");
-		return callModel(cfg, input, { timeout: left() });
+		return callModel(cfg, input, { timeout: left(), metrics });
 	}
 }
 
@@ -89,16 +91,17 @@ async function askModel(cfg, input, tools, left) {
  * @param {{arguments:{prompt?:string,caption?:string}}} call 模型的工具调用
  * @param {string} replyText 模型同时说的话（可能为空）
  * @param {() => number} left 还剩多少秒
+ * @param {object} metrics 调用次数和各阶段耗时
  * @returns {Promise<object>} 本次结果
  */
-async function drawImage(cfg, messages, call, replyText, left) {
+async function drawImage(cfg, messages, call, replyText, left, metrics) {
 	const prompt = String(call.arguments?.prompt ?? "").trim() || userText(messages);
 	const caption = String(call.arguments?.caption ?? "").trim() || replyText.trim() || prompt;
 	const fail = reason => ({ ok: false, kind: "image", text: lines("画图失败", `绘图：${cfg.image.label} · ${cfg.image.model}`, `原因：${reason}`), error: reason });
 	if (!prompt) return fail("模型没有给出画图的描述。");
 	if (left() < MIN_SECONDS) return fail(`等待时间不够了，请在${PARAMS}里把 Timeout 调大一些。`);
 	try {
-		const bytes = await generateImage(cfg.image, prompt, { timeout: left(), policy: cfg.policy });
+		const bytes = await generateImage(cfg.image, prompt, { timeout: left(), policy: cfg.policy, metrics });
 		return { ok: true, kind: "image", text: caption, image: { ...publishImage(bytes), prompt } };
 	} catch (error) {
 		return fail(reasonOf(error));
@@ -110,12 +113,13 @@ async function drawImage(cfg, messages, call, replyText, left) {
  * @param {object} cfg resolveConfig 的成功结果
  * @param {object[]} messages 内部消息
  * @param {number} started 开始时间（毫秒），用来算还剩多少时间
+ * @param {object} metrics 调用次数和各阶段耗时
  * @returns {Promise<{ok:boolean,kind:"text",text:string,refinements:string[],error?:string}>} 本次结果；失败时 text 是给用户看的说明
  */
-async function compose(cfg, messages, started) {
+async function compose(cfg, messages, started, metrics) {
 	const input = cfg.vision ? messages : stripImages(messages);
 	try {
-		const reply = await callModel(cfg, input, { system: composeSystem(cfg.composePrompt), timeout: secondsLeft(started, cfg.timeout) });
+		const reply = await callModel(cfg, input, { system: composeSystem(cfg.composePrompt), timeout: secondsLeft(started, cfg.timeout), metrics });
 		const { body, refinements } = splitCompose(reply.text);
 		return body ? { ok: true, kind: "text", text: body, refinements } : { ...failure(cfg, "模型没有返回内容。"), refinements: BLANK_REFINEMENTS };
 	} catch (error) {
@@ -128,12 +132,13 @@ async function compose(cfg, messages, started) {
  * @param {object} cfg resolveConfig 的成功结果
  * @param {object[]} messages 内部消息
  * @param {number} started 开始时间（毫秒），用来算还剩多少时间
+ * @param {object} metrics 调用次数和各阶段耗时
  * @returns {Promise<{ok:boolean,kind:"text",text:string,error?:string}>} 本次结果；失败时 text 是给用户看的说明
  */
-async function see(cfg, messages, started) {
+async function see(cfg, messages, started, metrics) {
 	if (!cfg.vision) return { ok: false, kind: "text", text: noVisionText(cfg), error: "当前模型不支持识图" };
 	try {
-		const reply = await callModel(cfg, messages, { system: cfg.visionPrompt, timeout: secondsLeft(started, cfg.timeout) });
+		const reply = await callModel(cfg, messages, { system: cfg.visionPrompt, timeout: secondsLeft(started, cfg.timeout), metrics });
 		const text = reply.text.trim();
 		return text ? { ok: true, kind: "text", text } : failure(cfg, "模型没有返回内容。");
 	} catch (error) {
@@ -146,21 +151,22 @@ async function see(cfg, messages, started) {
  * @param {object} cfg resolveConfig 的成功结果
  * @param {object[]} messages 内部消息
  * @param {number} started 开始时间（毫秒），用来算还剩多少时间
+ * @param {object} metrics 调用次数和各阶段耗时
  * @returns {Promise<{ok:boolean,kind:"text"|"image",text:string,error?:string,image?:object}>} 本次结果；失败时 text 是给用户看的说明
  */
-async function converse(cfg, messages, started) {
+async function converse(cfg, messages, started, metrics) {
 	const left = () => secondsLeft(started, cfg.timeout);
 	const input = cfg.vision ? messages : stripImages(messages);
 	const fail = reason => failure(cfg, reason);
 
 	let reply;
 	try {
-		reply = await askModel(cfg, input, cfg.image?.ok ? [IMAGE_TOOL] : undefined, left);
+		reply = await askModel(cfg, input, cfg.image?.ok ? [IMAGE_TOOL] : undefined, left, metrics);
 	} catch (error) {
 		return failure(cfg, reasonOf(error), imageHint(error));
 	}
 	const call = reply.toolCalls.find(item => item.name === IMAGE_TOOL.name);
-	if (call) return drawImage(cfg, messages, call, reply.text, left);
+	if (call) return drawImage(cfg, messages, call, reply.text, left, metrics);
 	const text = reply.text.trim();
 	return text ? { ok: true, kind: "text", text } : fail("模型没有返回内容。");
 }
@@ -170,13 +176,14 @@ async function converse(cfg, messages, started) {
  * 前文要从自己存的对话里取回来，接在新的话前面；第一次提问就新开一个会话号。
  * @param {string|undefined} url `$request.url`
  * @param {object[]} asked 请求里的内部消息
+ * @param {string|null} scope 当前服务商、地址和身份对应的会话范围
  * @returns {{session:{id:string,resumed:boolean},messages:object[]}} 会话，以及要发给模型的完整消息
  */
-function openSession(url, asked) {
+function openSession(url, asked, scope) {
 	const id = sessionIdOf(url);
 	if (!id) return { session: { id: newSessionId(), resumed: false }, messages: asked };
 	// 请求里已经带着之前的回答，说明发来的就是完整的对话，不用再接
-	const before = asked.some(message => message.role === "assistant") ? [] : recallConversation(id);
+	const before = !scope || asked.some(message => message.role === "assistant") ? [] : recallConversation(id, scope);
 	const photos = before.flatMap(message => message.parts).filter(part => part.type === "image").length;
 	if (before.length) log.info(`追问：带上前文 ${before.length} 条，照片 ${photos} 张`);
 	else log.warn("追问：没找到这段对话的前文（已过期或没存下来），只按这一句回答");
@@ -201,6 +208,7 @@ function buildBody({ mode, feature, contentKey, outcome, messages, continueUrl, 
  * @returns {Promise<void>} `$done` 被调用后结束
  */
 export async function run() {
+	const entered = Date.now();
 	let finished = false;
 	const finish = payload => {
 		if (finished) return;
@@ -223,22 +231,25 @@ export async function run() {
 			recordPass(feature);
 			return finish({});
 		}
-		const { session, messages } = openSession(globalThis.$request?.url, request.messages);
-		const cfg = resolveConfig(args);
+		const cfg = resolveConfig(args, feature);
+		const scope = cfg.ok ? conversationScope(cfg) : null;
+		const { session, messages } = openSession(globalThis.$request?.url, request.messages, scope);
+		const metrics = { calls: 0 };
 		const started = Date.now();
-		const outcome = cfg.ok ? await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
-		const ms = Date.now() - started;
-		recordRequest({ ok: outcome.ok, kind: outcome.kind, feature, provider: cfg.provider, label: cfg.label, model: cfg.model, configId: cfg.ok ? configId(cfg) : undefined, ms, chars: outcome.text.length, error: outcome.error });
-		log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${cfg.label ?? "-"} ${cfg.model ?? "-"} ${outcome.ok ? "成功" : `失败：${outcome.error}`} · ${ms} 毫秒 · ${outcome.text.length} 字`);
-
+		const outcome = cfg.ok ? await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started, metrics) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
 		if (outcome.ok) {
 			// 模型看不见照片就不存：存了也用不上，还占着本地存储
 			const talk = cfg.vision ? messages : stripImages(messages, IMAGE_GONE);
-			rememberConversation(session.id, [...talk, { role: "assistant", parts: [{ type: "text", text: outcome.text }] }]);
+			rememberConversation(session.id, [...talk, { role: "assistant", parts: [{ type: "text", text: outcome.text }] }], scope);
 		}
 
 		const continueUrl = cfg.site || FALLBACK_SITE;
 		const body = buildBody({ mode, feature, contentKey, outcome, messages, continueUrl, session });
+		const ms = Date.now() - entered;
+		metrics.localMs = Math.max(0, ms - (metrics.modelMs ?? 0) - (metrics.imageMs ?? 0) - (metrics.downloadMs ?? 0));
+		const target = outcome.kind === "image" ? cfg.image : cfg;
+		recordRequest({ ok: outcome.ok, kind: outcome.kind, feature, provider: target.provider, label: target.label, model: target.model, configId: cfg.ok ? configId(cfg) : undefined, ms, metrics, chars: outcome.text.length, error: outcome.error });
+		log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${target.label ?? "-"} ${target.model ?? "-"} ${outcome.ok ? "成功" : `失败：${outcome.error}`} · ${ms} 毫秒 · ${outcome.text.length} 字`);
 		finish({ response: { status: 200, headers: SSE_HEADERS, body } });
 	} catch (error) {
 		log.error(reasonOf(error));

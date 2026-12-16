@@ -1,7 +1,8 @@
-import { getBalance } from "./balance.mjs";
+import { getBalanceInfo } from "./balance.mjs";
 import { maskKey, resolveConfig } from "./config.mjs";
 import { time } from "./deps.mjs";
 import { complete, log, setLogLevel } from "./log.mjs";
+import { safeError } from "./redact.mjs";
 import { loadArgs } from "./settings.mjs";
 import { readState, recordTest } from "./state.mjs";
 import { matchingTest, testModel } from "./test-model.mjs";
@@ -105,11 +106,14 @@ export async function runPanel() {
 		const cfg = resolveConfig(args);
 		const button = globalThis.$trigger === "button";
 		if (cfg.ok && button) recordTest(await testModel(cfg, { timeout: Math.min(cfg.timeout, TEST_TIMEOUT) }));
-		const balance = cfg.ok ? await getBalance(cfg, { force: button }) : undefined;
+		const info = cfg.ok ? await getBalanceInfo(cfg, { force: button }) : undefined;
+		const source = { fresh: "已更新", cached: "缓存", stale: "刷新失败，上次余额" };
+		const balance = info?.text ? [info.text, source[info.status], stamp(info.t)].join(SEPARATOR) : info?.failed ? "查询失败" : undefined;
 		complete(renderPanel(cfg, readState(), balance));
 	} catch (error) {
-		log.error(error?.message ?? error);
-		complete({ title: TITLE, content: `面板出错了：${error?.message ?? error}`, style: "error" });
+		const reason = error instanceof SyntaxError ? "数据格式有误" : safeError(error?.message ?? error);
+		log.error(reason);
+		complete({ title: TITLE, content: `面板出错了：${reason}`, style: "error" });
 	}
 }
 
@@ -129,4 +133,5 @@ export const describeEntry = entry => ({
 	label: entry.label ?? "",
 	model: entry.model ?? "",
 	error: entry.error ?? "",
+	...(entry.metrics && { metrics: entry.metrics }),
 });

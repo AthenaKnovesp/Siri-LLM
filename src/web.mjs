@@ -1,6 +1,7 @@
 import { ENTRY_PATH, OAUTH_HOST, PANEL_PATH } from "./constants.mjs";
 import { complete, log, setLogLevel } from "./log.mjs";
 import { headerOf } from "./headers.mjs";
+import { safeError } from "./redact.mjs";
 import { loadArgs } from "./settings.mjs";
 import { ApiError, handleApi } from "./web-api.mjs";
 import { checkToken, issueToken, randomToken } from "./web-auth.mjs";
@@ -10,7 +11,7 @@ import { pageHeaders, renderNoticePage, renderPanelPage } from "./web-page.mjs";
 const TOKEN_HEADER = "x-siri-token";
 const EXPIRED = ["回到 iOS 设置，点千问的「反馈与申诉」。", "会重新打开设置面板。"];
 
-const reasonOf = error => error?.message ?? String(error);
+const reasonOf = error => error instanceof SyntaxError ? "数据格式有误" : safeError(error?.message ?? error);
 
 /**
  * 看请求落在哪个地址上。

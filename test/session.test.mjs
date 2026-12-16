@@ -1,15 +1,79 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { KEEP_CHARS, KEEP_MESSAGES, KEEP_MS, KEEP_PHOTO_CHARS, KEEP_SESSIONS, recallConversation, rememberConversation } from "../src/session.mjs";
+import { KEEP_CHARS, KEEP_MESSAGES, KEEP_MS, KEEP_PHOTO_CHARS, KEEP_SESSIONS, clearConversations, conversationScope, recallConversation as recall, rememberConversation as remember } from "../src/session.mjs";
 import { IMAGE_GONE } from "../src/siri.mjs";
 
+const recallConversation = (id, now) => recall(id, "test", now);
+const rememberConversation = (id, messages, now) => remember(id, messages, "test", now);
 const say = (role, text) => ({ role, parts: [{ type: "text", text }] });
 const TALK = [say("user", "你好"), say("assistant", "你好，我是你的模型")];
 const stored = () => JSON.parse(surge.store.get("SiriLLMSessions"));
 const photo = chars => ({ type: "image", mime: "image/jpeg", data: "A".repeat(chars) });
 const withPhoto = (chars, text = "") => ({ role: "user", parts: text ? [photo(chars), { type: "text", text }] : [photo(chars)] });
 const GONE = { type: "text", text: IMAGE_GONE };
+
+test("会话归属用 SHA-256 区分服务商、实际地址、密钥和自定义认证头；同一账号换模型可继续聊", () => {
+	const cfg = { provider: "relay", format: "openai", baseURL: "https://a.example/v1/", model: "m1", key: "fake-credential", headers: { "X-Account": "账号甲", "X-Access": "demo" } };
+	const scope = conversationScope(cfg);
+	const fields = [["authorization", "Bearer fake-credential"], ["x-access", "demo"], ["x-account", "账号甲"]];
+	const identity = JSON.stringify(["relay", "https://a.example/v1/chat/completions", cfg.key, fields]);
+	assert.equal(scope, createHash("sha256").update(identity, "utf16le").digest("hex"));
+	assert.equal(scope, conversationScope({ ...cfg, model: "m2", timeout: 30, baseURL: "https://a.example/v1/chat/completions", headers: { "x-access": "demo", "x-account": "账号甲" } }));
+	for (const changed of [{ provider: "custom:abc" }, { format: "responses" }, { baseURL: "https://b.example/v1" }, { key: "different" }, { headers: { ...cfg.headers, "X-Account": "账号乙" } }]) {
+		assert.notEqual(scope, conversationScope({ ...cfg, ...changed }));
+	}
+});
+
+test("不复用无归属的旧会话、别的账号的文字和照片，存储里没有凭据", () => {
+	surge.reset();
+	const scope = conversationScope({ provider: "relay", format: "openai", baseURL: "https://a.example/v1", key: "demo-old-key" });
+	surge.store.set("SiriLLMSessions", JSON.stringify({ sess_old: { messages: TALK, t: 1 } }));
+	assert.deepEqual(recall("sess_old", scope, 2), []);
+	assert.deepEqual(recall("sess_old", null, 2), []);
+	assert.equal(remember("sess_a", [withPhoto(40), ...TALK], scope, 3), true);
+	assert.deepEqual(Object.keys(stored()), ["sess_a"]);
+	assert.deepEqual(recall("sess_a", "another", 4), []);
+	assert.deepEqual(recall("sess_a", scope, 4), [withPhoto(40), ...TALK]);
+	for (const data of surge.store.values()) assert.doesNotMatch(data, /demo-old-key/);
+});
+
+test("文字追问不读写无关会话的照片，照片随会话过期或被淘汰时清除", () => {
+	surge.reset();
+	rememberConversation("sess_image", [withPhoto(128)], 0);
+	const { read, write } = globalThis.$persistentStore;
+	const touched = [];
+	try {
+		globalThis.$persistentStore.read = key => { touched.push(key); return read(key); };
+		globalThis.$persistentStore.write = (data, key) => { touched.push(key); return write(data, key); };
+		rememberConversation("sess_a", TALK, 1);
+		assert.deepEqual(recallConversation("sess_a", 2), TALK);
+		assert.deepEqual(recall("sess_image", "other", 2), []);
+		assert.ok(!touched.includes("SiriLLMPhotos"));
+	} finally {
+		Object.assign(globalThis.$persistentStore, { read, write });
+	}
+	rememberConversation("sess_a", TALK, KEEP_MS);
+	assert.equal(surge.store.get("SiriLLMPhotos"), "{}");
+	rememberConversation("sess_image", [withPhoto(128)], KEEP_MS + 1);
+	for (let i = 0; i < KEEP_SESSIONS; i++) rememberConversation("text_" + i, TALK, KEEP_MS + 2 + i);
+	assert.equal(surge.store.get("SiriLLMPhotos"), "{}");
+});
+
+test("单独清除会话同时清除照片，保留其他数据；照片丢失仍可追问", () => {
+	surge.reset();
+	surge.store.set("SiriLLM", "其他数据");
+	rememberConversation("sess_a", [withPhoto(128, "照片")], 1);
+	surge.store.delete("SiriLLMPhotos");
+	assert.deepEqual(recallConversation("sess_a", 2)[0].parts, [GONE, { type: "text", text: "照片" }]);
+	rememberConversation("sess_b", [withPhoto(128), ...TALK], 3);
+	clearConversations();
+	assert.deepEqual(recallConversation("sess_b", 4), []);
+	assert.deepEqual(stored(), {});
+	assert.equal(surge.store.get("SiriLLMPhotos"), "{}");
+	assert.equal(surge.store.get("SiriLLM"), "其他数据");
+});
 
 test("没存过的会话、存储里是坏数据：取回来都是空数组", () => {
 	surge.reset();
@@ -81,7 +145,8 @@ test("照片跟着存：追问时原样取回，位置和内容不变，不改�
 	const messages = [{ role: "user", parts: [{ type: "image", mime: "image/jpeg", data: "QUJDRA==" }] }, say("assistant", "一只猫"), say("user", "它几岁了"), say("assistant", "两岁左右")];
 	rememberConversation("sess_a", messages, 1);
 	assert.deepEqual(recallConversation("sess_a", 1), messages);
-	assert.ok(surge.store.get("SiriLLMSessions").includes("QUJDRA=="));
+	assert.ok(!surge.store.get("SiriLLMSessions").includes("QUJDRA=="));
+	assert.ok(surge.store.get("SiriLLMPhotos").includes("QUJDRA=="));
 	assert.equal(messages[0].parts[0].type, "image");
 });
 
@@ -150,6 +215,20 @@ test("存储里有坏掉的旧会话（消息不是数组）：不拦着新的�
 	surge.store.set("SiriLLMSessions", JSON.stringify({ sess_bad: { t: 5, messages: "x" } }));
 	assert.equal(rememberConversation("sess_a", TALK, 10), true);
 	assert.deepEqual(Object.keys(stored()), ["sess_a"]);
+});
+
+test("照片超出本地写入限制时不留下已失效的旧图", () => {
+	surge.reset();
+	rememberConversation("sess_a", [withPhoto(64)], 1);
+	const { write } = globalThis.$persistentStore;
+	try {
+		globalThis.$persistentStore.write = (value, key) => value.length < 1000 && write(value, key);
+		assert.equal(rememberConversation("sess_a", [withPhoto(2000, "新照片")], 2), true);
+	} finally {
+		globalThis.$persistentStore.write = write;
+	}
+	assert.equal(surge.store.get("SiriLLMPhotos"), "{}");
+	assert.deepEqual(recallConversation("sess_a", 3)[0].parts, [GONE, { type: "text", text: "新照片" }]);
 });
 
 test("会话号里有 __proto__ 之类的怪名字也安全：取得到自己存的，别的名字取不到，不污染对象原型", () => {

@@ -1,5 +1,5 @@
 import { parseArgument } from "./config.mjs";
-import { parseCustomName, parseIds } from "./custom.mjs";
+import { parseCustomName, parseIds, parseProviderId } from "./custom.mjs";
 import { Storage } from "./deps.mjs";
 
 /**
@@ -48,6 +48,13 @@ export function saveSettings({ set = {}, remove = [] } = {}) {
 function pruneCustom(settings) {
 	const ids = new Set(parseIds(settings.CustomIds));
 	if (ids.size === 0) delete settings.CustomIds;
+	for (const task of ["Compose", "Vision"]) {
+		const id = parseProviderId(settings[`${task}Provider`]);
+		if (id && !ids.has(id)) {
+			delete settings[`${task}Provider`];
+			delete settings[`${task}Model`];
+		}
+	}
 	for (const name of Object.keys(settings)) {
 		const parsed = parseCustomName(name);
 		if (parsed && !ids.has(parsed.id)) delete settings[name];

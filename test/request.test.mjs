@@ -182,6 +182,7 @@ test("上游忙（503）：隔 1 秒自动重发一次，第二次成功就照�
 	assert.equal(ok.json.content, "好的");
 	assert.equal(failed.json.content, "请求失败\n服务商：中转 · m-1\n原因：上游返回 503：high demand");
 	assert.equal(up.requests.length, 4, "每次提问最多重发一次");
+	assert.deepEqual(state().history.map(record => record.metrics.calls), [2, 2]);
 	assert.deepEqual([state().ok, state().fail], [1, 1]);
 	assert.equal(logs.filter(line => line.includes("上游回 503（太忙），1 秒后重发一次")).length, 2, "日志里写明重发过");
 });
@@ -403,6 +404,9 @@ test("画图：模型调用工具 → 请求画图接口 → 图片存本地 →
 
 	// 状态：记为绘图成功
 	assert.deepEqual([state().last.ok, state().last.kind, state().ok], [true, "image", 1]);
+	assert.equal(state().last.model, "img-1");
+	assert.equal(state().last.metrics.calls, 2);
+	assert.equal(state().last.metrics.downloadMs, undefined);
 
 	// 之后 Siri 来取图：图片脚本直接返回存好的字节
 	surge.done.length = 0;
@@ -475,6 +479,9 @@ test("画图：上游给的是图片网址时，会下载下来再存本地（Si
 	assert.ok(url.startsWith(`https://${IMAGE_HOST}${IMAGE_PATH}`));
 	assert.ok(!url.includes("127.0.0.1"));
 	assert.equal(surge.calls.filter(call => call["binary-mode"]).length, 1);
+	const { ms, metrics } = state().last;
+	assert.equal(metrics.calls, 3);
+	assert.equal(metrics.modelMs + metrics.imageMs + metrics.downloadMs + metrics.localMs, ms);
 });
 
 test("画图开着时，普通问题还是普通回答（对话请求里带着工具，但模型没有调用）", async t => {
@@ -496,6 +503,7 @@ test("画图：模型或中转不支持工具时，去掉工具重试一次，�
 	surge.reset();
 	const { json } = await trigger({ args: drawArgs(up) });
 	assert.equal(json.content, "我只能聊天");
+	assert.equal(state().last.metrics.calls, 2);
 	assert.equal(up.requests.length, 2);
 	assert.ok("tools" in up.requests[0].body);
 	assert.ok(!("tools" in up.requests[1].body));
@@ -934,7 +942,8 @@ test("追问：之前发过的照片跟着带上，模型接着看图回答；�
 	const first = await trigger({ args: relayArgs(up), body: siriBody([IMG, { type: "text", text: "这是什么" }]) });
 	await trigger({ args: relayArgs(up), url: FOLLOW_UP(created(first.frames)), body: followUp("它几岁了") });
 	assert.deepEqual(talkOf(up.requests[1]), [said("user", [IMG, { type: "text", text: "这是什么" }]), said("assistant", "一只猫"), said("user", "它几岁了")]);
-	assert.ok(surge.store.get("SiriLLMSessions").includes("QUJDRA=="));
+	assert.ok(surge.store.get("SiriLLMPhotos").includes("QUJDRA=="));
+	assert.ok(!surge.store.get("SiriLLMSessions").includes("QUJDRA=="));
 });
 
 test("视觉智能的追问：请求里只有新的一句话（抓包如此），照片从存下的前文里带上，识图提示词照用", async t => {
@@ -988,7 +997,7 @@ test("追问：模型看不见照片（deepseek-v4-pro）时不存照片，追�
 	const first = await trigger({ args, body: siriBody([IMG, { type: "text", text: "这是什么" }]) });
 	await trigger({ args, url: FOLLOW_UP(created(first.frames)), body: followUp("它几岁了") });
 	assert.deepEqual(talkOf(up.requests[1]), [said("user", `${IMAGE_GONE}\n这是什么`), said("assistant", "看不到图片"), said("user", "它几岁了")]);
-	assert.ok(!surge.store.get("SiriLLMSessions").includes("QUJDRA"), "存了也用不上的照片不留在本地");
+	assert.ok(![...surge.store.values()].some(data => data.includes("QUJDRA")), "存了也用不上的照片不留在本地");
 });
 
 test("追问：请求里自己带着之前的回答时，那就是完整的对话，不再重复接前文", async t => {

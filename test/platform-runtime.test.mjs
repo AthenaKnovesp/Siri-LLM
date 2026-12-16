@@ -6,7 +6,7 @@ import { build } from "esbuild";
 import { bundleOptions } from "../bundle-options.mjs";
 import { bytesToBase64 } from "../src/bytes.mjs";
 import { ENTRY_PATH, OAUTH_HOST, PANEL_PATH, SIRI_HOST } from "../src/constants.mjs";
-import { argString, fakePng, joinDeltas, parseFrames, reply, siriBody, startFakeProvider, startUpstream } from "./helpers.mjs";
+import { AGENTS, argString, composeBody, fakePng, joinDeltas, parseFrames, reply, siriBody, startFakeProvider, startUpstream, visionBody } from "./helpers.mjs";
 import { createLoon, createQuantumultX, createStash } from "./platform-env.mjs";
 import { createSurge } from "./surge-env.mjs";
 
@@ -80,6 +80,9 @@ test("Quantumult X：放行 = 自己把原请求发给原服务器，响应原�
 	assert.ok(seen.headers.host.startsWith("127.0.0.1"), "Host 不照搬");
 	const sent = qx.calls[0];
 	for (const name of ["Host", "Content-Length", "Accept-Encoding", ":authority"]) assert.ok(!(name in sent.headers), `转发的请求不带 ${name}`);
+	assert.deepEqual(qx.calls.map(call => call.url), [SIRI_URL], "只转交千问一次");
+	assert.equal(qx.store.has("SiriLLMSessions"), false, "放行的内容不写入追问历史");
+	assert.equal(qx.done.length, 1);
 });
 
 test("Quantumult X：放行时连不上原服务器，给 502，不会没有响应；看不懂的请求放行时弹通知走 $notify", async () => {
@@ -94,8 +97,8 @@ test("Quantumult X：放行时连不上原服务器，给 502，不会没有响�
 	assert.equal(qx.notifications[0].subtitle, "请求格式看不懂，已交给千问");
 });
 
-test("Quantumult X：画图——上游给网址就用 $task.fetch 的 bodyBytes 下载，图片脚本再原样交回字节", async t => {
-	const png = fakePng(640, 480, 2000);
+test("Quantumult X：大图通过 bodyBytes 下载，分块保存、按原样拼回，缺块时返回 404", async t => {
+	const png = fakePng(1600, 1200, 2_300_000);
 	for (let i = 33; i < png.length; i++) png[i] = (i * 31 + 7) & 255;
 	const holder = {};
 	const up = await startFakeProvider({
@@ -112,16 +115,21 @@ test("Quantumult X：画图——上游给网址就用 $task.fetch 的 bodyBytes
 	assert.equal(joinDeltas(frames).json.content, "一只企鹅");
 	const url = frames.find(f => f.event.endsWith("images[].added")).data["session.response.choices[].items[].image_generator_call.images[].added"].image.url;
 	assert.ok(qx.calls.some(call => call.url.endsWith("/files/a.png")));
+	const keys = [...qx.store.keys()].filter(key => key.startsWith("SiriLLMImage_"));
+	assert.equal(keys.length, 2);
 
 	const served = await run(qx, "SiriLLM.image.js", { url, method: "GET" });
 	assert.equal(served.status, "HTTP/1.1 200 OK");
 	assert.equal(served.headers["Content-Type"], "image/png");
 	assert.ok(Buffer.from(served.bodyBytes).equals(Buffer.from(png)), "图片字节一个不差");
 	assert.equal(served.body, undefined, "二进制内容放在 bodyBytes 里");
+	qx.store.delete(keys.find(key => key.endsWith("_1")));
+	const missing = await run(qx, "SiriLLM.image.js", { url, method: "GET" });
+	assert.equal(missing.status, "HTTP/1.1 404 Not Found");
+	assert.equal(qx.calls.length, 3, "两次取图只读本地，未重新下载");
 });
 
-test("Quantumult X：设置面板——「反馈与申诉」跳到面板，页面知道自己在 QX 里，接口能读到 POST 的请求体并存进 $prefs", async () => {
-	const qx = createQuantumultX();
+async function openQxPanel(qx) {
 	const origin = `https://${OAUTH_HOST}`;
 	const entry = await run(qx, "SiriLLM.web.js", { url: `${origin}${ENTRY_PATH}`, method: "GET" });
 	assert.equal(entry.status, "HTTP/1.1 302 Found");
@@ -133,13 +141,101 @@ test("Quantumult X：设置面板——「反馈与申诉」跳到面板，页�
 	assert.equal(page.status, "HTTP/1.1 200 OK");
 	assert.ok(page.body.includes('"app":"Quantumult X"'));
 
-	const post = (action, body) => run(qx, "SiriLLM.web.js", { url: `${origin}${PANEL_PATH}api/${action}`, headers: { "x-siri-token": token, "sec-fetch-site": "same-origin" }, body: JSON.stringify(body) });
-	const state = JSON.parse((await post("state", {})).body);
+	return async (action, body = {}) => {
+		const out = await run(qx, "SiriLLM.web.js", { url: `${origin}${PANEL_PATH}api/${action}`, headers: { "x-siri-token": token, "sec-fetch-site": "same-origin" }, body: JSON.stringify(body) });
+		return JSON.parse(out.body);
+	};
+}
+
+test("Quantumult X：设置面板——「反馈与申诉」跳到面板，页面知道自己在 QX 里，接口能读到 POST 的请求体并存进 $prefs", async () => {
+	const qx = createQuantumultX();
+	const post = await openQxPanel(qx);
+	const state = await post("state");
 	assert.equal(state.ok, true);
 	assert.equal(state.values.Provider, "grok");
-	const saved = JSON.parse((await post("save", { set: { Timeout: "45" } })).body);
+	const saved = await post("save", { set: { Timeout: "45" } });
 	assert.equal(saved.ok, true);
 	assert.equal(JSON.parse(qx.store.get("SiriLLMSettings")).Timeout, "45");
+});
+
+const photo = { type: "image_url", image_url: { url: "data:image/jpeg;base64,QUJDRA==" } };
+
+test("Quantumult X：通过面板为创作和识图指定模型，普通对话保持原配置", async t => {
+	const up = await startFakeProvider({ chat: () => ({ body: openaiReply("收到") }) });
+	t.after(() => up.close());
+	const qx = createQuantumultX();
+	const post = await openQxPanel(qx);
+	const set = {
+		...relaySettings(up), ComposeModel: "writer", VisionProvider: "custom:camera", VisionModel: "viewer",
+		CustomIds: "camera", Custom_camera_URL: `${up.url}/camera`, Custom_camera_Key: "camera-key",
+	};
+	assert.equal((await post("save", { set })).ok, true);
+	await run(qx, "SiriLLM.request.js", { body: ask });
+	await run(qx, "SiriLLM.request.js", { body: JSON.stringify(composeBody([{ type: "text", text: "写信" }])), headers: { "User-Agent": AGENTS.compose } });
+	await run(qx, "SiriLLM.request.js", { body: JSON.stringify(visionBody([photo])), headers: { "User-Agent": AGENTS.vision } });
+	assert.deepEqual(up.requests.map(req => [req.url, req.body.model, req.headers.authorization]), [
+		["/v1/chat/completions", "m", "Bearer k"],
+		["/v1/chat/completions", "writer", "Bearer k"],
+		["/camera/chat/completions", "viewer", "Bearer camera-key"],
+	]);
+	assert.deepEqual(up.requests[2].body.messages[1].content, [photo]);
+});
+
+test("Quantumult X：同一账号带图追问，切换服务商后不再附带，清除会话同时清除文字和照片", async t => {
+	const up = await startFakeProvider({ chat: () => ({ body: openaiReply("照片里有只猫") }) });
+	t.after(() => up.close());
+	const qx = createQuantumultX();
+	const post = await openQxPanel(qx);
+	await post("save", { set: relaySettings(up) });
+	const start = async () => {
+		const first = await run(qx, "SiriLLM.request.js", { body: JSON.stringify(siriBody([photo, { type: "text", text: "看看这张照片" }])) });
+		const created = parseFrames(first.body).find(frame => frame.event === "session.created");
+		return `https://${SIRI_HOST}/v1/sessions/${created.data["session.created"].id}/responses`;
+	};
+	const follow = async url => {
+		const body = { ...siriBody([{ type: "text", text: "什么颜色" }]), previous_choice_id: "choice_x" };
+		await run(qx, "SiriLLM.request.js", { body: JSON.stringify(body), url });
+		return up.requests.at(-1).body.messages.slice(1);
+	};
+	const url = await start();
+	const continued = await follow(url);
+	assert.deepEqual(continued[0].content[0], photo);
+	assert.equal(continued[1].content, "照片里有只猫");
+	assert.equal(continued[2].content, "什么颜色");
+	const change = { Provider: "custom:alt", CustomIds: "alt", Custom_alt_URL: `${up.url}/v1`, Custom_alt_Key: "k", Custom_alt_Model: "m" };
+	assert.equal((await post("save", { set: change })).ok, true);
+	const standalone = [{ role: "user", content: "什么颜色" }];
+	assert.deepEqual(await follow(url), standalone, "相同地址、密钥和模型，不同服务商");
+	const next = await start();
+	assert.ok(qx.store.get("SiriLLMPhotos").includes("QUJDRA=="));
+	assert.equal((await post("clear-conversations")).ok, true);
+	for (const key of ["SiriLLMSessions", "SiriLLMPhotos"]) assert.deepEqual(JSON.parse(qx.store.get(key) || "{}"), {});
+	assert.equal(JSON.parse(qx.store.get("SiriLLM")).ok, 4, "保留统计");
+	assert.deepEqual(await follow(next), standalone);
+	assert.equal(JSON.parse(qx.store.get("SiriLLMSettings")).Provider, "custom:alt");
+});
+
+test("Quantumult X：自定义余额拒绝改为跨源地址，查询时关闭重定向，刷新失败标出旧余额", async t => {
+	let status = 200;
+	const up = await startFakeProvider({ other: () => ({ status, body: { data: { balance: 6.5 } } }) });
+	t.after(() => up.close());
+	const qx = createQuantumultX();
+	const post = await openQxPanel(qx);
+	const set = {
+		Provider: "custom:abc", CustomIds: "abc", Custom_abc_URL: `${up.url}/v1`, Custom_abc_Model: "m", Custom_abc_Key: "key",
+		Custom_abc_BalanceURL: `${up.url}/balance`, Custom_abc_BalancePath: "data.balance",
+	};
+	assert.equal((await post("save", { set })).ok, true);
+	assert.equal((await post("save", { set: { Custom_abc_URL: "https://other.test" } })).ok, false);
+	const fresh = await post("balance");
+	assert.equal(fresh.balance, "6.5");
+	assert.equal(fresh.balanceInfo.status, "fresh");
+	assert.equal(qx.calls[0].opts.redirection, false);
+	assert.equal((await post("balance")).balanceInfo.status, "cached");
+	status = 503;
+	const stale = await post("balance", { force: true });
+	assert.deepEqual([stale.balance, stale.balanceInfo.status, stale.balanceInfo.updatedAt], ["6.5", "stale", fresh.balanceInfo.updatedAt]);
+	assert.equal(qx.calls.length, 2);
 });
 
 test("Loon：$argument 是对象（值可以是数字），请求走通；本地响应还是 { response }，放行是 {}，通知走 $notification", async t => {

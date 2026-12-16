@@ -16,11 +16,11 @@ export function run() {
 		const id = /\/([0-9a-f]+)\.(?:png|jpg|webp)(?:\?.*)?$/.exec(globalThis.$request?.url ?? "")?.[1];
 		const image = id ? loadImage(id) : null;
 		if (!image) {
-			log.warn(`本地没有这张图片：${id ?? "地址格式不对"}`);
+			log.warn(id ? "本地没有这张图片" : "图片地址格式不对");
 			return complete({ response: { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" }, body: NOT_FOUND } });
 		}
 		const bytes = base64ToBytes(image.b64);
-		log.info(`返回本地图片 ${id} · ${bytes.length} 字节`);
+		log.info(`返回本地图片 · ${bytes.length} 字节`);
 		complete({ response: { status: 200, headers: { "Content-Type": image.mime, "Cache-Control": "public, max-age=86400" }, body: bytes } });
 	} catch (error) {
 		log.error(error?.message ?? error);

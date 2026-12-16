@@ -3,6 +3,7 @@ import { base64ToBytes, bytesToBase64, describeImage, randomHex } from "./bytes.
 import { IMAGE_HOST, IMAGE_PATH, USER_AGENT } from "./constants.mjs";
 import { headerOf } from "./headers.mjs";
 import { UpstreamError, endpoint, errorMessage, failureText, fetchWithRetry, mergeHeaders, notJsonError } from "./llm.mjs";
+import { requestSecrets, safeError } from "./redact.mjs";
 import { CHUNK_CHARS, MAX_CHUNKS, saveImage } from "./state.mjs";
 import { GEMINI_ROOT, isGeminiURL } from "./urls.mjs";
 
@@ -56,7 +57,7 @@ export function buildImageRequest(image, prompt) {
  * @returns {{b64:string}} 图片的 base64 内容
  * @throws {UpstreamError} 返回里没有图片时
  */
-function geminiImage(json) {
+function geminiImage(json, secrets) {
 	const candidate = json.candidates?.[0];
 	const parts = candidate?.content?.parts ?? [];
 	for (const part of parts) {
@@ -64,16 +65,16 @@ function geminiImage(json) {
 		if (!part.thought && blob?.data) return { b64: blob.data };
 	}
 	const blocked = json.promptFeedback?.blockReason;
-	if (blocked) throw new UpstreamError(`上游拦截了这个描述（${blocked}），换个说法再试。`);
+	if (blocked) throw new UpstreamError(`上游拦截了这个描述（${safeError(blocked, ...secrets)}），换个说法再试。`);
 	const said = parts
 		.filter(part => !part.thought && typeof part.text === "string")
-		.map(part => part.text)
+		.map(part => safeError(part.text, ...secrets))
 		.join(" ")
 		.replace(/\s+/g, " ")
 		.trim()
 		.slice(0, 120);
 	const reason = candidate?.finishReason;
-	if (reason && reason !== "STOP") throw new UpstreamError(`上游没有出图（${reason}）${said ? `：${said}` : "。"}`);
+	if (reason && reason !== "STOP") throw new UpstreamError(`上游没有出图（${safeError(reason, ...secrets)}）${said ? `：${said}` : "。"}`);
 	throw new UpstreamError(said ? `上游只回了文字，没有出图：${said}` : "上游没有返回图片。");
 }
 
@@ -85,16 +86,16 @@ function geminiImage(json) {
  * @returns {{b64?:string,url?:string}} 图片的 base64 内容或网址
  * @throws {UpstreamError} 状态码不是 2xx、返回里没有图片时
  */
-export function parseImageResponse(status, body, contentType) {
-	if (status < 200 || status >= 300) throw new UpstreamError(`上游返回 ${status}：${errorMessage(body)}`, status);
+export function parseImageResponse(status, body, contentType, ...secrets) {
+	if (status < 200 || status >= 300) throw new UpstreamError(`上游返回 ${status}：${errorMessage(body, ...secrets)}`, status);
 	let json;
 	try {
 		json = JSON.parse(body);
 	} catch {
-		throw notJsonError(status, body, contentType);
+		throw notJsonError(status, body, contentType, ...secrets);
 	}
-	if (json.error) throw new UpstreamError(`上游报错：${errorMessage(JSON.stringify(json))}`);
-	if (Array.isArray(json.candidates) || json.promptFeedback) return geminiImage(json);
+	if (json.error) throw new UpstreamError(`上游报错：${errorMessage(JSON.stringify(json), ...secrets)}`);
+	if (Array.isArray(json.candidates) || json.promptFeedback) return geminiImage(json, secrets);
 	// OpenAI 风格是 data[]；硅基流动等是 images[]
 	const item = json.data?.[0] ?? json.images?.[0];
 	if (item?.b64_json || item?.b64) return { b64: item.b64_json ?? item.b64 };
@@ -105,16 +106,19 @@ export function parseImageResponse(status, body, contentType) {
 /**
  * 下载一张图片。
  * @param {string} url 图片网址
- * @param {{timeout:number,policy?:string}} options 超时（秒）和请求用的策略
+ * @param {{timeout:number,policy?:string,metrics?:object}} options 超时（秒）和请求用的策略
  * @returns {Promise<Uint8Array>} 图片字节
  * @throws {UpstreamError} 下载失败时
  */
-async function downloadImage(url, { timeout, policy }) {
+async function downloadImage(url, { timeout, policy, metrics, secrets }) {
+	const started = Date.now();
 	let response;
 	try {
-		response = await fetchWithRetry({ url, method: "GET", headers: { Accept: "image/*", "User-Agent": USER_AGENT }, timeout, "binary-mode": true, ...(policy && { policy }) });
+		response = await fetchWithRetry({ url, method: "GET", headers: { Accept: "image/*", "User-Agent": USER_AGENT }, timeout, "binary-mode": true, ...(policy && { policy }) }, undefined, undefined, metrics);
 	} catch (error) {
-		throw new UpstreamError(`下载图片失败：${failureText(error)}`);
+		throw new UpstreamError(`下载图片失败：${failureText(error, ...secrets)}`);
+	} finally {
+		if (metrics) metrics.downloadMs = Date.now() - started;
 	}
 	if (response.status < 200 || response.status >= 300) throw new UpstreamError(`下载图片失败：HTTP ${response.status}`, response.status);
 	const data = response.bodyBytes ?? response.body;
@@ -126,23 +130,26 @@ async function downloadImage(url, { timeout, policy }) {
  * 调用画图接口，拿到图片字节。
  * @param {object} image resolveConfig 里的 image 配置（ok 为 true 的那种）
  * @param {string} prompt 画图用的描述
- * @param {{timeout:number,policy?:string}} options 生成加下载一共能用多少秒，和请求用的策略
+ * @param {{timeout:number,policy?:string,metrics?:object}} options 生成加下载一共能用多少秒，和请求用的策略
  * @returns {Promise<Uint8Array>} 图片字节
  * @throws {UpstreamError} 请求失败、返回里没有图片时
  */
-export async function generateImage(image, prompt, { timeout, policy }) {
+export async function generateImage(image, prompt, { timeout, policy, metrics }) {
+	const secrets = [...requestSecrets(image), prompt];
 	const started = Date.now();
 	const request = buildImageRequest(image, prompt);
 	let response;
 	try {
-		response = await fetchWithRetry({ ...request, method: "POST", timeout, ...(policy && { policy }) });
+		response = await fetchWithRetry({ ...request, method: "POST", timeout, ...(policy && { policy }) }, undefined, undefined, metrics);
 	} catch (error) {
-		throw new UpstreamError(`连不上画图服务：${failureText(error)}`);
+		throw new UpstreamError(`连不上画图服务：${failureText(error, ...secrets)}`);
+	} finally {
+		if (metrics) metrics.imageMs = Date.now() - started;
 	}
-	const result = parseImageResponse(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"));
+	const result = parseImageResponse(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"), ...secrets);
 	// 下载只能用生成剩下的时间，两段加起来不能超过总时限
 	const left = Math.max(1, secondsLeft(started, timeout));
-	const bytes = result.b64 ? base64ToBytes(result.b64) : await downloadImage(result.url, { timeout: left, policy });
+	const bytes = result.b64 ? base64ToBytes(result.b64) : await downloadImage(result.url, { timeout: left, policy, metrics, secrets });
 	if (bytes.length === 0) throw new UpstreamError("上游返回的图片是空的。");
 	return bytes;
 }

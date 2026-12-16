@@ -19,7 +19,7 @@ export const MAX_CUSTOM = 20;
 const ID = /^[a-z0-9]{3,12}$/;
 
 /** 每份自定义服务商有哪些设置项 */
-export const CUSTOM_FIELDS = ["Name", "Format", "URL", "Key", "Model", "Vision", "UserAgent", "Headers", "Body", "TokensField"];
+export const CUSTOM_FIELDS = ["Name", "Format", "URL", "Key", "Model", "Vision", "UserAgent", "Headers", "Body", "TokensField", "BalanceURL", "BalancePath"];
 const FIELD_NAME = new RegExp(`^Custom_([a-z0-9]{3,12})_(${CUSTOM_FIELDS.join("|")})$`);
 
 /**
@@ -131,6 +131,29 @@ const HEADER_LIMIT = { count: 10, name: 60, value: 400 };
 const BODY_LIMIT = 4000;
 const UNSAFE_KEYS = ["__proto__", "constructor", "prototype"];
 
+/** 脚本环境没有统一的 URL 构造器。只接受没有用户信息的 HTTP(S) 主机，按默认端口比较源。 */
+function origin(url) {
+	const match = /^(https?):\/\/([a-z0-9.-]+|\[[a-f0-9:]+\])(?::(\d{1,5}))?(?=[/?#]|$)/i.exec(url);
+	if (!match || /[\s\\\u0000-\u001f\u007f]/.test(url)) return "";
+	const scheme = match[1].toLowerCase();
+	const port = match[3] ? Number(match[3]) : scheme === "https" ? 443 : 80;
+	return port > 0 && port <= 65535 ? `${scheme}://${match[2].toLowerCase()}:${port}` : "";
+}
+
+export const isBalanceURL = url => !!origin(url) && !/[?#]/.test(url);
+export const isBalancePath = path => path.split(".").every(key => /^[\w-]+$/.test(key) && !UNSAFE_KEYS.includes(key));
+
+/** 保存时校验合并后的设置，读取时也要校验，防止把请求头发给服务商以外的网站。 */
+export function parseBalance(args, id) {
+	const url = args[customName(id, "BalanceURL")];
+	const path = args[customName(id, "BalancePath")];
+	if (!url && !path) return {};
+	if (!url || !path) return { error: "余额查询地址和余额字段路径需要一起填写或一起留空。" };
+	if (!isBalanceURL(url) || origin(url) !== origin(args[customName(id, "URL")])) return { error: "余额查询地址必须与服务商地址使用相同的协议、主机和端口。" };
+	if (!isBalancePath(path)) return { error: "余额字段路径应填写为 data.balance 这样的格式。" };
+	return { balance: { url, path } };
+}
+
 /**
  * 整理「额外请求头」：一行一个，写成「名称: 值」，空行忽略。值只能是英文和符号（请求头里不能有中文）。
  * @param {string} raw 用户填的多行文字
@@ -211,10 +234,16 @@ export function readCustom(args, id) {
  * 把一份自定义服务商整理成 resolveConfig 要的那几项（地址、格式、模型……）。
  * @param {Record<string, string>} args 当前生效的参数
  * @param {string} id 编号
- * @returns {{ok:true,provider:string,label:string,format:string,baseURL:string,apiVersion?:string,key:string,model:string,vision:boolean,site:string,maxTokensField?:string,userAgent?:string,headers?:object,body?:object,thirdParty:true}|{ok:false,error:string,issue?:string,provider:string,label:string,model:string}} 成功时的配置，或失败的原因
+ * @param {string} [override] 本次任务单独指定的模型或部署名
+ * @returns {{ok:true,provider:string,label:string,format:string,baseURL:string,apiVersion?:string,key:string,model:string,vision:boolean,site:string,maxTokensField?:string,userAgent?:string,headers?:object,body?:object,balance?:{url:string,path:string},thirdParty:true}|{ok:false,error:string,issue?:string,provider:string,label:string,model:string}} 成功时的配置，或失败的原因
  */
-export function resolveCustom(args, id) {
+export function resolveCustom(args, id, override) {
 	const profile = readCustom(args, id);
+	if (override) {
+		profile.model = override;
+		// 通用参数最后合并，不能覆盖用户给本次任务单独选的模型。
+		delete profile.body.model;
+	}
 	const provider = customProviderId(id);
 	const failed = (issue, error) => ({ ok: false, issue, error, provider, label: profile.exists ? profile.name : "自定义服务商", model: profile.model });
 	if (!profile.exists) return failed(undefined, "找不到这个自定义服务商，可能已经删掉了。请在设置面板的「模型」页重新选一家。");
@@ -222,6 +251,7 @@ export function resolveCustom(args, id) {
 	const target = azure ? normalizeAzureURL(profile.url) : { baseURL: normalizeRelayURL(profile.url), apiVersion: undefined };
 	if (!target?.baseURL) return failed("地址有误", `${profile.name} 的地址没填，或不是以 http:// 或 https:// 开头。`);
 	if (!profile.model) return failed(azure ? "缺少部署名" : "缺少模型", `${profile.name} 的${azure ? "部署名" : "模型名称"}没填。`);
+	const { balance } = parseBalance(args, id);
 	const filled = value => (Object.keys(value).length > 0 ? value : undefined);
 	return {
 		ok: true,
@@ -238,6 +268,7 @@ export function resolveCustom(args, id) {
 		userAgent: profile.userAgent || undefined,
 		headers: filled(profile.headers),
 		body: filled(profile.body),
+		...(balance && { balance }),
 		thirdParty: true,
 	};
 }
