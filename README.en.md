@@ -14,10 +14,10 @@
 
 Siri-LLM uses the Qianwen (千问) extension on iOS to route Siri questions, Compose in Writing Tools, and Visual Intelligence in the camera to models you choose. You can ask follow-up questions or have Siri generate images.
 
-The scripts run in a proxy app on your device. You don’t need to host a separate server. Supported providers include Grok, Claude, GPT, Gemini, DeepSeek, and [custom providers](docs/USAGE.md#自定义服务商). You’ll need API credentials for your provider, which may charge for requests.
+The scripts run in a proxy app on your device. You don’t need to host a separate server. Supported providers include Grok, Claude, GPT, Gemini, DeepSeek, and [custom providers](docs/USAGE.md#自定义服务商). Quantumult X also supports [ChatGPT sign-in](#chatgpt-sign-in-on-quantumult-x) for eligible plans. Other providers may require API credentials and charge for requests.
 
 > **Upgrade notice**
-> Update all five scripts together. Keys, extra request headers, and request bodies saved by the old panel won’t migrate automatically. Re-enter any API keys you saved in the old panel and test your connections again. If you use module arguments, check that each key matches its endpoint. See [Configuration and security](docs/USAGE.md#配置来源与安全).
+> Update the scripts you use together. Keys, extra request headers, and request bodies saved by the old panel won’t migrate automatically. Re-enter any API keys you saved in the old panel and test your connections again. If you use module arguments, check that each key matches its endpoint. See [Configuration and security](docs/USAGE.md#配置来源与安全).
 
 ## Installation
 
@@ -31,6 +31,17 @@ Enable MITM in your proxy app, install and trust its certificate, and make sure 
 | Stash | Overrides (覆写) | [Siri.LLM.stoverride](https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/Siri.LLM.stoverride) |
 
 Quantumult X uses a **remote rewrite**. Set your models and keys in the web panel. Override arguments require Stash 5.0 or later.
+
+### ChatGPT sign-in on Quantumult X
+
+This optional integration still needs iPhone testing. Use a release that includes the matching QX scripts and `SiriLLM.oauth.js`. Only proceed if you trust **all** your QX scripts. Tokens, including the renewable session, are stored in QX `$prefs`, where other scripts may be able to read them.
+
+1. Keep the remote rewrite. Copy the [HTTP backend snippet](Siri.LLM.oauth.quanx.conf) into the main QX configuration. If `[http_backend]` already exists, add only the script line. No OpenAI domains need MITM.
+2. In 模型 → 添加服务商 → GPT, choose **ChatGPT 账号**. Open account management in Safari and select **Continue with ChatGPT**. Enter credentials only on the official OpenAI site. The callback runs on the phone at `127.0.0.1:9999`.
+3. Return to the original panel, refresh the account list if needed, select your account and model, run 测试连接, then tap 完成. Assign tasks and save. Re-test after signing in again or changing accounts.
+4. To disconnect, open 管理账号 and choose 退出登录. This affects all profiles using that login. If revocation cannot be confirmed, disconnect the app in ChatGPT settings.
+
+[Plan usage](https://developers.openai.com/siwc/token-sharing-open-source) depends on your account and workspace. Supported models can handle chat, writing, and images as input. The speed selector and output token limit do not apply. Image generation requires a separate provider and may incur charges. An expired or blocked session will never switch to API billing automatically.
 
 ### First-time setup
 
@@ -139,7 +150,7 @@ These measurements compare the [earlier version](https://github.com/AthenaKnoves
 
 Run `npm ci` to install dependencies, `npm test` to run the automated tests, `node dev/size.mjs` to inspect script sizes, and `node dev/benchmark.mjs` to run offline benchmarks.
 
-Subscriptions download scripts from `main/dist/`. To release an update, run `npm run build` and commit the four `Siri.LLM.*` configurations together with the five scripts in `dist/`. To host them in your own repository, set `SCRIPT_BASE` as described in the [self-hosting guide](docs/DEVELOPMENT.md#自己托管脚本).
+Subscriptions download scripts from `main/dist/`. To release an update, run `npm run build` and commit the four platform configurations and the optional QX backend snippet together with the six scripts in `dist/`. To host them in your own repository, set `SCRIPT_BASE` as described in the [self-hosting guide](docs/DEVELOPMENT.md#自己托管脚本).
 
 ## Credits and license
 

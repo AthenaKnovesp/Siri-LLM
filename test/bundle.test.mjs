@@ -42,8 +42,8 @@ const ask = siriBody([{ type: "text", text: "嘿Siri你好" }]);
 const openaiReply = content => ({ choices: [{ message: { content } }] });
 const toolCall = args => ({ choices: [{ message: { content: null, tool_calls: [{ type: "function", function: { name: "generate_image", arguments: JSON.stringify(args) } }] } }] });
 
-test("打包文件：五个脚本，不依赖 Node（没有 require / import / process 调用）、只含 ASCII、体积合理", () => {
-	assert.deepEqual(Object.keys(code).sort(), ["SiriLLM.account.js", "SiriLLM.image.js", "SiriLLM.panel.js", "SiriLLM.request.js", "SiriLLM.web.js"]);
+test("打包文件：六个脚本，不依赖 Node（没有 require / import / process 调用）、只含 ASCII、体积合理", () => {
+	assert.deepEqual(Object.keys(code).sort(), ["SiriLLM.account.js", "SiriLLM.image.js", "SiriLLM.oauth.js", "SiriLLM.panel.js", "SiriLLM.request.js", "SiriLLM.web.js"]);
 	for (const [name, text] of Object.entries(code)) {
 		assert.ok(!/\brequire\(/.test(text), `${name} 不应有 require`);
 		assert.ok(!/^\s*(import|export)\s/m.test(text), `${name} 不应有 ES 模块语句`);
@@ -219,6 +219,7 @@ test("设置面板（打包后）：入口直接跳到面板页；页面脚本�
 	assert.equal(scripts.length, 1);
 	const [script] = scripts;
 	assert.ok(isAscii(script), "打包后放进页面的脚本全是 ASCII");
+	assert.ok(script.length < 60_000, "浏览器实际加载的面板脚本应小于 60 KB");
 	assert.doesNotMatch(page.response.body, /webgl|siriGlass|requestAnimationFrame|backdrop-filter/i);
 
 	// 页面脚本的请求交给打包后的面板脚本处理（走路由、令牌检查、跨站检查）

@@ -9,6 +9,7 @@ import { UpstreamError, failureText, modeRejected, notJsonError, responseError }
 import { buildRequest, isDashScopeChat } from "./request.mjs";
 import { extractReply, readReport, stripThinking } from "./response.mjs";
 import { parseStream } from "./stream.mjs";
+import { authorizeChatgpt } from "./chatgpt.mjs";
 
 /** 连接被对方断开一类的瞬时错误（不含超时）：多半是复用了已经失效的空闲连接，重发一次就能通 */
 const DROPPED = /\bEOF\b|connection reset|broken pipe|socket hang up|stream closed|unexpected end/i;
@@ -28,13 +29,19 @@ const STREAM_REQUIRED = /enable_thinking (?:must be set to false for non-streami
  * @param {() => number} [now] 当前毫秒时间，供测试注入
  * @param {(ms:number) => Promise<void>} [pause] 等待一会儿，供测试注入
  * @param {{calls?:number}} [metrics] 记录实际请求次数，包括重发
+ * @param {(request:object) => Promise<number>} [reauthorize] 重发前核对账号并更新令牌，返回剩余秒数
  * @returns {Promise<object>} 响应
  */
-export async function fetchWithRetry(request, now = Date.now, pause = wait, metrics) {
+export async function fetchWithRetry(request, now = Date.now, pause = wait, metrics, reauthorize) {
 	const started = now();
 	const send = options => {
 		if (metrics) metrics.calls = (metrics.calls ?? 0) + 1;
 		return fetch(options);
+	};
+	const retry = async timeout => {
+		const next = { ...request, timeout };
+		if (reauthorize) next.timeout = await reauthorize(next);
+		return send(next);
 	};
 	const secondsLeft = () => Math.floor(((Number(request.timeout) || 0) * 1000 - (now() - started)) / 1000);
 	let response;
@@ -44,14 +51,14 @@ export async function fetchWithRetry(request, now = Date.now, pause = wait, metr
 	} catch (error) {
 		left = secondsLeft();
 		if (!DROPPED.test(error?.message ?? error) || left < MIN_RETRY_SECONDS) throw error;
-		return send({ ...request, timeout: left });
+		return retry(left);
 	}
 	if (response.status !== BUSY_STATUS) return response;
 	left = secondsLeft();
 	if (left < MIN_RETRY_SECONDS) return response;
 	log.info(`上游回 ${BUSY_STATUS}（太忙），${BUSY_PAUSE_MS / 1000} 秒后重发一次`);
 	await pause(BUSY_PAUSE_MS);
-	return send({ ...request, timeout: left - BUSY_PAUSE_MS / 1000 });
+	return retry(left - BUSY_PAUSE_MS / 1000);
 }
 
 /**
@@ -61,14 +68,15 @@ export async function fetchWithRetry(request, now = Date.now, pause = wait, metr
  * @param {string} [contentType] 响应的 Content-Type（只用在「内容是空的」的报错里）
  * @param {string[]} [secrets] 错误里需要隐藏的值
  * @param {object} [mode] 可选的参数回执，独立于回答和工具调用
+ * @param {boolean} [chatgpt] ChatGPT 套餐只接受带完整结束事件的 Responses 流
  * @returns {{text:string,toolCalls:{name:string,arguments:object}[]}} 回答文本与工具调用
  * @throws {UpstreamError} 状态码不是 2xx、内容不是 JSON、或上游返回了错误信息时
  */
-export function parseResponse(status, body, contentType, secrets = [], mode) {
+export function parseResponse(status, body, contentType, secrets = [], mode, chatgpt = false) {
 	if (status < 200 || status >= 300) throw responseError(status, body, secrets);
 	let reply;
-	if (/^\s*(?:data|event|id|retry)?:/.test(body)) {
-		reply = parseStream(body, secrets, mode);
+	if (chatgpt || /^\s*(?:data|event|id|retry)?:/.test(body)) {
+		reply = parseStream(body, secrets, mode, chatgpt);
 	} else {
 		let json;
 		try {
@@ -107,17 +115,20 @@ export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeou
 			const issue = modeConflict(cfg, mode);
 			if (issue) throw new UpstreamError(issue);
 		}
+		const chatgpt = cfg.authType === "chatgpt";
+		if (chatgpt) timeout = await authorizeChatgpt(cfg, request, secrets, started, timeout);
 		// 校验未通过时没有发送。工具重试在此被拦下时，也应保留上一次真正发出的档位。
 		metrics.mode = mode;
 		let response;
 		try {
-			response = await fetchWithRetry({ ...request, method: "POST", timeout, ...(cfg.policy && { policy: cfg.policy }) }, Date.now, wait, metrics);
+			const reauthorize = chatgpt && (next => authorizeChatgpt(cfg, next, secrets, Date.now(), next.timeout));
+			response = await fetchWithRetry({ ...request, method: "POST", timeout, ...(cfg.policy && { policy: cfg.policy }) }, Date.now, wait, metrics, reauthorize);
 		} catch (error) {
 			throw new UpstreamError(`连不上模型服务：${failureText(error, ...secrets)}`);
 		}
 		const report = {};
-		const reply = parseResponse(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"), secrets, report);
-		if (echoesCredentials(cfg, reply)) throw new UpstreamError("上游回答包含认证信息，已拦截。");
+		const reply = parseResponse(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"), secrets, report, chatgpt);
+		if (echoesCredentials(chatgpt ? { headers: request.headers } : cfg, reply)) throw new UpstreamError("上游回答包含认证信息，已拦截。");
 		if (reply.toolCalls.length) {
 			reply.toolCalls = reply.toolCalls.filter(call => pending.allowedTools?.includes(call.name));
 			if (!reply.toolCalls.length && !reply.text.trim()) delete report.accepted;

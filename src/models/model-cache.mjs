@@ -1,6 +1,7 @@
 import { Storage } from "../core/deps.mjs";
 import { digest } from "../security/digest.mjs";
 import { log } from "../core/log.mjs";
+import { credentialIdentity } from "../llm/request.mjs";
 import { EFFORTS, SPEEDS } from "./modes.mjs";
 
 // 目录最多保留 26 个来源，按最近使用排序。每个来源单独存，避免 Siri 记录实测时读写整份模型列表。
@@ -15,7 +16,7 @@ function accountId(cfg) {
 	// 与合并实际请求头的规则一致，忽略大小写，同名时只取最后一个值。
 	const headers = new Map();
 	for (const [name, value] of Object.entries(cfg.headers ?? {})) headers.set(name.toLowerCase(), value);
-	return digest(JSON.stringify([cfg.provider, cfg.baseURL, cfg.format, cfg.apiVersion, cfg.key, cfg.userAgent, [...headers].sort()]));
+	return digest(JSON.stringify([cfg.provider, cfg.baseURL, cfg.format, cfg.apiVersion, credentialIdentity(cfg), cfg.userAgent, [...headers].sort()]));
 }
 
 function modelId(cfg) {
@@ -33,6 +34,10 @@ function index() {
 
 export function validModelId(id) {
 	return typeof id === "string" && /^[^\s\u0000-\u001f\u007f]{1,200}$/.test(id) && !Object.hasOwn(Object.prototype, id) && id !== "prototype";
+}
+
+export function validLabel(label) {
+	return typeof label === "string" && label.trim() && label.length <= 200 && !/[\u0000-\u001f\u007f]/.test(label);
 }
 
 // 只接受正的毫秒时间戳，年份不超过四位，避免将毫秒误作秒再次换算。
@@ -58,7 +63,9 @@ function readCatalog(id) {
 	if (!Array.isArray(catalog?.ids) || !catalog.ids.every(validModelId) || !Number.isSafeInteger(catalog.t)) return;
 	const caps = catalog.capabilities;
 	if (!caps || typeof caps !== "object" || Array.isArray(caps) || !Object.values(caps).every(validCapabilities)) return;
-	return { ids: catalog.ids, capabilities: catalog.capabilities, t: catalog.t, status: "cached" };
+	const { labels } = catalog;
+	if (labels !== undefined && (!labels || typeof labels !== "object" || Array.isArray(labels) || !Object.entries(labels).every(([key, value]) => validModelId(key) && validLabel(value)))) return;
+	return { ids: catalog.ids, capabilities: catalog.capabilities, ...(labels && { labels }), t: catalog.t, status: "cached" };
 }
 
 /** 一次面板请求内复用已校验的目录，命中时仍按实际访问顺序调整小索引。 */

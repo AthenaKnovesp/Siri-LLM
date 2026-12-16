@@ -135,6 +135,7 @@ function toolName(format, tool) {
  * @returns {{url:string,headers:Record<string,string>,body:string}} 请求
  */
 export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens, tools, metrics } = {}) {
+	const chatgpt = cfg.authType === "chatgpt";
 	// 百炼明确要求这两个模型使用流式输出。高级请求体仍可显式覆盖。
 	const dashScopeStream = ["qwen3.5-122b-a10b", "qwen3.5-27b"].includes(cfg.model) && isDashScopeChat(cfg);
 	const finish = body => {
@@ -146,7 +147,9 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 			// 高级参数可能替换 tools，只允许本次指定且最终实际声明的工具。
 			if (tools && metrics.mode.tools) metrics.allowedTools = tools.map(tool => tool.name).filter(name => final.tools.some(tool => toolName(cfg.format, tool) === name));
 		}
-		return { ...modelEndpoint(cfg, dashScopeStream && final.stream === true), body: JSON.stringify(final) };
+		// ChatGPT 套餐要求本地函数置于命名空间内。面板测试和 Siri 的工具白名单仍按函数名匹配。
+		if (chatgpt && final.tools) final.tools = [{ type: "namespace", name: "siri", description: "Siri tools", tools: final.tools }];
+		return { ...modelEndpoint(cfg, chatgpt || (dashScopeStream && final.stream === true)), body: JSON.stringify(final) };
 	};
 	if (cfg.format === "anthropic") {
 		const body = {
@@ -160,8 +163,8 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 	}
 	if (cfg.format === "responses") {
 		// store: false —— 不让服务商替你保存这次对话
-		const body = { model: cfg.model, stream: false, store: false, instructions: system, input: messages.map(m => ({ role: m.role, content: m.parts.map(part => responsesPart(m.role, part)) })) };
-		if (maxTokens) body.max_output_tokens = maxTokens;
+		const body = { model: cfg.model, stream: chatgpt, store: false, instructions: system, input: messages.map(m => ({ role: m.role, content: m.parts.map(part => responsesPart(m.role, part)) })) };
+		if (maxTokens && !chatgpt) body.max_output_tokens = maxTokens;
 		if (tools?.length) body.tools = tools.map(t => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters }));
 		return finish(body);
 	}
@@ -176,11 +179,14 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 	return finish(body);
 }
 
+/** 数组形式区分账号授权和普通密钥，既有 API Key 配置的指纹保持原样。 */
+export const credentialIdentity = cfg => cfg.authType === "chatgpt" ? [cfg.authType, cfg.accountScope] : cfg.key;
+
 /** 用实际对话接口、请求头和参数区分配置。排除本次问题和动态时间，面板和 Siri 共用。 */
 export function configId(cfg, { connectionOnly = false } = {}) {
 	// 分配任务只核对连接本身。提示词（含启用绘图时的默认提示词）改变不影响连接资格。
 	const request = buildRequest(cfg, connectionOnly ? "" : cfg.system, []);
-	const parts = [cfg.provider, cfg.model, cfg.key, cfg.format, cfg.policy, cfg.timeout, request];
+	const parts = [cfg.provider, cfg.model, credentialIdentity(cfg), cfg.format, cfg.policy, cfg.timeout, request];
 	if (connectionOnly) parts.push(cfg.profile, cfg.effort, cfg.speed);
 	return digest(JSON.stringify(parts));
 }

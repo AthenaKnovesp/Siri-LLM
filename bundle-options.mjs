@@ -3,28 +3,51 @@ import { STYLE } from "./src/web/web-style.mjs";
 
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
 
-// 订阅脚本有 200 KB 限制。构建时合并重复的 CSS 声明，输出页面时还原原文。
+// 订阅文件必须小于 200 KB。把静态 CSS 重复片段编码为 ~ + 距离（两位）+ 长度，
+// 三位均使用 35..124 的 ASCII 字符。解包只处理构建时生成的常量，逐字还原原文。
+function pack(text) {
+	let out = "";
+	for (let i = 0; i < text.length;) {
+		let length = 0, distance;
+		const prefix = text.slice(i, i + 5);
+		if (prefix.length === 5) {
+			for (let j = text.lastIndexOf(prefix, i - 1); j >= 0 && j < i && i - j < 8100; j = j ? text.lastIndexOf(prefix, j - 1) : -1) {
+				let n = 5;
+				while (n < 89 && i + n < text.length && text[j + n] === text[i + n]) n++;
+				if (n > length) { length = n; distance = i - j; }
+			}
+		}
+		out += length ? "~" + String.fromCharCode(35 + Math.floor(distance / 90), 35 + distance % 90, 35 + length) : text[i] === "~" ? "~~" : text[i];
+		i += length || 1;
+	}
+	return out;
+}
+
+function unpack(data) {
+	const text = [];
+	for (let i = 0; i < data.length; i++) {
+		if (data[i] !== "~") text.push(data[i]);
+		else if (data[++i] === "~") text.push("~");
+		else {
+			const distance = (data.charCodeAt(i) - 35) * 90 + data.charCodeAt(++i) - 35;
+			for (let n = data.charCodeAt(++i) - 35; n; n--) text.push(text[text.length - distance]);
+		}
+	}
+	return text.join("");
+}
+
 const panelStyle = {
 	name: "panel-style",
 	setup(build) {
-		build.onLoad({ filter: /\/web-style\.mjs$/ }, () => {
-			const declaration = /[\w-]+:[^;{}]+/g;
-			const counts = new Map();
-			for (const value of STYLE.match(declaration)) counts.set(value, (counts.get(value) || 0) + 1);
-			const repeated = [...counts.keys()].filter(value => counts.get(value) >= 3);
-			const packed = STYLE.replace(declaration, value => {
-				const index = repeated.indexOf(value);
-				return index < 0 ? value : `~${index}~`;
-			});
-			return { contents: `const values = ${JSON.stringify(repeated)};
-				export const STYLE = ${JSON.stringify(packed)}.replace(/~([0-9]+)~/g, (_, i) => values[i]);` };
-		});
+		build.onLoad({ filter: /\/web-style\.mjs$/ }, () => ({
+			contents: `export const STYLE = (${unpack})(${JSON.stringify(pack(STYLE))});`,
+		}));
 	},
 };
 
 /**
  * esbuild 打包选项。build.mjs 和测试共用，保证测试跑的就是最终发布的那份代码。
- * 输出到 dist/，每个入口一个文件：SiriLLM.request.js、SiriLLM.account.js、SiriLLM.image.js、SiriLLM.panel.js、SiriLLM.web.js。
+ * 输出到 dist/，每个入口一个文件：SiriLLM.request.js、SiriLLM.account.js、SiriLLM.image.js、SiriLLM.panel.js、SiriLLM.web.js 和 QX 专用的 SiriLLM.oauth.js。
  */
 export const bundleOptions = {
 	entryPoints: {
@@ -33,6 +56,7 @@ export const bundleOptions = {
 		"SiriLLM.image": "src/entries/image.entry.mjs",
 		"SiriLLM.panel": "src/entries/panel.entry.mjs",
 		"SiriLLM.web": "src/entries/web.entry.mjs",
+		"SiriLLM.oauth": "src/entries/oauth.entry.mjs",
 	},
 	outdir: "dist",
 	bundle: true,
@@ -47,5 +71,6 @@ export const bundleOptions = {
 	// 固定严格模式，产物不随上级目录里的 tsconfig 变
 	tsconfigRaw: { compilerOptions: { alwaysStrict: true } },
 	// 设置面板的「关于」里显示版本号（src/web/view.mjs 里读它）
-	define: { __SIRI_LLM_VERSION__: JSON.stringify(version) },
+	// QX 的 JavaScriptCore 没有浏览器的 self 和 navigator，forge 的大整数模块需要这两个常量。
+	define: { self: "globalThis", "navigator.appName": '"Netscape"', __SIRI_LLM_VERSION__: JSON.stringify(version) },
 };

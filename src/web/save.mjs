@@ -1,3 +1,4 @@
+import { isQX } from "../security/chatgpt.mjs";
 import { resolveConfig, resolveImageConfig } from "../config/config.mjs";
 import { customName, customProviderId, parseIds, parseProviderId } from "../config/custom.mjs";
 import { isEnabled } from "../features/features.mjs";
@@ -28,8 +29,12 @@ export function draftArgs(values) {
 // 品牌副本沿用官方接口，只有 GPT 支持手动换格式。普通自定义服务商仍可独立选择格式。
 function validateProviders(args) {
 	if (args[BLOCKED]) throw new ApiError(ORIGIN_ERROR, 400, args[BLOCKED].values().next().value);
+	if (!isQX && (args.OpenAIAuthType === "chatgpt" || args.OpenAIAccountId)) throw new ApiError("ChatGPT 账号仅支持 Quantumult X。");
 	for (const id of parseIds(args.CustomIds)) {
 		const builtin = args[customName(id, "Builtin")];
+		if ((args[customName(id, "AuthType")] || args[customName(id, "AccountId")]) && (!isQX || builtin !== "openai")) {
+			throw new ApiError("仅 QX 的 GPT 配置可绑定账号。", 400, customProviderId(id));
+		}
 		if (!builtin) continue;
 		const format = args[customName(id, "Format")];
 		if (format && !(builtin === "openai" && ["openai", "responses"].includes(format))) {
@@ -50,12 +55,21 @@ function validateModes(args, previous, changed, cache) {
 	}
 	const edited = new Map();
 	const track = (id, prefix) => {
-		if (["Builtin", "Model", "Profile", "Format", "Key", "URL", "UserAgent", "Headers", "Body", "Effort", "Speed"].some(field => changed.has(prefix + field))) edited.set(id, prefix);
+		if (["AuthType", "AccountId", "Builtin", "Model", "Profile", "Format", "Key", "URL", "UserAgent", "Headers", "Body", "Effort", "Speed"].some(field => changed.has(prefix + field))) edited.set(id, prefix);
 	};
 	for (const [id, { arg }] of Object.entries(PROVIDERS)) track(id, arg);
 	for (const id of parseIds(args.CustomIds)) track(customProviderId(id), customName(id, ""));
 
 	const draw = resolveProviderName(args.ImageProvider);
+	const imagePrefix = imageId ? customName(imageId, "") : PROVIDERS[draw]?.arg;
+	if (imagePrefix && args[imagePrefix + "AuthType"] === "chatgpt") {
+		throw new ApiError("请为绘图选择独立配置或不画图。", 400, draw, "image");
+	}
+	for (const [id, prefix] of edited) {
+		if (args[prefix + "AuthType"] !== "chatgpt") continue;
+		const cfg = providerConfig(args, id);
+		if (!cfg.ok) throw new ApiError(cfg.error, 400, id);
+	}
 	if (draw && (changed.has("ImageProvider") || edited.has(draw)) && providerConfig(args, draw).imageOnly === "provider" && !testedProviders(args, readState()).includes(draw)) {
 		throw new ApiError("请先在该配置中通过绘图测试。", 400, draw, "image");
 	}

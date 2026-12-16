@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { ARGUMENTS } from "../src/build/arguments.mjs";
 import { bundleOptions } from "../bundle-options.mjs";
 import { ENTRY_PATH, IMAGE_HOST, OAUTH_HOST, PATTERNS, SIRI_HOST } from "../src/core/constants.mjs";
-import { DEFAULT_SCRIPT_BASE, renderLoon, renderModule, renderQuanX, renderStash } from "../src/build/module.mjs";
+import { DEFAULT_SCRIPT_BASE, renderLoon, renderModule, renderQuanX, renderQuanXOAuth, renderStash } from "../src/build/module.mjs";
 
 /**
  * 四个工具的配置文件：写法对照用户自己的去广告模块（芒果TV、优酷的 .lpx / .quanx.conf / .stoverride），
@@ -284,4 +284,12 @@ test("说明：Loon 提到插件参数和设置面板的入口，Stash 提到覆
 	assert.ok(desc(files.Loon).includes("插件参数") && desc(files.Loon).includes("iOS 设置 > 千问 > 反馈与申诉"));
 	assert.ok(desc(files.Stash).includes("覆写参数") && desc(files.Stash).includes("磁贴") && desc(files.Stash).includes("iOS 设置 > 千问 > 反馈与申诉"));
 	for (const app of ["Loon", "Stash"]) assert.ok(!files[app].includes("Surge"), `${app} 的文件里不该出现 Surge`);
+});
+
+test("QX 主配置片段单独安装 OAuth，不扩展远程重写的 MITM 域名", () => {
+	const fragment = renderQuanXOAuth({ scriptBase: BASE + "/" });
+	assert.equal(fragment, `[http_backend]\n${BASE}/SiriLLM.oauth.js, tag=Siri-LLM OAuth, path=^/siri-llm/oauth/, enabled=true\n`);
+	assert.ok(bundleOptions.entryPoints["SiriLLM.oauth"]);
+	assert.equal(renderQuanXOAuth({ scriptBase: DEFAULT_SCRIPT_BASE }), readFileSync(new URL("../Siri.LLM.oauth.quanx.conf", import.meta.url), "utf8"));
+	for (const file of Object.values(files)) assert.doesNotMatch(file, /SiriLLM\.oauth|auth\.openai\.com/);
 });

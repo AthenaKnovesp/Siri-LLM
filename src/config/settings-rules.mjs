@@ -1,3 +1,4 @@
+import { validAccountId } from "../security/chatgpt.mjs";
 import { DUPLICABLE_PROVIDERS, IMAGE_PROVIDERS, TIMEOUT, normalizeRelayURL } from "./config.mjs";
 import { FORMATS, MAX_CUSTOM, TEMPLATES, TOKEN_FIELDS, VISION_MODES, isBalancePath, isBalanceURL, isCustomId, parseBalance, parseBody, parseCustomName, parseHeaders, parseIds, parseProviderId } from "./custom.mjs";
 import { FEATURES } from "../features/features.mjs";
@@ -87,6 +88,8 @@ const choice = (label, options) => raw => {
 	return !value || options.includes(value) ? ok(value) : fail(`${label}的选项无效。`);
 };
 const RULES = {
+	OpenAIAuthType: choice("认证方式", ["apikey", "chatgpt"]),
+	OpenAIAccountId: raw => !raw || validAccountId(raw) ? ok(raw) : fail("ChatGPT 账号无效。"),
 	OpenAIFormat: choice("GPT 接口", ["openai", "responses"]),
 	RelayProfile: choice("模型规格", PROFILES),
 	ReasoningEffort: choice("思考强度", EFFORTS),
@@ -178,6 +181,8 @@ for (const { arg, label, image } of Object.values(PROVIDERS)) {
  * 这些设置没有对应的模块参数，只存在设置面板里。
  */
 const CUSTOM_RULES = {
+	AuthType: RULES.OpenAIAuthType,
+	AccountId: RULES.OpenAIAccountId,
 	Profile: RULES.RelayProfile,
 	Name: providerName,
 	Builtin: choice("内置服务商", DUPLICABLE_PROVIDERS),

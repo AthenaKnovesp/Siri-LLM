@@ -1,0 +1,199 @@
+import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
+import { test } from "node:test";
+import vm from "node:vm";
+import { createQuantumultX } from "./platform-env.mjs";
+import { client } from "../src/web/web-client.mjs";
+
+// 面板测试台会安装 Surge 环境。先注入 QX，以便共用真实的账号读取、草稿校验和连接测试。
+const qx = createQuantumultX();
+const { $task, $prefs } = qx.globals;
+Object.assign(globalThis, { $task, $prefs });
+const { openPanel } = await import("./panel-harness.mjs");
+const { readSettings, saveSettings } = await import("../src/config/settings.mjs");
+const CARD = "模型供应商";
+const account = {
+	scope: "openid offline_access chatgpt.tokens.use.direct",
+	id: "a".repeat(32), label: "u***@example.org", sub: "user", clientId: "demo", secret: "b".repeat(64),
+	expiresAt: Date.now() + 3600_000, accessToken: "mock-access-token", refreshToken: "mock-refresh-token",
+};
+const saveAccounts = (...accounts) => qx.store.set("SiriLLMOAuthAccounts", JSON.stringify(accounts));
+const settings = { Provider: "openai", OpenAIAuthType: "chatgpt", OpenAIAccountId: account.id, OpenAIModel: "gpt-z" };
+const addGPT = panel => {
+	panel.cardButton(CARD, "添加服务商").click();
+	panel.button("GPT").click();
+	panel.button("ChatGPT 账号").click();
+};
+
+test("QX 登录只传短期票据，返回时刷新账号并保留草稿，取消不修改原配置", async () => {
+	qx.reset();
+	const browser = new EventTarget();
+	browser.scrollTo = () => {};
+	const panel = await openPanel({
+		app: "Quantumult X",
+		runner({ token, app, document, fetch }) {
+			vm.runInNewContext(`(${client})(${JSON.stringify({ token, app })})`, { document, fetch, window: browser, crypto: webcrypto, setTimeout, clearTimeout });
+		},
+	});
+	addGPT(panel);
+	assert.ok(!panel.hasRow(CARD, "密钥") && !panel.hasRow(CARD, "响应速度"));
+	assert.ok(panel.cardButton(CARD, "测试连接").disabled);
+	panel.type(panel.input(CARD, "配置名称"), "草稿名称");
+	panel.button("Continue with ChatGPT").click();
+	await panel.settle();
+	const { ticket } = JSON.parse(qx.store.get("SiriLLMOAuthTicket"));
+	assert.match(ticket, /^[0-9a-f]{64}$/);
+	const link = panel.sheet().querySelector("a");
+	assert.equal(link.getAttribute("href"), "http://127.0.0.1:9999/siri-llm/oauth/#" + ticket);
+	assert.equal(link.getAttribute("rel"), "noopener noreferrer");
+	assert.equal(link.getAttribute("target"), "_blank");
+	link.click();
+	saveAccounts(account);
+	browser.dispatchEvent(new Event("focus"));
+	await panel.settle();
+	assert.equal(panel.input(CARD, "配置名称").value, "草稿名称");
+	panel.choose(panel.select(CARD, "账号"), account.id);
+	assert.equal(panel.value(CARD, "账号"), account.label);
+	assert.ok(!panel.cardButton(CARD, "测试连接").disabled);
+	assert.doesNotMatch(panel.dump(), /mock-access-token|mock-refresh-token/);
+	panel.button("API Key").click();
+	assert.ok(panel.hasRow(CARD, "密钥") && panel.hasRow(CARD, "响应速度"));
+	panel.button("取消").click();
+	assert.equal(panel.barShown(), false);
+	assert.deepEqual(readSettings(), {});
+});
+
+test("QX GPT 副本按订阅顺序显示模型名称，传递 slug，测试后允许对话但不允许分配绘图", async t => {
+	qx.reset();
+	saveAccounts(account);
+	const timer = globalThis.setTimeout;
+	t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) => {
+		const timeout = timer(fn, ms, ...args);
+		return ms > 100 ? timeout.unref() : timeout;
+	});
+	const mock = t.mock.method($task, "fetch", async ({ url }) => {
+		if (url.endsWith("/models")) return {
+			statusCode: 200, headers: {}, body: JSON.stringify({ models: [
+				{ slug: "gpt-z", display_name: "First", visibility: "list" },
+				{ slug: "gpt-a", display_name: "Second", visibility: "list" },
+			] }),
+		};
+		const response = { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "pong" }] }] };
+		return { statusCode: 200, headers: { "Content-Type": "text/event-stream" }, body: "data: " + JSON.stringify({ type: "response.completed", response }) + "\n\n" };
+	});
+	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set: { OpenAIKey: "original-key" } }) });
+	addGPT(panel);
+	const provider = panel.select(CARD, "供应商").value;
+	assert.match(provider, /^custom:/);
+	panel.choose(panel.select(CARD, "账号"), account.id);
+	panel.button("选择").click();
+	await panel.settle();
+	assert.deepEqual(panel.sheetItems(), ["First", "Second"]);
+	panel.type(panel.sheet().querySelector("input"), "first");
+	assert.deepEqual(panel.sheetItems(), ["First"]);
+	panel.button("First").click();
+	assert.equal(panel.input(CARD, "模型").value, "gpt-z");
+	panel.cardButton(CARD, "测试连接").click();
+	await panel.settle();
+	assert.equal(JSON.parse(mock.mock.calls.at(-1).arguments[0].body).model, "gpt-z");
+	panel.button("完成").click();
+	const options = task => panel.select("任务分配", task).children.map(item => item.value);
+	assert.ok(options("对话").includes(provider));
+	assert.ok(!options("绘图").includes(provider));
+	panel.choose(panel.select("任务分配", "对话"), provider);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(readSettings().Provider, provider);
+	assert.equal(readSettings().OpenAIKey, "original-key");
+	assert.equal(readSettings()[`Custom_${provider.slice(7)}_AccountId`], account.id);
+});
+
+test("QX 账号失效后刷新面板，模型测试不可用，切换 API Key 仍可编辑", async () => {
+	qx.reset();
+	saveAccounts(account);
+	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set: settings }) });
+	assert.equal(panel.value(CARD, "账号"), account.label);
+	saveAccounts({ id: account.id, label: account.label });
+	panel.button("刷新账号").click();
+	await panel.settle();
+	assert.equal(panel.value(CARD, "账号"), "需重新授权");
+	assert.ok(panel.cardButton(CARD, "测试连接").disabled);
+	panel.button("API Key").click();
+	assert.equal(panel.input(CARD, "模型").value, settings.OpenAIModel);
+	assert.ok(panel.hasRow(CARD, "密钥"));
+});
+
+test("QX 旧 GPT 绘图配置切换账号模式后需重新选择绘图供应商，取消恢复旧配置", async () => {
+	qx.reset();
+	saveAccounts(account);
+	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({
+		set: { Provider: "openai", OpenAIKey: "original-key", ImageProvider: "openai", OpenAISpeed: "fast" },
+	}) });
+	assert.equal(panel.value(CARD, "响应速度"), "Fast");
+	panel.button("ChatGPT 账号").click();
+	panel.choose(panel.select(CARD, "账号"), account.id);
+	assert.match(panel.section(CARD).textContent, /回答长度上限不生效/);
+	assert.doesNotMatch(panel.input(CARD, "配置名称").getAttribute("placeholder"), /Fast/);
+	panel.button("完成").click();
+	assert.equal(panel.value("任务分配", "绘图"), "请选择独立绘图配置");
+	panel.button("放弃").click();
+	assert.match(panel.value("任务分配", "绘图"), /gpt-image/);
+	assert.equal(panel.value(CARD, "响应速度"), "Fast");
+	assert.equal(readSettings().OpenAIKey, "original-key");
+});
+
+test("QX 关闭对话后仅允许改选与账号冲突的绘图配置", async () => {
+	qx.reset();
+	saveAccounts(account);
+	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({
+		set: { Provider: "openai", OpenAIKey: "original-key", OpenAIModel: "gpt-z", ImageProvider: "openai", EnableChat: "0" },
+	}) });
+	assert.equal(panel.select("任务分配", "绘图"), null);
+	panel.cardButton(CARD, "ChatGPT 账号").click();
+	panel.choose(panel.select(CARD, "账号"), account.id);
+	panel.button("完成").click();
+	const draw = panel.select("任务分配", "绘图");
+	assert.ok(draw);
+	assert.equal(panel.select("任务分配", "对话"), null);
+	panel.choose(draw, "");
+	assert.equal(panel.select("任务分配", "绘图"), null);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(readSettings().OpenAIAuthType, "chatgpt");
+	assert.equal(readSettings().ImageProvider, "");
+	assert.equal(readSettings().EnableChat, "0");
+});
+
+test("QX 切换为 ChatGPT 账号时丢弃未保存的密钥输入，保留原密钥", async () => {
+	for (const [prefix, key, provider] of [["OpenAI", "new-key", "openai"], ["Custom_gpt_", "bad key", "custom:gpt"]]) {
+		qx.reset();
+		saveAccounts(account);
+		const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set: {
+			Provider: provider, [prefix + "Key"]: "original-key", [prefix + "Model"]: "gpt-z",
+			...(provider === "custom:gpt" && { CustomIds: "gpt", Custom_gpt_Builtin: "openai" }),
+		} }) });
+		panel.type(panel.input(CARD, "密钥"), key);
+		panel.button("ChatGPT 账号").click();
+		panel.choose(panel.select(CARD, "账号"), account.id);
+		panel.button("完成").click();
+		panel.button("保存").click();
+		await panel.settle();
+		assert.equal(readSettings()[prefix + "AuthType"], "chatgpt");
+		assert.equal(readSettings()[prefix + "Key"], "original-key");
+	}
+});
+
+test("QX 首次登录选择与 API 预设同名的模型，模型名仍会进入账号草稿", async () => {
+	qx.reset();
+	saveAccounts(account);
+	const panel = await openPanel({ app: "Quantumult X" });
+	addGPT(panel);
+	panel.choose(panel.select(CARD, "账号"), account.id);
+	const input = panel.input(CARD, "模型");
+	assert.equal(input.value, "");
+	panel.type(input, "gpt-6-luna");
+	panel.button("完成").click();
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(readSettings().OpenAIModel, "gpt-6-luna");
+});

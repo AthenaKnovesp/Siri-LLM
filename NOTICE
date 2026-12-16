@@ -9,3 +9,8 @@ siri-llm 的脚本里打包了下面的第三方代码。
 作者：LobeHub，商标归各品牌所有
 许可：MIT，全文见 licenses/LobeHub-icons.txt
 来源：https://github.com/lobehub/lobe-icons/tree/979a584b5e04a0354532c3ec296092ce57d9a9c9
+
+node-forge 1.4.5（QX OAuth 身份令牌签名校验）
+作者：Digital Bazaar, Inc.；jsbn 作者：Tom Wu
+许可：BSD-3-Clause 和 jsbn 原许可，见 licenses/node-forge.txt
+来源：https://github.com/digitalbazaar/forge

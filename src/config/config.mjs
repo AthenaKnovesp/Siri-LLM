@@ -1,3 +1,4 @@
+import { accountScope } from "../security/chatgpt.mjs";
 import { BLOCKED, ORIGIN_ERROR } from "../security/credentials.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "../features/compose.mjs";
 import { customName, customProviderId, parseIds, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
@@ -126,6 +127,7 @@ function resolveImage(args) {
 	if (!account?.preset?.image) return { ok: false, error: `ImageProvider 填得不对（${raw}）。可以填：${IMAGE_PROVIDERS.join("、")}，留空表示不画图。` };
 
 	const { prefix, preset, key, identity } = account;
+	if (text(prefix + "AuthType") === "chatgpt") return { ok: false, error: "ChatGPT 账号不支持直接绘图，请单独选择绘图配置。" };
 	const selected = text(prefix + "Model");
 	const model = isImageOnlyModel(selected) ? selected : text(prefix + "ImageModel") || text("ImageModel") || preset.image.model;
 	const baseURL = name === "relay" ? normalizeRelayURL(text("RelayURL")) : preset.baseURL;
@@ -180,12 +182,24 @@ export const resolveImageConfig = args => resolveImage(args);
  * @param {object} account 内置服务商或其副本的账号设置
  * @param {(key: string) => string} text 读取参数
  * @param {string} override 本次任务单独指定的模型，空值沿用服务商设置
+ * @param {boolean} catalog 只查目录时无需先选模型
  * @returns {object} 成功时 { ok: true, provider, label, format, baseURL, key, model, vision, site, maxTokensField, thirdParty }（预设带 body 时还有 body）；失败时 { ok: false, error, issue, provider, label, model }
  */
-function resolveBuiltin({ prefix, preset, key, identity }, text, override) {
+function resolveBuiltin({ prefix, preset, key, identity }, text, override, catalog) {
 	const name = identity.builtin || identity.provider;
-	const model = override || text(prefix + "Model") || preset.model;
+	const chatgpt = name === "openai" && text(prefix + "AuthType") === "chatgpt";
+	const model = override || text(prefix + "Model") || (chatgpt ? "" : preset.model);
 	const failed = (issue, error) => ({ ok: false, issue, error, ...identity, model });
+	if (chatgpt) {
+		const accountId = text(prefix + "AccountId");
+		const scope = accountScope(accountId);
+		if (!scope) return failed("未登录", "请选择已登录的 ChatGPT 账号。");
+		if (!model && !catalog) return failed("缺少模型", "请先选择 ChatGPT 模型。");
+		return {
+			ok: true, ...identity, model, authType: "chatgpt", accountId, accountScope: scope,
+			key: "", format: "responses", baseURL: preset.baseURL, site: preset.site, vision: true,
+		};
+	}
 	// 已有 GPT 配置默认使用 Chat，新增副本默认使用 Responses。
 	const selected = text(prefix + "Format");
 	const responses = name === "openai" && (identity.builtin ? selected !== "openai" : selected === "responses");
@@ -238,7 +252,7 @@ export function resolveConfig(args, feature = "chat", { catalog = false } = {}) 
 	const override = task && text(`${task}Model`);
 	const account = providerAccount(args, name);
 	if (!account) return { ok: false, error: "内置服务商类型不正确，请在设置面板重新选择。" };
-	const base = account.id ? resolveCustom(args, account.id, override) : resolveBuiltin(account, text, override);
+	const base = account.id ? resolveCustom(args, account.id, override) : resolveBuiltin(account, text, override, catalog);
 	// 保留纯绘图配置的用途，即使旧任务单独指定了文本模型，也不能把绘图账号用于对话。
 	const supportsImage = account.preset?.image || (account.id && ["", "openai", "responses"].includes(text(account.prefix + "Format")));
 	const imageOnly = isImageOnlyModel(text(account.prefix + "Model")) ? "provider" : isImageOnlyModel(base.model) && "model";
@@ -253,7 +267,8 @@ export function resolveConfig(args, feature = "chat", { catalog = false } = {}) 
 		...base,
 		profile: modelProfile(base, text(account.prefix + "Profile")),
 		...taskModes(args, task || TASKS.chat, account.prefix),
-		maxTokens: maxTokens > 0 ? maxTokens : undefined,
+		maxTokens: !base.authType && maxTokens > 0 ? maxTokens : undefined,
+		...(base.authType && { speed: undefined }),
 		timeout: Math.min(TIMEOUT.max, Math.max(TIMEOUT.min, Number.parseInt(text("Timeout"), 10) || TIMEOUT.default)),
 		policy: text("Policy") || undefined,
 		system: text("SystemPrompt") || defaultSystemPrompt(image?.ok === true),

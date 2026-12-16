@@ -64,7 +64,7 @@ function catalogHints(id) {
 	return known ? { vision: model !== "deepseek-v4-pro", thinking: !/^(?:gpt-4|chat-latest)/.test(model), tools: true, fast } : {};
 }
 
-function modelFeatures(catalog) {
+function modelFeatures(catalog, chatgpt) {
 	const features = {};
 	for (const id of catalog.ids) {
 		const caps = catalog.capabilities[id] ?? {};
@@ -73,7 +73,7 @@ function modelFeatures(catalog) {
 		if (caps.vision ?? hints.vision) names.push("vision");
 		if (caps.thinking ?? caps.effort?.some(level => level !== "none") ?? hints.thinking) names.push("thinking");
 		if (caps.tools ?? hints.tools) names.push("tools");
-		if (caps.speed?.some(level => level === "fast" || level === "ultrafast") ?? (!caps.unsupportedSpeed && hints.fast)) names.push("fast");
+		if (!chatgpt && (caps.speed?.some(level => level === "fast" || level === "ultrafast") ?? (!caps.unsupportedSpeed && hints.fast))) names.push("fast");
 		if (caps.image ?? isImageOnlyModel(id)) names.push("image");
 		if (names.length) features[id] = names;
 	}
@@ -104,12 +104,13 @@ export async function models({ values, target = "chat", force = false, editingPr
 	try {
 		const catalog = await getCatalog(source, { force, timeout: WAIT.models });
 		const all = catalog.ids;
-		const features = modelFeatures(catalog);
+		const features = modelFeatures(catalog, source.authType);
 		const latest = latestModels(all, catalog.capabilities);
 		return {
 			ok: true,
-			models: target === "image" ? all : all.filter(isChatModel),
-			hidden: target === "image" ? [] : all.filter(id => !isChatModel(id)),
+			...(catalog.labels && { labels: catalog.labels }),
+			models: target === "image" || source.authType ? all : all.filter(isChatModel),
+			hidden: target === "image" || source.authType ? [] : all.filter(id => !isChatModel(id)),
 			...(latest.length < all.length && { latest }),
 			...(Object.keys(features).length && { features }),
 			cache: cacheSummary(catalog),

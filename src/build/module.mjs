@@ -132,6 +132,11 @@ export function renderQuanX({ scriptBase = "" }) {
 	return ["[rewrite_local]", ...HOOKS.map(({ name, pattern, wait }) => `${pattern} url ${wait ? "script-analyze-echo-response" : "script-echo-response"} ${at(name)}`), "", "[mitm]", `hostname = ${HOSTS.join(", ")}`, ""].join("\n");
 }
 
+/** 此条目由用户加入 QX 主配置，远程重写不会安装本机 HTTP 服务。 */
+export function renderQuanXOAuth({ scriptBase = "" }) {
+	return `[http_backend]\n${scriptUrl(scriptBase)("oauth")}, tag=Siri-LLM OAuth, path=^/siri-llm/oauth/, enabled=true\n`;
+}
+
 /** YAML 的单引号字符串：里面的单引号写两个 */
 const yamlText = text => `'${text.replaceAll("'", "''")}'`;
 

@@ -113,10 +113,13 @@ export function client(boot) {
 		const brand = preset?.label || view.templates.find(t => t.id === read(arg + "Template"))?.name || formatInfo(format).label;
 		return { id: "custom:" + id, cid: id, custom: true, builtin, brand, label: read(arg + "Name").trim() || brand, arg, model: preset?.model || "", format, image };
 	};
+	const canLogin = p => view.accounts && (p.builtin || p.id) === "openai";
 	const providers = read => [
 		...view.providers.map(item => ({ ...item, brand: item.label, label: read(item.arg + "Name").trim() || item.label, format: read(item.arg + "Format") || item.format })),
 		...idsOf(read).map(id => customItem(id, read)),
-	];
+	].map(p => canLogin(p) && read(p.arg + "AuthType") === "chatgpt"
+		? { ...p, oauth: true, format: "responses", image: null, account: view.accounts.find(a => a.id === read(p.arg + "AccountId")) }
+		: p);
 	const missingItem = raw => ({ id: raw, label: "已删除的服务商", arg: "Missing_", model: "", missing: true, image: null });
 	const pickProvider = (read, name) => providers(read).find(item => item.id === read(name)) || (read(name).startsWith("custom:") ? missingItem(read(name)) : null);
 	const provider = () => pickProvider(val, "Provider") || view.providers[0];
@@ -132,7 +135,7 @@ export function client(boot) {
 
 	// 输入时清掉旧预览，结束后再读取本地缓存。
 	const shared = ["Timeout", "MaxTokens", "Policy"];
-	const affectsModes = name => shared.includes(name) || /(?:Provider|Model|Format|Profile|URL|Headers|UserAgent|Key|Body|TokensField|Effort|Speed)$/.test(name);
+	const affectsModes = name => shared.includes(name) || /(?:Provider|Model|Format|Profile|URL|Headers|UserAgent|Key|Body|TokensField|Effort|Speed|AuthType|AccountId)$/.test(name);
 	const previewOnChange = name => affectsModes(name) ? () => loadModes() : null;
 
 	/** 改回原值就取消修改。密钥留空表示不动，null 表示清除。 */
@@ -383,7 +386,7 @@ export function client(boot) {
 		const item = pickProvider(saved, "Provider");
 		const rows = [];
 		let hint = config.error;
-		if (!config.ok && item && !item.missing && !keyOptional(item) && !view.secrets[keyName(item)] && Object.values(view.secrets).some(Boolean)) {
+		if (!config.ok && item && !item.oauth && !item.missing && !keyOptional(item) && !view.secrets[keyName(item)] && Object.values(view.secrets).some(Boolean)) {
 			hint += "其他服务商已填写密钥，请确认选对了服务商。";
 		}
 		if (status.balanceSupported) {
@@ -465,11 +468,11 @@ export function client(boot) {
 		}, kids, h("span", { class: "chev" }, icon("chevron", 18)));
 
 	const option = item => ({ value: item.id, label: item.label });
-	const configured = p => p.custom || val(p.arg + "Name") || val(p.arg + "URL") || val(keyName(p)) ||
+	const configured = p => p.custom || p.oauth || val(p.arg + "Name") || val(p.arg + "URL") || val(keyName(p)) ||
 		(!Object.hasOwn(draft, keyName(p)) && view.secrets[keyName(p)]) || val(modelName(p)) && val(modelName(p)) !== p.model || val(p.arg + "Effort") || val(p.arg + "Speed");
-	const modelTitle = p => [p.brand, val(modelName(p)) || p.model].filter(Boolean).join(SEP);
+	const modelTitle = p => [p.oauth ? "ChatGPT" : p.brand, val(modelName(p)) || !p.oauth && p.model].filter(Boolean).join(SEP);
 	const autoName = p => {
-		const modes = imageOnly(p) ? [] : ["Effort", "Speed"].map(k => val(p.arg + k)).filter(v => v && v !== "original").map(modeLabel);
+		const modes = imageOnly(p) ? [] : (p.oauth ? ["Effort"] : ["Effort", "Speed"]).map(k => val(p.arg + k)).filter(v => v && v !== "original").map(modeLabel);
 		return [modelTitle(p), ...modes].join(SEP);
 	};
 	const configs = () => {
@@ -530,7 +533,7 @@ export function client(boot) {
 		return grow(paragraph("l1", title), named && paragraph("l2", model),
 			imageOnly(p) ? paragraph("l2", "仅绘图") : div("l2 provider-modes",
 				h("span", {}, "思考 " + level("Effort", "ReasoningEffort")),
-				h("span", {}, "速度 " + level("Speed", "Speed"))));
+				h("span", {}, p.oauth ? p.account?.active ? p.account.label : "未登录" : "速度 " + level("Speed", "Speed"))));
 	};
 	const passedBadge = item => badge(imageOnly(item) ? "绘图通过" : "对话通过", "good");
 	const modelCard = () => {
@@ -594,14 +597,74 @@ export function client(boot) {
 		return [address, secret, warning];
 	}
 
+	// 管理页在新标签里打开。短期凭证只放在片段中，不传面板令牌或草稿。
+	async function manageAccounts() {
+		if (!globalThis.crypto?.getRandomValues) return toast("浏览器缺少安全随机数，请使用 Safari。", "bad");
+		const body = openSheet("ChatGPT 账号");
+		const ticket = Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2, "0")).join("");
+		const result = await api("oauth", { ticket });
+		if (!result.ok) return body.append(foot(result.error));
+		body.append(foot("请先在 QX 配置 [http_backend]。请在一分钟内打开，登录后返回此页选择账号。"),
+			actionRow(h("a", {
+				class: "btn primary", target: "_blank", rel: "noopener noreferrer",
+				href: "http://127.0.0.1:9999/siri-llm/oauth/#" + ticket,
+				onclick: () => {
+					closeSheet();
+					window.addEventListener("focus", refreshAccounts, { once: true });
+				},
+			}, "打开账号管理")));
+	}
+
+	async function refreshAccounts() {
+		const result = await api("oauth");
+		if (!view) return;
+		if (!result.ok) return toast(result.error, "bad");
+		view.accounts = result.accounts;
+		view.testedProviders = result.testedProviders;
+		revision++;
+		ui.testResult = null;
+		ui.checks = {};
+		tested = changes() ? [] : view.testedProviders;
+		renderPage();
+		loadModes();
+		reloadStatus();
+	}
+
+	function authRows(item) {
+		const name = item.arg + "AuthType";
+		const change = (key, value) => {
+			// 隐藏密钥框时丢弃未保存的输入，保留删除配置时显式清空密钥的操作。
+			if (value === "chatgpt" && draft[keyName(item)]) delete draft[keyName(item)];
+			edit(key, value);
+			renderOne("model");
+			loadModes();
+			return true;
+		};
+		const mode = row(label("认证方式"), segmented(choicesOf({ apikey: "API Key", chatgpt: "ChatGPT 账号" }),
+			item.oauth ? "chatgpt" : "apikey", value => change(name, value)));
+		if (!item.oauth) return [mode, ...credentialRows(item)];
+		const account = item.arg + "AccountId";
+		return [
+			mode,
+			selectRow({
+				title: "账号", name: account, display: item.account?.active ? item.account.label : item.account ? "需重新授权" : "请选择",
+				options: [{ value: "", label: "请选择", disabled: true }, ...view.accounts.map(a => ({ ...option(a), disabled: !a.active }))],
+				intercept: id => change(account, id),
+			}),
+			actionRow(linkButton(view.accounts.length ? "管理账号" : "Continue with ChatGPT", manageAccounts), linkButton("刷新账号", refreshAccounts)),
+			foot("使用 ChatGPT 套餐额度，回答长度上限不生效。"),
+		];
+	}
+
 	const editorDialog = () => {
 		const item = editor();
 		const custom = item.custom && !item.builtin;
 		const info = formatInfo(item.format);
 		const main = [
 			slot("picker"),
-			...credentialRows(item, custom ? info.urlPlaceholder : "https://example.com/v1"),
-			textRow({ title: custom ? info.modelTitle : "模型", name: modelName(item), placeholder: item.model || "必填", after: item.format !== "azure" && linkButton("选择", () => pickModel()) }),
+			...(canLogin(item) ? authRows(item) : credentialRows(item, custom ? info.urlPlaceholder : "https://example.com/v1")),
+			item.oauth && !item.account?.active ? staticRow("模型", "请先登录并选择账号") :
+				textRow({ title: custom ? info.modelTitle : "模型", name: modelName(item), placeholder: !item.oauth && item.model || "必填", after: item.format !== "azure" && linkButton("选择", () => pickModel()) }),
 		];
 		const title = "配置供应商";
 		return div("mask bottom editor-mask", h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
@@ -661,15 +724,15 @@ export function client(boot) {
 				h("span", { class: "task-name" }, icon(prefix === "Image" ? "image" : FEATURE_ICON[taskId(prefix)], 18), label(title)),
 				...content,
 			);
-			if (!taskEnabled(prefix)) {
+			const name = prefix + "Provider";
+			const selected = items.find(p => p.id === val(name));
+			if (!taskEnabled(prefix) && !(prefix === "Image" && selected?.oauth)) {
 				rows.push(assignment(h("span", { class: "task-off" }, "接管已关闭")));
 				continue;
 			}
-			const name = prefix + "Provider";
 			const first = prefix ? [{ value: "", label: prefix === "Image" ? "不画图" : "跟随对话" }] : [];
-			const taskLabel = p => prefix === "Image" && p.image ? drawName(p) : p.label;
+			const taskLabel = p => prefix === "Image" && p.oauth ? "请选择独立绘图配置" : prefix === "Image" && p.image ? drawName(p) : p.label;
 			const options = [...first, ...available.filter(p => prefix === "Image" ? p.image : !imageOnly(p)).map(p => ({ value: p.id, label: taskLabel(p) }))];
-			const selected = items.find(p => p.id === val(name));
 			const display = selected ? taskLabel(selected) : pickProvider(val, name)?.missing ? "已删除的服务商" : first[0]?.label || "请选择";
 			const change = id => {
 				assign(prefix, id);
@@ -706,6 +769,7 @@ export function client(boot) {
 		if (imageOnly(item)) return foot("仅限绘图。测试会生成图片，可能收费。");
 		const rows = [];
 		for (const [field, title, global, suffix] of [["effort", "思考强度", "ReasoningEffort", "Effort"], ["speed", "响应速度", "Speed", "Speed"]]) {
+			if (item.oauth && field === "speed") continue;
 			const name = item.arg + suffix;
 			const preset = modeInfo?.defaults?.[field];
 			const options = [{ value: "original", label: preset ? "默认（" + modeLabel(preset) + "）" : "默认" }];
@@ -727,7 +791,7 @@ export function client(boot) {
 	const testCard = () => {
 		const item = editor();
 		const draw = imageOnly(item);
-		const test = button({ text: draw ? "测试绘图" : "测试连接", primary: true, busy: ui.testBusy, disabled: !!ui.checking, glyph: draw ? "image" : "play", onclick: runTest });
+		const test = button({ text: draw ? "测试绘图" : "测试连接", primary: true, busy: ui.testBusy, disabled: !!ui.checking || item.oauth && !item.account?.active, glyph: draw ? "image" : "play", onclick: runTest });
 		return list([
 			actionRow(test, !ui.testBusy && ui.testResult?.id !== editingId && tested.includes(editingId) && passedBadge(item)),
 			testReply(item, draw),
@@ -1324,10 +1388,12 @@ export function client(boot) {
 		};
 		const used = new Set(Object.values(features).flat());
 		const columns = Object.keys(keys).filter(key => used.has(key));
-		const all = [...models, ...hidden].sort();
+		const oauth = editor().oauth;
+		const all = oauth ? models : [...models, ...hidden].sort();
+		const display = id => result.labels && Object.hasOwn(result.labels, id) ? result.labels[id] : id;
 		const newest = new Set(latest ?? all);
 		const items = div("list boxed");
-		let mode = "latest";
+		let mode = oauth && !latest ? "all" : "latest";
 		const legend = paragraph("hint", "虚线标出每个系列的最新型号");
 		const search = h("input", { type: "search", class: "search", placeholder: "搜索模型", "aria-label": "搜索模型", autocapitalize: "off", autocomplete: "off", spellcheck: "false", oninput: () => fill() });
 		const filter = segmented(choicesOf({ all: "全部", latest: "每系最新" }), mode, value => {
@@ -1343,12 +1409,12 @@ export function client(boot) {
 		};
 		function fill(limit = 200) {
 			const query = search.value.trim().toLowerCase();
-			const shown = query ? all.filter(id => id.toLowerCase().includes(query)) : all;
+			const shown = query ? all.filter(id => id.toLowerCase().includes(query) || display(id).toLowerCase().includes(query)) : all;
 			legend.hidden = mode !== "latest" || !shown.length;
 			const rows = shown.slice(0, limit).map(id => {
 				const highlight = mode === "latest" && newest.has(id);
 				return h("button", { class: highlight ? "row pick latest" : "row pick", "aria-description": highlight && "每系最新", onclick: () => choose(id) },
-					h("span", { class: "grow", title: id }, id), Object.hasOwn(features, id) && h("span", { class: "caps" },
+					h("span", { class: "grow", title: id }, display(id)), Object.hasOwn(features, id) && h("span", { class: "caps" },
 						columns.filter(key => features[id].includes(key)).map(key => mark(key))));
 			});
 			if (!rows.length) rows.push(div("row wait", all.length ? "没有匹配的模型" : "服务商没有返回任何模型"));
@@ -1356,7 +1422,7 @@ export function client(boot) {
 			items.replaceChildren(...rows);
 		}
 		const tools = row(grow(paragraph("hint", cacheSummary(result.cache)), legend, result.warning && paragraph("err", result.warning)), linkButton("刷新模型", () => pickModel(true)));
-		body.replaceChildren(div("model-filter", search, filter), tools);
+		body.replaceChildren(div("model-filter", search, (!oauth || latest) && filter), tools);
 		if (columns.length) body.append(div("caps legend", columns.map(key => mark(key, true))));
 		body.append(items);
 		fill();

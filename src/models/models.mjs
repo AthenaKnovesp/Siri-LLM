@@ -4,7 +4,8 @@ import { secondsLeft } from "../core/budget.mjs";
 import { headerOf } from "../core/headers.mjs";
 import { UpstreamError, apiRoot, errorMessage, failureText, notJsonError, requestHeaders, responseError } from "../llm/index.mjs";
 import { EFFORTS, SPEEDS, normalizeSpeed } from "./modes.mjs";
-import { cachedCatalog, saveCatalog, validCreated, validModelId } from "./model-cache.mjs";
+import { cachedCatalog, saveCatalog, validCreated, validLabel, validModelId } from "./model-cache.mjs";
+import { authorizeChatgpt } from "../llm/chatgpt.mjs";
 import { GEMINI_ROOT, splitServiceURL } from "../config/urls.mjs";
 
 /** 最多返回多少个模型名（个别中转会列出上千个） */
@@ -124,10 +125,11 @@ function modelCapabilities(item) {
  * @param {number} status HTTP 状态码
  * @param {string} body 响应体文本
  * @param {string} [contentType] 响应的 Content-Type（只用在「内容是空的」的报错里）
- * @returns {{ids:string[],capabilities:object,after:unknown,token:unknown}|undefined} 游标只供翻页，不写入缓存
+ * @param {boolean} chatgpt 订阅账号保留服务端顺序，区分显示名和实际调用的 slug。
+ * @returns {{ids:string[],capabilities:object,labels?:object,after?:unknown,token?:unknown}|undefined} 游标只供翻页，不写入缓存
  * @throws {UpstreamError} 状态码不是 2xx、内容不是 JSON、或上游返回了错误信息时
  */
-function parseCatalog(status, body, contentType, ...secrets) {
+function parseCatalog(status, body, contentType, chatgpt, ...secrets) {
 	if (status < 200 || status >= 300) throw responseError(status, body, secrets);
 	let json;
 	try {
@@ -136,39 +138,54 @@ function parseCatalog(status, body, contentType, ...secrets) {
 		throw notJsonError(status, body, contentType, ...secrets);
 	}
 	if (json?.error) throw new UpstreamError(`上游报错：${errorMessage(JSON.stringify(json), ...secrets)}`);
-	const list = Array.isArray(json) ? json : (json?.data ?? json?.models);
+	const list = chatgpt ? json?.models : Array.isArray(json) ? json : (json?.data ?? json?.models);
 	if (!Array.isArray(list)) return;
 	const byId = new Map();
 	// 短请求头（如 X-A: 1）只匹配整个名称，避免误删 whisper-1、gpt-image-1 等真实模型。
 	const longSecrets = secrets.filter(value => value?.length >= 4);
 	for (const item of list) {
-		const name = typeof item === "string" ? item : item?.id ?? item?.name;
+		if (chatgpt && item?.visibility !== "list") continue;
+		const name = chatgpt ? item.slug : typeof item === "string" ? item : item?.id ?? item?.name;
 		if (typeof name !== "string") continue;
-		const id = name.replace(/^models\//, "");
+		const id = chatgpt ? name : name.replace(/^models\//, "");
 		if (!validModelId(id)) continue;
 		if (secrets.includes(id) || safeError(id, ...longSecrets) !== id) continue;
 		if (!byId.has(id) || typeof item === "object") byId.set(id, item);
 	}
-	if (list.length && !byId.size) return;
-	const ids = [...byId.keys()].sort().slice(0, MAX_MODELS);
+	// 账号目录可以只含隐藏项。这时应清空旧选项，不能把它当作刷新失败。
+	if (list.length && !byId.size && !(chatgpt && list.every(item => validModelId(item?.slug) &&
+		typeof item.visibility === "string" && item.visibility && item.visibility !== "list"))) return;
+	const all = [...byId.keys()];
+	const ids = (chatgpt ? all : all.sort()).slice(0, MAX_MODELS);
+	const labels = {};
 	const capabilities = {};
 	for (const id of ids) {
-		const info = modelCapabilities(byId.get(id));
+		const item = byId.get(id);
+		const info = modelCapabilities(item);
+		if (chatgpt) {
+			const label = item.display_name;
+			if (validLabel(label) && safeError(label, ...longSecrets) === label) labels[id] = label;
+			info.speed = [];
+		}
 		if (Object.keys(info).length) capabilities[id] = info;
 	}
+	if (chatgpt) return { ids, capabilities, labels };
 	return { ids, capabilities, after: json.has_more === true ? json.last_id ?? "" : undefined, token: json.nextPageToken };
 }
 
 export function parseModels(status, body, contentType, ...secrets) {
-	return parseCatalog(status, body, contentType, ...secrets)?.ids ?? [];
+	return parseCatalog(status, body, contentType, false, ...secrets)?.ids ?? [];
 }
 
 async function fetchCatalog(source, timeout) {
 	if (source.format === "azure") throw new UpstreamError("Azure OpenAI 没法列出部署，请直接填部署名称。");
-	const { url, headers } = buildModelsRequest(source);
+	const request = buildModelsRequest(source);
+	const { url, headers } = request;
 	const native = (source.builtin ?? source.provider) === "gemini" && url.startsWith(`${GEMINI_ROOT}/models?`);
 	const started = Date.now();
 	const secrets = requestSecrets(source);
+	const chatgpt = source.authType === "chatgpt";
+	if (chatgpt) timeout = await authorizeChatgpt(source, request, secrets, started, timeout);
 	const cursors = new Set();
 	const models = new Set();
 	const capabilities = {};
@@ -182,8 +199,8 @@ async function fetchCatalog(source, timeout) {
 		} catch (error) {
 			throw new UpstreamError(`连不上模型服务：${failureText(error, ...secrets)}`);
 		}
-		const page = parseCatalog(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"), ...secrets);
-		if (!page) return;
+		const page = parseCatalog(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"), chatgpt, ...secrets);
+		if (!page || chatgpt) return page;
 		for (const id of page.ids) {
 			models.add(id);
 			if (page.capabilities[id]) capabilities[id] = page.capabilities[id];

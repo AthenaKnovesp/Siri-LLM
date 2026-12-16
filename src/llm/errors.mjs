@@ -73,6 +73,12 @@ function errorDetails(body, secrets) {
 	} catch {
 		// 中转站可能返回纯文本，和 JSON 里的报错一起脱敏。
 	}
+	// ChatGPT 套餐错误也可能在 SSE 最后一个 response.failed 事件里出现。
+	if (code === "subscription_sharing_usage_limit_exceeded") message = "已达使用上限，请查看 ChatGPT 设置中的用量。";
+	if (code === "subscription_sharing_user_not_eligible") message = "此账号或工作空间不支持 ChatGPT 套餐授权。";
+	if (code === "subscription_sharing_unsupported_capability") message = "ChatGPT 不支持所选模型或参数，请调整配置。";
+	if (code === "subscription_sharing_invalid_user") message = "请检查 ChatGPT 账号授权。";
+	if (code === "subscription_sharing_usage_unavailable" || code === "subscription_sharing_user_unavailable") message = "ChatGPT 暂不可用，请稍后再试。";
 	return { code, param, message: safeError(message, ...secrets).replace(/\s+/g, " ").slice(0, 200) || "（没有内容）" };
 }
 

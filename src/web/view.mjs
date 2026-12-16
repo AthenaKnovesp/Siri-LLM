@@ -1,3 +1,4 @@
+import { isQX, accountList } from "../security/chatgpt.mjs";
 import { describeAccount } from "../panel/account.mjs";
 import { ARGUMENT_DEFAULTS } from "../config/argument-defaults.mjs";
 import { cachedBalanceInfo, supportsBalance } from "../features/balance.mjs";
@@ -149,6 +150,12 @@ export function buildView({ saved, args } = settingsSnapshot(), cache) {
 
 	for (const name of ["ComposeProvider", "VisionProvider"]) values[name] = resolveProviderName(args[name]) ?? args[name] ?? "";
 	for (const name of ["ComposeModel", "VisionModel", "RelayProfile", "ReasoningEffort", "Speed"]) values[name] = args[name] ?? "";
+	if (isQX) {
+		// API 默认型号只作占位，账号目录里选中同名型号也必须保存到草稿。
+		describeValue("OpenAIModel");
+		describeValue("OpenAIAuthType", "apikey");
+		describeValue("OpenAIAccountId");
+	}
 	values.OpenAIFormat = args.OpenAIFormat || "openai";
 	for (const task of Object.values(TASKS)) {
 		for (const suffix of ["Effort", "Speed"]) values[task + suffix] = args[task + suffix] ?? "";
@@ -185,6 +192,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache) {
 	return {
 		ok: true,
 		version: VERSION,
+		...(isQX && { accounts: accountList() }),
 		values,
 		secrets,
 		saved: Object.keys(saved),

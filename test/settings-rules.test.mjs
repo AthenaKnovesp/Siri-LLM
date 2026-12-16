@@ -13,7 +13,7 @@ function check(name, raw) {
 }
 
 test("固定规则覆盖模块参数及面板独有的服务商和任务设置", () => {
-	const modes = ["OpenAIFormat", "RelayProfile", "ReasoningEffort", "Speed", "ChatEffort", "ChatSpeed", "VisionEffort", "VisionSpeed", "ComposeEffort", "ComposeSpeed"];
+	const modes = ["OpenAIAuthType", "OpenAIAccountId", "OpenAIFormat", "RelayProfile", "ReasoningEffort", "Speed", "ChatEffort", "ChatSpeed", "VisionEffort", "VisionSpeed", "ComposeEffort", "ComposeSpeed"];
 	const providers = Object.values(PROVIDERS).flatMap(({ arg, image }) => [arg + "Name", arg + "Effort", arg + "Speed", ...(image ? [arg + "ImageModel"] : [])]);
 	assert.deepEqual([...SETTING_NAMES].sort(), [...ARGUMENTS.map(item => item.name), "CustomIds", "ComposeProvider", "VisionProvider", "ComposeModel", "VisionModel", ...modes, ...providers].sort());
 	for (const field of [...modes, "Custom_abc_Profile"]) {

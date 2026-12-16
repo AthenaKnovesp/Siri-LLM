@@ -42,8 +42,42 @@ function* streamEvents(body) {
 	if (pending) throw new UpstreamError("上游 SSE 事件不完整。");
 }
 
+/** 订阅接口只从最终响应取工具，分片、[DONE] 或单个工具结束事件都不能代替 response.completed。 */
+function chatgptReply(body, secrets, mode) {
+	let response;
+	let text = "";
+	for (const item of streamEvents(body)) {
+		if (item === "[DONE]") break;
+		checkReplyError(item, secrets);
+		if (item.type === "response.incomplete" || item.type === "response.cancelled") throw new UpstreamError("ChatGPT 回答未完成。");
+		if (item.type === "response.output_text.delta" && typeof item.delta === "string") text += item.delta;
+		if (item.type === "response.completed") response = item.response;
+	}
+	if (response?.status !== "completed" || !Array.isArray(response.output)) throw new UpstreamError("未收到完整的 ChatGPT 回答。");
+	for (const item of response.output) {
+		if (!item || typeof item.type !== "string") throw new UpstreamError("ChatGPT 响应格式错误。");
+		if (item.type === "message") {
+			if (!responseFinished(item.status)) throw new UpstreamError("ChatGPT 回答未完成。");
+			if (!Array.isArray(item.content) || !item.content.every(part =>
+				(part?.type === "output_text" && typeof part.text === "string") ||
+				(part?.type === "refusal" && typeof part.refusal === "string")
+			)) throw new UpstreamError("ChatGPT 响应格式错误。");
+		}
+		if (item.type === "function_call" && (item.namespace !== "siri" || item.name !== "generate_image" || !responseFinished(item.status))) {
+			throw new UpstreamError("ChatGPT 工具调用无效。");
+		}
+	}
+	const reply = extractReply(response, secrets);
+	for (const { arguments: args } of reply.toolCalls) {
+		if (!args.prompt?.trim() || !args.caption?.trim()) throw new UpstreamError("ChatGPT 绘图参数不完整。");
+	}
+	if (mode) readReport(mode, response);
+	return { ...reply, text: reply.text || text };
+}
+
 /** 以工具在本次回答中的位置合并分片，只有收到结束事件、参数完整时才返回工具调用。 */
-export function parseStream(body, secrets, mode) {
+export function parseStream(body, secrets, mode, chatgpt = false) {
+	if (chatgpt) return chatgptReply(body, secrets, mode);
 	let text = "";
 	let refusal = "";
 	let complete = true;

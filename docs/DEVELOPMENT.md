@@ -28,7 +28,7 @@ E2E_PROVIDER=deepseek E2E_KEY=对话密钥 E2E_IMAGE_PROVIDER=openai E2E_IMAGE_K
 目录：
 
 ```
-src/entries/               五个独立脚本的入口，文件名由 bundle-options.mjs 指定
+src/entries/               六个独立脚本的入口，文件名由 bundle-options.mjs 指定
 src/siri/main.mjs         对话脚本：解析 Siri 请求 → 问模型 → （画图）→ 生成 Siri 响应
 src/panel/account.mjs      账号信息脚本：生成账号名
 src/features/serve-image.mjs  本地图片脚本：返回存好的图片
@@ -41,6 +41,8 @@ src/web/view.mjs         面板状态、任务预览和统计
 src/web/save.mjs         草稿合并、保存校验和落盘
 src/web/catalog.mjs      模型目录和能力查询
 src/web/diagnostics.mjs  连接、能力、绘图和余额测试
+src/oauth/                 QX 本机管理页面、OAuth 回调、身份验证和凭据轮换
+src/security/chatgpt.mjs   QX 账号摘要、请求前身份核对和本机续期
 src/security/web-auth.mjs     设置面板的访问令牌
 src/web/web-page.mjs     设置面板的页面外壳、响应头（内容安全策略）、提示页
 src/web/web-icons.mjs    设置面板内嵌的图标和供应商品牌标志
@@ -97,7 +99,7 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 
 - 为什么不用 util 的包入口：它在加载时会解析整个 `$argument`，日志开到 `DEBUG` 会把密钥打出来，它的 `qs.parse` 还会截断含 `=` 的值、遇到单独的 `%` 直接抛错。所以参数由 `src/config/config.mjs` 自己解析，只按需引入 util 的具体模块，见 `src/core/deps.mjs`。
 - 测试跑的是最终打包出来的脚本：放进一个只有 Surge（或 Loon / Quantumult X / Stash）全局变量的沙盒里，没有 Node 的 `require` / `process`。打包结果必须是纯 ASCII，所以源码里正则里的中文要写成 Unicode 转义。
-- 四个工具的差别只在三处：配置文件的写法（`src/build/module.mjs`）、脚本交出结果的方式（`src/core/log.mjs` 的 `complete`）、存储删除和二进制请求（`src/core/deps.mjs`）。本地回复统一写成 Surge 的 `{response:{…}}`，放行统一写成 `{}`，由 `complete` 转成各工具认的格式。
+- 除 QX 可选账号后端，四个工具的差别主要在三处：配置文件的写法（`src/build/module.mjs`）、脚本交出结果的方式（`src/core/log.mjs` 的 `complete`）、存储删除和二进制请求（`src/core/deps.mjs`）。本地回复统一写成 Surge 的 `{response:{…}}`，放行统一写成 `{}`，由 `complete` 转成各工具认的格式。
 - 面板和构建脚本共用 `src/config/argument-defaults.mjs`。仅生成订阅时引入 `src/build/arguments.mjs` 中的说明和选项，避免把这些文本打包进面板。面板还可保存 `ComposeProvider`、`ComposeModel`、`VisionProvider`、`VisionModel` 以及自定义服务商字段，由 `src/config/settings-rules.mjs` 校验。
 - Stash 的覆写参数（`arguments`）同样由参数表生成：只有 `1` / `0` 的做成 `switch`，有固定选项的做成 `select`，其余是 `input`。Stash 脚本的 `argument` 是字符串，所以每个脚本和磁贴写成 `{"名称":${args.名称|json},…}`，Stash 代入后脚本拿到一段 JSON 文本，`parseArgument` 解开它（开关的 `true` / `false` 变成 `1` / `0`）。万一 Stash 没有代入（模板原样留在 `$argument` 里），`parseArgument` 解析出来是空，设置面板里存的设置照常生效。
 - 设置面板的网页端程序（`src/web/web-client.mjs`）是一个自给自足的函数，页面把它的源码原样放进 `<script>`。测试在隔离的沙盒里用假浏览器运行它（也运行打包压缩后的版本），所以它引用了模块里的任何变量都会当场失败；同时检查它不使用 `innerHTML` 之类会把文字当成网页代码的接口。
@@ -170,11 +172,11 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 | Surge 面板 | 73,159 | 74,837 | 76,000 |
 | 网页设置面板 | 198,587 | 193,373 | 195,000 |
 
-网页设置面板缩小 5,214 字节，距仓库上限还有 6,627 字节。其余脚本因共用凭据检查等逻辑而增大。后续修改公共模块时需同时复查五个入口，尤其是账号脚本。
+网页设置面板缩小 5,214 字节，距仓库上限还有 6,627 字节。其余脚本因共用凭据检查等逻辑而增大。后续修改公共模块时需同时复查六个入口，尤其是账号脚本。
 
 ## 自己托管脚本
 
-`npm run build` 默认把四份配置的脚本地址指向 `https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/dist`。发布时请把四份 `Siri.LLM.*` 配置和 `dist/` 下的五个 `.js` 文件一起提交到 `main` 分支。安装时使用 [README 中的订阅链接](../README.md#安装)。
+`npm run build` 默认把四份配置和 QX 可选后端片段的脚本地址指向 `https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/dist`。发布时请把四份平台配置、`Siri.LLM.oauth.quanx.conf` 和 `dist/` 下的六个 `.js` 文件一起提交到 `main` 分支。安装时使用 [README 中的订阅链接](../README.md#安装)。
 
 - 如需改用其他仓库，构建时指定 `SCRIPT_BASE`。
 
@@ -182,7 +184,7 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
   SCRIPT_BASE=https://raw.githubusercontent.com/你的用户名/仓库名/main/dist npm run build
   ```
 
-- 如需在 Surge 本地加载脚本，运行 `SCRIPT_BASE="" npm run build`，再把 `Siri.LLM.sgmodule` 和 `dist` 里的五个 `.js` 文件放到同一个配置目录。其他三个工具需要完整的脚本网址。
+- 如需在 Surge 本地加载脚本，运行 `SCRIPT_BASE="" npm run build`，再把 `Siri.LLM.sgmodule` 和 `dist` 里除 `SiriLLM.oauth.js` 外的五个 `.js` 文件放到同一个配置目录。其他三个工具需要完整的脚本网址。
 
 Surge、Loon 和 Stash 的图标地址由脚本前缀末尾的 `/dist` 替换为 `/docs/icon.png` 得到。前缀为空或不以 `/dist` 结尾时省略图标。Quantumult X 没有图标字段。
 
