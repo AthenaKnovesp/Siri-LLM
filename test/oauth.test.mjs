@@ -56,7 +56,8 @@ function setup() {
 			Object.assign($request.headers, { "Content-Type": "application/json" }, headers);
 			$request.body = JSON.stringify(body);
 		}
-		vm.runInNewContext(script, { ...globals, $request, $done: resolve, console: { log: (...values) => logs.push(values) } });
+		vm.runInNewContext(script, { ...globals, $request, $done: resolve, escape: undefined, unescape: undefined,
+			console: { log: (...values) => logs.push(values) } });
 	});
 	const post = async (...args) => JSON.parse((await run(...args)).body);
 	const accounts = () => JSON.parse(store.get(key) ?? "[]");
@@ -71,6 +72,67 @@ function setup() {
 	};
 	return { accounts, calls, finish, globals, login, logs, open, post, run, store, tokens };
 }
+
+test("QX Backend 直接接收宿主参数，本机操作同步返回标准 HTTP 响应", () => {
+	const { globals, store } = createQuantumultX();
+	const request = {
+		url: root, path: "/siri-llm/oauth/",
+		headers: { Host: "127.0.0.1:9999", Connection: "keep-alive", "Sec-Fetch-Mode": "navigate" },
+	};
+	const results = [];
+	const run = body => vm.runInNewContext(
+		"(function($request, $done, $task, $prefs) {\n" + script + "\n})(req, done, task, prefs)",
+		{ req: body, done: response => results.push(response), task: globals.$task, prefs: globals.$prefs,
+			console: undefined, escape: undefined, unescape: undefined },
+	);
+	run(request);
+	assert.equal(results.length, 1);
+	const [page] = results;
+	assert.deepEqual(Object.keys(page).sort(), ["body", "headers", "status"]);
+	assert.equal(page.status, "HTTP/1.1 200 OK");
+	assert.equal(page.headers.Connection, "Close");
+	assert.match(page.body, /ChatGPT 账号管理/);
+	assert.equal(store.size, 0);
+	store.set("SiriLLMOAuthTicket", JSON.stringify({ ticket, t: Date.now() }));
+	run({ ...request, url: root + "open", path: request.path + "open",
+		headers: { ...request.headers, ...management, "Content-Type": "application/json" }, body: JSON.stringify({ ticket }) });
+	assert.equal(results.length, 2);
+	assert.equal(results[1].status, "HTTP/1.1 200 OK");
+	assert.deepEqual(JSON.parse(results[1].body), { ok: true, accounts: [] });
+	assert.equal(store.has("SiriLLMOAuthTicket"), false);
+	run({ ...request, url: root + "authorize", path: request.path + "authorize",
+		headers: { ...request.headers, ...management, "Content-Type": "application/json" }, body: JSON.stringify(params) });
+	assert.equal(results.length, 3);
+	assert.equal(new URL(JSON.parse(results[2].body).url).origin, issuer);
+});
+
+test("QX 只有路径时校验本机 Host，外部地址不能借本机路径访问", () => {
+	const path = "/siri-llm/oauth/";
+	const local = { Host: "127.0.0.1:9999" };
+	for (const [request, allowed] of [
+		[{ path, headers: local }, true],
+		[{ url: path, headers: local }, true],
+		[{ path, headers: {} }, false],
+		[{ path, headers: { Host: "other.invalid" } }, false],
+		[{ path, url: "https://other.invalid" + path, headers: local }, false],
+		[{ path, url: root, headers: { Host: "other.invalid" } }, false],
+	]) {
+		let response;
+		vm.runInNewContext(script, { $request: request, $done: value => { response = value; } });
+		assert.equal(response.status, allowed ? "HTTP/1.1 200 OK" : "HTTP/1.1 403 Forbidden");
+	}
+});
+
+test("QX 直接打开首页只显示本机后端就绪，不发送管理请求", async () => {
+	const { run } = setup();
+	const content = (await run("")).body.match(/<script>(.*?)<\/script>/s)[1];
+	const status = {};
+	vm.runInNewContext(content, {
+		location: { hash: "", pathname: "/siri-llm/oauth/" }, history: { replaceState() {} },
+		document: { querySelector: () => status },
+	});
+	assert.match(status.textContent, /本机后端已就绪/);
+});
 
 test("QX 本机管理页仅凭一次性面板票据打开，拦截跨站操作与过期票据", async () => {
 	const { open, run, post, store } = setup();

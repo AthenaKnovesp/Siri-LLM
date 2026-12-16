@@ -86,7 +86,7 @@ async function identity(token, clientId, nonce) {
 	const response = await fetch({ url: ISSUER + "/.well-known/jwks.json", method: "GET", timeout: 10 });
 	if (response.status !== 200) throw new AuthError("无法获取 OpenAI 验签密钥。");
 	try {
-		return verifyIdentity(token, JSON.parse(response.body), clientId, nonce);
+		return await verifyIdentity(token, JSON.parse(response.body), clientId, nonce);
 	} catch {
 		throw new AuthError("ChatGPT 身份验证失败，请重新登录。");
 	}

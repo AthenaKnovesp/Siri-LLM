@@ -1,4 +1,6 @@
-import { done } from "../core/deps.mjs";
+import { respond } from "../oauth/qx.mjs";
 import { handleOAuth } from "../oauth/backend.mjs";
 
-handleOAuth(globalThis.$request).then(done);
+const result = handleOAuth(typeof $request === "undefined" ? undefined : $request);
+if (result instanceof Promise) result.then(respond);
+else respond(result);

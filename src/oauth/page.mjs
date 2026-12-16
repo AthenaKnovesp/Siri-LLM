@@ -6,6 +6,10 @@ function manager() {
 	const status = document.querySelector("[role=status]");
 	const ticket = location.hash.slice(1);
 	history.replaceState(null, "", location.pathname);
+	if (!ticket) {
+		status.textContent = "本机后端已就绪。请从 Siri-LLM 设置面板打开账号管理。";
+		return;
+	}
 	const random = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, "0")).join("");
 	let session;
 	const api = async (action, body) => {
