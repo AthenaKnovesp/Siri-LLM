@@ -24,6 +24,13 @@ test("buildImageRequest：地址、认证头、请求体（附带各家要求的
 	assert.ok(!("Authorization" in buildImageRequest({ baseURL: "https://a.com/v1", key: "", model: "m", extra: {} }, "p").headers));
 });
 
+test("buildImageRequest：共用完整对话地址时替换接口路径并保留查询参数", () => {
+	for (const suffix of ["", "/chat/completions", "/responses", "/messages", "/images/generations"]) {
+		const base = "https://relay.test/v1" + suffix + "/?channel=one%2Ftwo";
+		assert.equal(buildImageRequest(imageCfg(base), "p").url, "https://relay.test/v1/images/generations?channel=one%2Ftwo");
+	}
+});
+
 test("buildImageRequest：Google 的地址走 Gemini 原生的 :generateContent，密钥放 x-goog-api-key，只要图片", () => {
 	const req = buildImageRequest(geminiCfg(), "a baby penguin");
 	assert.equal(req.url, `${GOOGLE}/v1beta/models/gemini-nano-banana-3:generateContent`);
@@ -35,6 +42,7 @@ test("buildImageRequest：Google 的地址走 Gemini 原生的 :generateContent�
 	for (const baseURL of [`${GOOGLE}/v1beta/openai/`, GOOGLE, `${GOOGLE}/v1/`]) {
 		assert.equal(buildImageRequest(geminiCfg("models/gemini-3-pro-image", baseURL), "p").url, `${GOOGLE}/v1beta/models/gemini-3-pro-image:generateContent`);
 	}
+	assert.equal(buildImageRequest(geminiCfg("m", `${GOOGLE}/v1beta/openai?channel=1`), "p").url, `${GOOGLE}/v1beta/models/m:generateContent?channel=1`);
 	// 没有密钥不带密钥头；自定义请求头照样带上，也能盖掉默认的
 	assert.ok(!("x-goog-api-key" in buildImageRequest({ ...geminiCfg(), key: "" }, "p").headers));
 	const custom = buildImageRequest({ ...geminiCfg(), userAgent: "UA/1", headers: { "X-Trace": "1", "x-goog-api-key": "other" } }, "p").headers;

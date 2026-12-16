@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
 import { resolveConfig } from "../src/config/config.mjs";
-import { UpstreamError, apiRoot, authHeaders } from "../src/llm/index.mjs";
-import { buildModelsRequest, isChatModel, listModels, parseModels } from "../src/models/models.mjs";
+import { UpstreamError, apiRoot, authHeaders, buildRequest, configId } from "../src/llm/index.mjs";
+import { buildModelsRequest, getCatalog, isChatModel, listModels, parseModels } from "../src/models/models.mjs";
 import { reply, startUpstream } from "./helpers.mjs";
 
 test("apiRoot：去掉末尾的 /chat/completions 或 /messages 和多余的斜杠，其余原样", () => {
@@ -13,6 +13,39 @@ test("apiRoot：去掉末尾的 /chat/completions 或 /messages 和多余的斜�
 	assert.equal(apiRoot("https://a.com/v1/chat/completions/"), "https://a.com/v1");
 	assert.equal(apiRoot("https://api.anthropic.com/v1/messages"), "https://api.anthropic.com/v1");
 	assert.equal(apiRoot("https://a.com/messages-api/v1"), "https://a.com/messages-api/v1");
+	assert.equal(apiRoot("http://chat/completions?group=2"), "http://chat/completions?group=2");
+});
+
+test("地址只拼接路径，保留查询参数的编码、顺序、重复项和参数值中的斜杠", () => {
+	const query = "?channel=one%23a&channel=two+more&to=/responses/";
+	const relay = resolveConfig({ Provider: "relay", RelayURL: "https://a.test" + query, RelayModel: "m" });
+	assert.equal(relay.baseURL, "https://a.test/v1" + query);
+	assert.equal(buildRequest(relay, "", []).url, "https://a.test/v1/chat/completions" + query);
+	assert.notEqual(configId(relay), configId({ ...relay, baseURL: "https://a.test/v1?channel=other" }));
+	for (const [format, path] of [["openai", "/chat/completions"], ["responses", "/responses"], ["anthropic", "/messages"]]) {
+		const url = "https://a.test/v1" + path;
+		const cfg = resolveConfig({ Provider: "custom:abc", CustomIds: "abc", Custom_abc_Format: format, Custom_abc_URL: url + "/" + query, Custom_abc_Model: "m" });
+		assert.equal(apiRoot(cfg.baseURL), "https://a.test/v1" + query);
+		assert.equal(buildRequest(cfg, "", []).url, url + query);
+		assert.equal(buildModelsRequest(cfg).url, "https://a.test/v1/models" + query + (format === "anthropic" ? "&limit=1000" : ""));
+	}
+});
+
+test("Claude 列模型只在缺少 limit 时添加默认值，查询参数值中的问号不分隔参数", () => {
+	const list = query => buildModelsRequest({ format: "anthropic", provider: "relay", baseURL: "https://a.test/v1/messages" + query }).url;
+	for (const query of ["?limit=20", "?group=2&limit=50", "?l%69mit=10"]) assert.equal(list(query), "https://a.test/v1/models" + query);
+	assert.equal(list("?path=/p?limit=20"), "https://a.test/v1/models?path=/p?limit=20&limit=1000");
+});
+
+test("不同查询参数下模型目录互相隔离，同一地址复用缓存", async t => {
+	const up = await startUpstream((req, res) => reply(res, req.url.endsWith("=1") ? ["a"] : ["b"]));
+	t.after(() => up.close());
+	surge.reset();
+	const load = channel => getCatalog(resolveConfig({ Provider: "relay", RelayURL: up.url + "?channel=" + channel, RelayModel: "m" }));
+	assert.deepEqual((await load(1)).ids, ["a"]);
+	assert.deepEqual((await load(2)).ids, ["b"]);
+	assert.deepEqual((await load(1)).ids, ["a"]);
+	assert.deepEqual(up.requests.map(req => req.url), ["/v1/models?channel=1", "/v1/models?channel=2"]);
 });
 
 test("authHeaders：OpenAI 格式用 Bearer；Claude 官方只用 x-api-key；Claude 格式的中转两种都带；没有密钥就不带", () => {

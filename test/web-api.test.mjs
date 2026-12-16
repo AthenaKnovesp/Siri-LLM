@@ -492,6 +492,32 @@ test("test：空回复、纯空格、只有思考过程，与 Siri 一样判失�
 	}
 });
 
+test("test：上游报错、无结束标记或回答截断时撤销当前连接资格，不记为档位验证通过", async t => {
+	fresh({ Provider: "relay", RelayURL: "https://relay.test/v1", RelayModel: "daily", RelayEffort: "low" });
+	const partial = 'data: {"choices":[{"delta":{"content":"po"}}]}\n\n';
+	let body;
+	stubHttp(t, "post", (_, done) => done(null, { status: 200 }, body));
+	const cfg = resolveConfig(loadArgs());
+	for (const [invalid, expected] of [
+		[partial, /没有返回完整回答/],
+		[partial + 'data: {"error":{"code":429,"message":"限流"},"choices":[{"delta":{},"finish_reason":"error"}]}\n\ndata: [DONE]\n\n', /上游报错：限流/],
+		['{"choices":[{"message":{"content":"半句"},"finish_reason":"length"}]}', /没有返回完整回答/],
+	]) {
+		body = partial + 'data: {"choices":[{"delta":{"content":"ng"},"finish_reason":"stop"}]}\n\n';
+		assert.equal((await api("test")).ok, true);
+		assert.deepEqual(buildView().testedProviders, ["relay"]);
+		const checks = readVerifications(cfg);
+		assert.equal(checks[0].accepted, true);
+		body = invalid;
+		const result = await api("test");
+		assert.equal(result.ok, false);
+		assert.match(result.error, expected);
+		assert.equal(result.metrics.mode.accepted, undefined);
+		assert.deepEqual(readVerifications(cfg), checks);
+		assert.deepEqual(buildView().testedProviders, []);
+	}
+});
+
 test("test：模型出错时返回原因并记为失败；配置不完整时不发请求；草稿不合规矩时 400", async t => {
 	const up = await startFakeProvider({ chat: () => ({ status: 401, body: { error: { message: "密钥无效" } } }) });
 	t.after(() => up.close());

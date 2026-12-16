@@ -1,7 +1,7 @@
 import { USER_AGENT } from "../core/constants.mjs";
 import { digest } from "../security/digest.mjs";
 import { applyModes, describeMode } from "../models/modes.mjs";
-import { DEFAULT_AZURE_VERSION } from "../config/urls.mjs";
+import { DASHSCOPE_ROOT, DEFAULT_AZURE_VERSION, splitServiceURL } from "../config/urls.mjs";
 
 export const ANTHROPIC_VERSION = "2023-06-01";
 /** Claude 必须带 max_tokens；用户没填时用这个值。Sonnet 5.5 默认会先思考，思考也占这份额度，太小会把回答挤没 */
@@ -14,8 +14,8 @@ const ANTHROPIC_DEFAULT_MAX_TOKENS = 16000;
  * @returns {string} 完整地址
  */
 export function endpoint(baseURL, path) {
-	const base = baseURL.trim().replace(/\/+$/, "");
-	return base.endsWith(path) ? base : `${base}${path}`;
+	const [base, query] = splitServiceURL(baseURL);
+	return (base.endsWith(path) ? base : base + path) + query;
 }
 
 /**
@@ -23,7 +23,11 @@ export function endpoint(baseURL, path) {
  * @param {string} baseURL 用户填写的地址
  * @returns {string} 前缀，如 https://api.x.ai/v1
  */
-export const apiRoot = baseURL => baseURL.trim().replace(/\/+$/, "").replace(/\/(?:chat\/completions|messages|responses)$/, "");
+export function apiRoot(baseURL) {
+	const [base, query] = splitServiceURL(baseURL);
+	// 只允许去掉路径，不能把局域网主机名（如 https://chat/completions 里的 chat）当成路径。
+	return base.replace(/^([^/]+:\/\/[^/].*)\/(?:chat\/completions|messages|responses)$/, "$1") + query;
+}
 
 /**
  * 各家的认证请求头。Claude 格式用 x-api-key；第三方中转（中转和自定义服务商）对 Claude 格式的认证方式不一，两种都带上；
@@ -65,7 +69,9 @@ export function mergeHeaders(base, extra) {
  * @param {Record<string, string>} [defaults] 这类请求自己要带的头，如 Content-Type
  * @returns {Record<string, string>} 请求头
  */
-export const requestHeaders = (cfg, defaults = {}) => mergeHeaders({ ...defaults, Accept: "application/json", "User-Agent": cfg.userAgent || USER_AGENT, ...authHeaders(cfg) }, cfg.headers);
+export function requestHeaders(cfg, { Accept = "application/json", ...defaults } = {}) {
+	return mergeHeaders({ ...defaults, Accept, "User-Agent": cfg.userAgent || USER_AGENT, ...authHeaders(cfg) }, cfg.headers);
+}
 
 /**
  * 内部 parts → OpenAI content。没有图片时压成字符串，兼容最广的 OpenAI 兼容服务。
@@ -100,11 +106,17 @@ const responsesPart = (role, part) => (part.type === "text" ? { type: role === "
  */
 const azureEndpoint = (cfg, path) => `${cfg.baseURL.replace(/\/+$/, "")}/openai/deployments/${encodeURIComponent(cfg.model)}${path}?api-version=${encodeURIComponent(cfg.apiVersion ?? DEFAULT_AZURE_VERSION)}`;
 
+export function isDashScopeChat(cfg) {
+	if (cfg.format !== "openai") return false;
+	const [base] = splitServiceURL(cfg.baseURL);
+	return base === DASHSCOPE_ROOT || base === DASHSCOPE_ROOT + "/chat/completions";
+}
+
 /** 会话归属只需要实际地址、合并后的请求头，无须生成请求体。 */
-export function modelEndpoint(cfg) {
+export function modelEndpoint(cfg, stream = false) {
 	const path = cfg.format === "anthropic" ? "/messages" : cfg.format === "responses" ? "/responses" : "/chat/completions";
 	const url = cfg.format === "azure" ? azureEndpoint(cfg, path) : endpoint(cfg.baseURL, path);
-	return { url, headers: requestHeaders(cfg, { "Content-Type": "application/json" }) };
+	return { url, headers: requestHeaders(cfg, { "Content-Type": "application/json", ...(stream && { Accept: "text/event-stream" }) }) };
 }
 
 function toolName(format, tool) {
@@ -113,7 +125,7 @@ function toolName(format, tool) {
 }
 
 /**
- * 按配置构造发给模型的请求（非流式：Surge 脚本只能等完整结果再一次性返回给 Siri）。
+ * 按配置构造发给模型的请求。流式响应也会合并后一次性返回给 Siri。
  * 接口格式有四种：openai（/chat/completions）、responses（/responses）、anthropic（/messages）、azure（Azure OpenAI 的部署地址）。
  * 先合并自定义服务商的额外参数，再应用面板指定的思考和速度。诊断只读取最终请求。
  * @param {object} cfg resolveConfig 的成功结果
@@ -123,6 +135,8 @@ function toolName(format, tool) {
  * @returns {{url:string,headers:Record<string,string>,body:string}} 请求
  */
 export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens, tools, metrics } = {}) {
+	// 百炼明确要求这两个模型使用流式输出。高级请求体仍可显式覆盖。
+	const dashScopeStream = ["qwen3.5-122b-a10b", "qwen3.5-27b"].includes(cfg.model) && isDashScopeChat(cfg);
 	const finish = body => {
 		const final = applyModes(cfg, { ...body, ...cfg.body });
 		// 显式空列表用于不带工具的重试，优先于高级请求体。
@@ -132,7 +146,7 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 			// 高级参数可能替换 tools，只允许本次指定且最终实际声明的工具。
 			if (tools && metrics.mode.tools) metrics.allowedTools = tools.map(tool => tool.name).filter(name => final.tools.some(tool => toolName(cfg.format, tool) === name));
 		}
-		return { ...modelEndpoint(cfg), body: JSON.stringify(final) };
+		return { ...modelEndpoint(cfg, dashScopeStream && final.stream === true), body: JSON.stringify(final) };
 	};
 	if (cfg.format === "anthropic") {
 		const body = {
@@ -153,7 +167,7 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 	}
 	const body = {
 		model: cfg.model,
-		stream: false,
+		stream: dashScopeStream,
 		messages: [{ role: "system", content: system }, ...messages.map(m => ({ role: m.role, content: openAIContent(m.parts) }))],
 	};
 	// 不默认限制长度：GPT-5 / o 系列等推理模型不接受 max_tokens，且会把额度花在思考上

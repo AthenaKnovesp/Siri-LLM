@@ -10,7 +10,7 @@
  * 它们没有对应的模块参数（JSON、多行文字放不进 Surge 的参数框）。
  */
 
-import { normalizeAzureURL, normalizeRelayURL, origin } from "./urls.mjs";
+import { DASHSCOPE_ROOT, normalizeAzureURL, normalizeRelayURL, origin } from "./urls.mjs";
 
 export const CUSTOM_PREFIX = "custom:";
 /** 最多添加多少份 */
@@ -66,7 +66,7 @@ export const TEMPLATES = [
 	{ id: "azure", group: "通用", name: "Azure OpenAI", format: "azure", url: "", note: "地址是 https://资源名.openai.azure.com，模型处填部署名" },
 	{ id: "openrouter", group: "常用服务", name: "OpenRouter", format: "openai", url: "https://openrouter.ai/api/v1", note: "一个密钥用很多家的模型" },
 	{ id: "siliconflow", group: "常用服务", name: "硅基流动", format: "openai", url: "https://api.siliconflow.cn/v1", note: "国内，开源模型多" },
-	{ id: "dashscope", group: "常用服务", name: "通义千问（百炼）", format: "openai", url: "https://dashscope.aliyuncs.com/compatible-mode/v1", note: "阿里云百炼的兼容模式" },
+	{ id: "dashscope", group: "常用服务", name: "通义千问（百炼）", format: "openai", url: DASHSCOPE_ROOT, note: "阿里云百炼的兼容模式" },
 	{ id: "moonshot", group: "常用服务", name: "Kimi（月之暗面）", format: "openai", url: "https://api.moonshot.cn/v1", note: "国内" },
 	{ id: "zhipu", group: "常用服务", name: "智谱 GLM", format: "openai", url: "https://open.bigmodel.cn/api/paas/v4", note: "国内" },
 	{ id: "volcengine", group: "常用服务", name: "火山方舟（豆包）", format: "openai", url: "https://ark.cn-beijing.volces.com/api/v3", note: "模型处填模型名或接入点 ID" },

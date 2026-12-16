@@ -20,7 +20,7 @@ const ask = async (args, content, id) => {
 
 test("真实请求路径：换服务商、地址或密钥后同一会话只发送新问题，同账号换模型保留文字和照片", async t => {
 	const calls = stubHttp(t, "post", (_, done) => done(null, { status: 200, headers: {} }, JSON.stringify({ choices: [{ message: { role: "assistant", content: "旧回答" } }] })));
-	for (const change of [{ Provider: "openai", OpenAIKey: "fake-gpt-key" }, { RelayURL: "https://b.example/v1" }, { RelayKey: "fake-new-key" }, { RelayModel: "m2" }]) {
+	for (const change of [{ Provider: "openai", OpenAIKey: "fake-gpt-key" }, { RelayURL: "https://b.example/v1" }, { RelayURL: "https://a.example/v1?channel=2" }, { RelayKey: "fake-new-key" }, { RelayModel: "m2" }]) {
 		surge.reset();
 		calls.length = 0;
 		const id = await ask(relay, [image, { type: "text", text: "旧问题" }]);

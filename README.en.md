@@ -17,7 +17,7 @@ Siri-LLM uses the Qianwen (千问) extension on iOS to route Siri questions, Com
 The scripts run in a proxy app on your device. You don’t need to host a separate server. Supported providers include Grok, Claude, GPT, Gemini, DeepSeek, and [custom providers](docs/USAGE.md#自定义服务商). You’ll need API credentials for your provider, which may charge for requests.
 
 > **Upgrading from source**
-> The credential protection changes are not yet included in `dist/`. Update all five scripts together, re-enter any API keys you saved in the panel, and test your connections again. Keys, extra request headers, and request bodies saved by the old panel won’t migrate automatically. If you use module arguments, check that each key matches its endpoint. See [Configuration and security](docs/USAGE.md#配置来源与安全).
+> The credential protection and provider compatibility fixes have yet to ship in `dist/`. Update all five scripts together, re-enter any API keys you saved in the panel, and test your connections again. Keys, extra request headers, and request bodies saved by the old panel won’t migrate automatically. If you use module arguments, check that each key matches its endpoint. See [Configuration and security](docs/USAGE.md#配置来源与安全).
 
 ## Installation
 
@@ -61,7 +61,7 @@ Only profiles that pass the connection test appear in Task assignments. You can 
 
 Search the model list or switch between **全部** (All) and **每系最新** (Latest in each family). Icons show the provider’s advertised support for vision, reasoning, tools, faster responses, and image generation. The panel caches the list and available settings locally. Tap **刷新模型** (Refresh models) to update both. Each account, endpoint, and API type has a separate cache.
 
-**Test connection** checks whether the selected profile returns a visible answer. Empty replies and replies containing only reasoning fail. Renaming a profile preserves its test result. Changing the key, endpoint, model, reasoning effort, or speed requires a new test.
+**Test connection** requires a visible answer that finishes normally. Empty replies, reasoning alone, truncated replies, and interrupted streams fail the test. Renaming a profile preserves its test result. Changing the key, endpoint, model, reasoning effort, or speed requires a new test.
 
 In Task assignments, tap **测试** (Test) beside a task to check it individually. The chat test checks image tool calls and conversation history in sequence without generating an image. When chat is off, both **Overview → Test connection** and **一键测试** (Run all tests) skip chat and image generation. **When chat is on and an image model is assigned, testing image generation individually or as part of a batch generates a real image and may incur extra charges.**
 
@@ -89,7 +89,8 @@ Tests use built-in samples and don’t read your personal conversations or photo
 
 ### Relay compatibility and performance
 
-- Some relays always return server-sent events (SSE). The parser combines tool call fragments from OpenAI Chat Completions, OpenAI Responses, and Claude so image requests survive streaming. Malformed arguments produce an error.
+- The parser combines tool call fragments from OpenAI Chat Completions, OpenAI Responses, and Claude server-sent events (SSE). If a provider reports an error, Siri shows the error and skips image generation. If the stream ends without a completion marker, Siri can show the text received so far. Unfinished tool calls never run.
+- On the [official DashScope endpoint](docs/USAGE.md#自定义服务商), `qwen3.5-122b-a10b` and `qwen3.5-27b` use streaming by default and keep your reasoning settings.
 - Errors distinguish concurrency limits, insufficient credit, refusals, and truncated replies. The script retries without tools only when the provider explicitly reports that tools are unsupported. The retry limit is unchanged.
 - Follow-up photos and text are stored separately, so text conversations don’t repeatedly load and save large photos from other sessions. The SSE parser reads one line at a time to reduce temporary arrays.
 
@@ -111,8 +112,8 @@ These measurements compare the [earlier version](https://github.com/AthenaKnoves
 
 - **Your selected provider receives questions, relevant context, and images** for enabled features. Qianwen continues to handle requests for disabled features. Enter credentials in the key field in the panel or proxy app. Keep them out of URLs and the repository.
 - The proxy app stores your keys. The scripts add no separate encryption, and the panel shows only whether a key is set. If you change a relay’s scheme, host, or port in the panel, you must re-enter the credentials. **HTTP sends keys and conversations in plain text.** Use HTTPS whenever possible.
-- **Siri displays the answer only after receiving the complete response**, even when the relay streams SSE events.
-- If chat and image generation share a relay, use a base URL ending in `/v1` so the script can construct the image endpoint correctly.
+- **Siri displays the answer all at once**, even when the provider streams it.
+- For a relay, enter the base URL or the full chat endpoint. Chat, model listing, and image generation preserve routing parameters such as `?channel=1`. Leave credentials and URL fragments (`#`) out of the address.
 - Quantumult X and Stash have passed simulated tests. **Device verification is still pending.** See the [Quantumult X device checklist](docs/QX-CHECKLIST.md) and [known limitations](docs/USAGE.md#已知限制).
 
 ## Development and releases

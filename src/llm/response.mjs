@@ -21,7 +21,7 @@ export function checkFinish(reason, text, hasTool) {
 	const refused = ["content_filter", "refusal"].includes(reason);
 	const truncated = ["length", "max_tokens", "incomplete"].includes(reason);
 	if (refused && (hasTool || !text)) throw new UpstreamError("上游拒绝了请求，未返回可用内容。");
-	if (truncated && (hasTool || !text)) throw new UpstreamError("上游回答被截断，请检查输出长度限制。");
+	if (truncated && !text) throw new UpstreamError("上游回答被截断，请检查输出长度限制。");
 	return !refused && !truncated;
 }
 
@@ -65,6 +65,14 @@ function extractResponses(json) {
 	return { text: answer, toolCalls, complete };
 }
 
+/** 中转的错误事件可能同时包含正常格式的 delta，必须先检查错误。 */
+export function checkReplyError(json, secrets) {
+	if (json.type === "error" || json.error || json.type === "response.failed") throw new UpstreamError(`上游报错：${errorMessage(JSON.stringify(json.response?.error ?? json), ...secrets)}`);
+	const reason = json.type === "message_delta" ? json.delta?.stop_reason : json.choices?.[0]?.finish_reason ?? json.stop_reason;
+	if (reason != null && (typeof reason !== "string" || !reason.trim())) throw new UpstreamError("上游返回的结束原因格式错误。");
+	if (reason === "error") throw new UpstreamError("上游报错：模型生成失败。");
+}
+
 /**
  * 从一个 JSON 对象里取出回答和工具调用（OpenAI / OpenAI Responses / Anthropic 三种格式）。
  * @param {object} json 解析后的响应
@@ -73,29 +81,22 @@ function extractResponses(json) {
  */
 export function extractReply(json, secrets) {
 	if (!json || typeof json !== "object") throw new UpstreamError("上游返回的回答格式错误。");
-	if (json.type === "error" || json.error || json.type === "response.failed") throw new UpstreamError(`上游报错：${errorMessage(JSON.stringify(json.response?.error ?? json), ...secrets)}`);
+	checkReplyError(json, secrets);
 	if (Array.isArray(json.output)) return extractResponses(json);
 	if (Array.isArray(json.content)) {
-		const result = {
-			text: json.content
-				.filter(block => block.type === "text")
-				.map(block => block.text)
-				.join(""),
-			toolCalls: json.content.filter(block => block.type === "tool_use").map(block => toolCall(block.name, block.input)),
-		};
-		result.complete = checkFinish(json.stop_reason, result.text, result.toolCalls.length);
-		return result;
+		const text = json.content.filter(block => block.type === "text").map(block => block.text).join("");
+		const calls = json.content.filter(block => block.type === "tool_use");
+		const complete = checkFinish(json.stop_reason, text, calls.length);
+		return { text, toolCalls: complete ? calls.map(block => toolCall(block.name, block.input)) : [], complete };
 	}
 	// OpenAI：message.content 可能是字符串或分段数组；流式分片是 delta.content
 	const choice = json.choices?.[0];
 	const message = choice?.message ?? choice?.delta;
 	const content = message?.content || message?.refusal;
-	const result = {
-		text: Array.isArray(content) ? content.map(part => part.text ?? "").join("") : typeof content === "string" ? content : "",
-		toolCalls: message?.refusal ? [] : (message?.tool_calls ?? []).map(call => toolCall(call.function?.name, call.function?.arguments)),
-	};
-	result.complete = checkFinish(choice?.finish_reason, result.text, result.toolCalls.length) && !message?.refusal;
-	return result;
+	const text = Array.isArray(content) ? content.map(part => part.text ?? "").join("") : typeof content === "string" ? content : "";
+	const calls = message?.tool_calls ?? [];
+	const complete = checkFinish(choice?.finish_reason, text, calls.length) && !message?.refusal;
+	return { text, toolCalls: complete ? calls.map(call => toolCall(call.function?.name, call.function?.arguments)) : [], complete };
 }
 
 /** 回答开头一整段思考：<think>…</think>（也认 thinking、thought、reasoning），前后的空白一起去掉 */

@@ -116,6 +116,15 @@ test("编辑供应商只影响本次连接和模型查询，非法编辑对象�
 	assert.equal(loadArgs().Provider, "relay");
 });
 
+test("服务地址不能带 URL 片段，包括旧配置读取和 Azure 资源地址", async () => {
+	fresh();
+	for (const url of ["https://relay.test#part", "https://relay.test/v1?channel=1#part"]) {
+		for (const field of ["RelayURL", "Custom_abc_URL"]) await assert.rejects(save({ [field]: url }), error => error.status === 400 && /片段/.test(error.message));
+		assert.equal(resolveConfig({ ...relay, RelayURL: url }).ok, false);
+		assert.equal(resolveConfig({ ...custom, Custom_abc_Format: "azure", Custom_abc_URL: url }).ok, false);
+	}
+});
+
 test("接口地址不能包含用户名、口令或认证查询参数，拒绝时不回显原值", async () => {
 	fresh();
 	for (const url of ["https://user:private-value@relay.test", "https://relay.test:65536", "https://relay.test/v1?api_key=private-value", "http://example.test/v1?access_token=private-value", "https://relay.test/v1?api%5Fkey=private-value", "https://relay.test/v1?x-api-key=private-value"]) {

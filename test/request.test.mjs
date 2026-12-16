@@ -382,6 +382,27 @@ test("未启用绘图或绘图配置无效时，意外的工具调用不绘图�
 	}
 });
 
+test("Siri：工具分片后明确报错或连接中断均不执行绘图，中断时保留已收文字", async t => {
+	const delta = { content: "已收到文字", tool_calls: toolCall(PENGUIN).choices[0].message.tool_calls };
+	const partial = "data: " + JSON.stringify({ choices: [{ delta }] }) + "\n\n";
+	const failure = 'data: {"error":{"message":"服务限流"},"choices":[{"delta":{"content":""},"finish_reason":"error"}]}\n\ndata: [DONE]\n\n';
+	let body = partial + failure;
+	const up = await startUpstream((_, res) => {
+		res.writeHead(200, { "content-type": "text/event-stream" });
+		res.end(body);
+	});
+	t.after(() => up.close());
+	surge.reset();
+	const args = drawArgs(up);
+	const failed = await trigger({ args });
+	assert.match(failed.json.content, /上游报错：服务限流/);
+	assert.doesNotMatch(failed.json.content, /已收到文字/);
+	body = partial;
+	const interrupted = await trigger({ args });
+	assert.equal(interrupted.json.content, "已收到文字");
+	assert.deepEqual(up.requests.map(req => req.url), ["/v1/chat/completions", "/v1/chat/completions"]);
+});
+
 test("工具被拒后重发的普通对话只能返回文字，不执行意外的绘图调用", async t => {
 	const answer = toolCall(PENGUIN);
 	answer.choices[0].message.content = "文字回答";

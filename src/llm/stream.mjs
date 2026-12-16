@@ -1,8 +1,8 @@
 import { UpstreamError } from "./errors.mjs";
-import { checkFinish, extractReply, readReport, responseFinished, toolCall } from "./response.mjs";
+import { checkFinish, checkReplyError, extractReply, readReport, responseFinished, toolCall } from "./response.mjs";
 
 /**
- * 个别中转忽略 stream:false。逐行处理完整的 SSE 响应，不为每一步生成中间数组。
+ * 逐行处理完整的 SSE 响应，不为每一步生成中间数组。
  */
 function* streamEvents(body) {
 	let pending = "";
@@ -50,6 +50,7 @@ export function parseStream(body, secrets, mode) {
 	let finish;
 	let ended = false;
 	let responsePending = false;
+	let finalReply;
 	const calls = new Map();
 	const at = index => {
 		if (!Number.isSafeInteger(index) || index < 0) throw new UpstreamError("上游工具调用序号错误。");
@@ -65,6 +66,7 @@ export function parseStream(body, secrets, mode) {
 			ended = true;
 			break;
 		}
+		checkReplyError(item, secrets);
 		if (mode) {
 			if (item.type === "message_start" && item.message) readReport(mode, item.message);
 			else if ((item.type === "response.completed" || item.type === "response.incomplete") && item.response) readReport(mode, item.response);
@@ -128,28 +130,35 @@ export function parseStream(body, secrets, mode) {
 			if (Array.isArray(item.response?.output)) {
 				const final = extractReply(item.response, secrets);
 				complete = complete && final.complete;
-				if (complete && !refusal && final.toolCalls.length) return { ...final, text: final.text || text };
+				// 以最终工具副本为准，但仍检查后续事件是否报错。
+				if (final.toolCalls.length) finalReply = final;
 				if (!text) text = final.text;
 			}
 		} else if (item.type === "response.incomplete" || item.type === "response.cancelled") {
 			complete = false;
 			if (item.type === "response.incomplete") finish = "incomplete";
 			if (!text && Array.isArray(item.response?.output)) text = extractReply(item.response, secrets).text;
-		} else if (item.error || item.type === "error" || item.type === "response.failed" || choice?.message) {
+		} else if (choice?.message) {
 			const result = extractReply(item, secrets);
 			if (!result.complete) complete = false;
 			text += result.text;
 			for (const call of result.toolCalls) calls.set(calls.size, { name: call.name, args: call.arguments, done: true });
 		}
 	}
-	// 单项 done 可以独立结束工具分片，但不能推翻响应明确给出的失败状态。
-	complete = complete && !refusal && !responsePending;
-	if (!complete) calls.clear();
-	complete = checkFinish(finish, text || refusal, calls.size) && complete && (ended || Boolean(finish));
+	// 明确未完成的响应只能保留文字，不能执行已收齐的工具。
+	if (!checkFinish(finish, text || refusal, calls.size) || !complete || refusal || responsePending) {
+		return { text: text || refusal, toolCalls: [], complete: false };
+	}
+	if (finalReply) return { ...finalReply, text: finalReply.text || text };
+	// 没有整体结束标记时，单项 done 仍可独立结束工具分片。
+	complete = ended || Boolean(finish);
 	const toolCalls = [];
 	for (const index of [...calls.keys()].sort((a, b) => a - b)) {
 		const call = calls.get(index);
-		if (!call.done && !ended && !finish) throw new UpstreamError("上游工具调用中断，未收到结束标记。");
+		if (!call.done && !complete) {
+			if (text.trim()) return { text, toolCalls: [], complete: false };
+			throw new UpstreamError("上游工具调用中断，未收到结束标记。");
+		}
 		toolCalls.push(toolCall(call.name, call.args || call.initial));
 	}
 	return { text: text || refusal, toolCalls, complete };

@@ -205,6 +205,33 @@ const streamed = (...events) => parseResponse(200, events.map(event => "data: " 
 const chatChunk = (delta, finish_reason = null) => ({ choices: [{ delta, finish_reason }] });
 const draw = { name: "generate_image", arguments: JSON.stringify({ prompt: "熊猫" }) };
 
+test("Chat：显式错误优先于同帧的 delta 和后续完成标记，错误信息仍脱敏", () => {
+	const partial = chatChunk({ content: "半句" });
+	const failed = chatChunk({ content: "" }, "error");
+	for (const error of [{ error: { message: "限流" } }, { type: "error", message: "限流" }, { type: "response.failed", response: { error: { message: "限流" } } }]) {
+		assert.throws(() => streamed(partial, { ...partial, ...error }, "[DONE]"), /上游报错：限流/);
+	}
+	assert.throws(() => streamed(partial, failed, chatChunk({}, "stop"), "[DONE]"), /上游报错/);
+	assert.throws(() => parseResponse(200, JSON.stringify(failed)), /上游报错/);
+	const body = "data: " + JSON.stringify({ ...failed, error: { code: 429, message: "限流 secret-value" } });
+	assert.throws(() => parseResponse(200, body, "", ["secret-value"]), error => /限流/.test(error.message) && !error.message.includes("secret-value"));
+});
+
+test("Responses：带完整工具的完成事件后出现失败事件，不能提前放行工具", () => {
+	const completed = { type: "response.completed", response: { output: [{ type: "function_call", ...draw }] } };
+	const failed = { type: "response.failed", response: { error: { message: "服务异常" } } };
+	assert.throws(() => streamed(completed, failed, "[DONE]"), /上游报错：服务异常/);
+});
+
+test("无效的结束原因不能让回答通过验证或放行绘图工具", () => {
+	const delta = { content: "半句", tool_calls: [{ function: draw }] };
+	for (const reason of [true, {}, ["error"], "  "]) {
+		assert.throws(() => streamed(chatChunk(delta, reason), "[DONE]"), /结束原因/);
+		assert.throws(() => streamed({ type: "message_delta", delta: { stop_reason: reason } }), /结束原因/);
+		assert.throws(() => parseResponse(200, JSON.stringify({ choices: [{ message: delta, finish_reason: reason }] })), /结束原因/);
+	}
+});
+
 test("Chat SSE 按序号合并交错的工具调用，文字和参数与 JSON 相同", () => {
 	const tools = [{ function: draw }, { function: { name: "other", arguments: "{}" } }];
 	const full = parseResponse(200, JSON.stringify({ choices: [{ message: { content: "绘图", tool_calls: tools } }] }));
@@ -262,6 +289,15 @@ test("SSE 中断、参数类型错误、损坏的 JSON 不能触发绘图或泄�
 	assert.throws(() => parseResponse(200, 'data: {"private":"secret"'), error => error instanceof UpstreamError && !error.message.includes("secret"));
 	assert.equal(streamed({ type: "response.refusal.delta", delta: "不能答复" }).text, "不能答复");
 	assert.equal(parseResponse(200, ': ping\n\ndata: {"choices":\ndata: [{"delta":{"content":"好"}}]}\n\n').text, "好");
+});
+
+test("长度截断时保留可读文字，不执行同一回答里的工具", () => {
+	const delta = { content: "半句", tool_calls: [{ function: draw }] };
+	const expected = { text: "半句", toolCalls: [] };
+	assert.deepEqual(streamed(chatChunk(delta, "length"), "[DONE]"), expected);
+	assert.deepEqual(parseResponse(200, JSON.stringify({ choices: [{ message: delta, finish_reason: "length" }] })), expected);
+	const blocks = [{ type: "text", text: "半句" }, { type: "tool_use", name: draw.name, input: JSON.parse(draw.arguments) }];
+	assert.deepEqual(parseResponse(200, JSON.stringify({ content: blocks, stop_reason: "max_tokens" })), expected);
 });
 
 test("stripThinking：只去掉回答开头的思考（think / thinking / thought / reasoning），连着几段、前后空白、大小写都照顾到", () => {

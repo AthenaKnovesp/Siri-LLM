@@ -21,7 +21,9 @@ export async function testModel(cfg, { text = PING, timeout = cfg.timeout } = {}
 		const result = await callModel(cfg, [{ role: "user", parts: [{ type: "text", text }] }], { timeout, metrics });
 		const reply = result.text.trim();
 		const ms = Date.now() - started;
-		return reply ? { ...base, ok: true, ms, reply } : { ...base, ok: false, ms, error: "模型没有返回内容。" };
+		if (!reply) return { ...base, ok: false, ms, error: "模型没有返回内容。" };
+		if (!metrics.mode.accepted) return { ...base, ok: false, ms, error: "模型没有返回完整回答。" };
+		return { ...base, ok: true, ms, reply };
 	} catch (error) {
 		return { ...base, ok: false, ms: Date.now() - started, error: error?.message ?? String(error) };
 	}

@@ -2,10 +2,10 @@ import { secondsLeft } from "../core/budget.mjs";
 import { base64ToBytes, bytesToBase64, describeImage, randomHex } from "../core/bytes.mjs";
 import { IMAGE_HOST, IMAGE_PATH, USER_AGENT } from "../core/constants.mjs";
 import { headerOf } from "../core/headers.mjs";
-import { UpstreamError, endpoint, errorMessage, failureText, fetchWithRetry, mergeHeaders, notJsonError } from "../llm/index.mjs";
+import { UpstreamError, apiRoot, endpoint, errorMessage, failureText, fetchWithRetry, mergeHeaders, notJsonError } from "../llm/index.mjs";
 import { requestSecrets, safeError } from "../security/redact.mjs";
 import { CHUNK_CHARS, MAX_CHUNKS, saveImage } from "../core/state.mjs";
-import { GEMINI_ROOT, isGeminiURL } from "../config/urls.mjs";
+import { GEMINI_ROOT, isGeminiURL, splitServiceURL } from "../config/urls.mjs";
 
 /** 图片原文件的大小上限：最多 MAX_CHUNKS 块，每块 CHUNK_CHARS 个 base64 字符（3 字节变 4 个字符） */
 export const MAX_IMAGE_BYTES = (MAX_CHUNKS * CHUNK_CHARS * 3) / 4;
@@ -38,14 +38,15 @@ export const IMAGE_TOOL = {
 export function buildImageRequest(image, prompt) {
 	const headers = { "Content-Type": "application/json", Accept: "application/json", "User-Agent": image.userAgent || USER_AGENT };
 	if (isGeminiURL(image.baseURL)) {
+		const [, query] = splitServiceURL(image.baseURL);
 		return {
-			url: `${GEMINI_ROOT}/models/${encodeURIComponent(image.model.replace(/^models\//, ""))}:generateContent`,
+			url: `${GEMINI_ROOT}/models/${encodeURIComponent(image.model.replace(/^models\//, ""))}:generateContent${query}`,
 			headers: mergeHeaders({ ...headers, ...(image.key && { "x-goog-api-key": image.key }) }, image.headers),
 			body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseModalities: ["IMAGE"] } }),
 		};
 	}
 	return {
-		url: endpoint(image.baseURL, "/images/generations"),
+		url: endpoint(apiRoot(image.baseURL), "/images/generations"),
 		headers: mergeHeaders({ ...headers, ...(image.key && { Authorization: `Bearer ${image.key}` }) }, image.headers),
 		body: JSON.stringify({ model: image.model, prompt, ...image.extra }),
 	};

@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
 import { resolveConfig } from "../src/config/config.mjs";
+import { TEMPLATES } from "../src/config/custom.mjs";
 import { IMAGE_TOOL } from "../src/features/image.mjs";
+import { testModel } from "../src/models/test-model.mjs";
 import { UpstreamError, buildRequest, callModel, configId, endpoint, failureText, fetchWithRetry, notJsonError, parseResponse, toolsRejected } from "../src/llm/index.mjs";
 import { describeNow } from "../src/core/now.mjs";
 import { reply, startUpstream, stubHttp } from "./helpers.mjs";
@@ -10,6 +12,54 @@ import { reply, startUpstream, stubHttp } from "./helpers.mjs";
 const text = t => ({ role: "user", parts: [{ type: "text", text: t }] });
 const image = { type: "image", mime: "image/jpeg", data: "QUJD" };
 const relay = extra => resolveConfig({ Provider: "relay", RelayModel: "m-1", RelayKey: "k-1", ...extra });
+const dashscope = TEMPLATES.find(item => item.id === "dashscope").url;
+
+test("百炼只为指定的 Chat 模型默认开启流式输出，按任务实际模型选择，保留高级参数", () => {
+	const args = {
+		Provider: "custom:abc", CustomIds: "abc", Custom_abc_URL: dashscope, Custom_abc_Model: "qwen-plus",
+		Custom_abc_Body: '{"model":"qwen3.5-27b","enable_thinking":true}', ComposeModel: "qwen3.5-122b-a10b", VisionModel: "qwen-plus",
+	};
+	const sent = (extra, task) => JSON.parse(buildRequest(resolveConfig({ ...args, ...extra }, task), "", []).body);
+	for (const task of ["chat", "compose", "vision"]) {
+		const body = sent({}, task);
+		assert.equal(body.stream, task !== "vision", task);
+		assert.equal(body.enable_thinking, true);
+	}
+	const explicit = sent({ Custom_abc_Body: '{"stream":false,"enable_thinking":false}' }, "compose");
+	assert.deepEqual([explicit.stream, explicit.enable_thinking], [false, false]);
+	for (const url of ["https://relay.test/compatible-mode/v1", dashscope + "/other", "https://dashscope.aliyuncs.com.test/compatible-mode/v1"]) {
+		assert.equal(sent({ Custom_abc_URL: url }).stream, false);
+	}
+	assert.equal(sent({ Custom_abc_Format: "responses" }).stream, false);
+	assert.equal(sent({ ComposeModel: "qwen3.5-27b-custom" }, "compose").stream, false);
+});
+
+test("百炼连接测试接收 SSE，忽略推理内容，保留思考档位并且只发一次请求", async t => {
+	surge.reset();
+	const cfg = relay({ RelayURL: dashscope + "/chat/completions?channel=1", RelayModel: "qwen3.5-27b", ChatEffort: "high" });
+	const seen = stubHttp(t, "post", (_, done) => {
+		const events = [{ reasoning_content: "思考" }, { content: "po" }, { content: "ng" }].map(delta => "data: " + JSON.stringify({ choices: [{ delta }] }));
+		done(null, { status: 200, headers: { "Content-Type": "text/event-stream" } }, [...events, "data: [DONE]"].join("\n\n"));
+	});
+	const result = await testModel(cfg);
+	assert.equal(result.reply, "pong");
+	assert.equal(seen.length, 1);
+	const body = JSON.parse(seen[0].body);
+	assert.deepEqual([body.stream, body.reasoning_effort, body.enable_thinking], [true, "high", undefined]);
+	assert.equal(seen[0].headers.Accept, "text/event-stream");
+});
+
+test("百炼其他模型明确要求流式请求时提示原因，不重发也不更改其他中转的报错", async t => {
+	surge.reset();
+	const seen = stubHttp(t, "post", (_, done) => done(null, { status: 400 }, JSON.stringify({ error: { message: "parameter.enable_thinking only support stream call" } })));
+	for (const url of [dashscope, "https://relay.test/v1"]) {
+		const result = await testModel(relay({ RelayURL: url, RelayModel: "qwen-plus" }));
+		assert.equal(result.ok, false);
+		assert.equal(result.error.includes("流式输出"), url === dashscope);
+		assert.equal(JSON.parse(seen.at(-1).body).stream, false);
+	}
+	assert.equal(seen.length, 2);
+});
 
 test("配置和连接均使用 SHA-256 摘要，连接指纹不受提示词影响", () => {
 	const cfg = relay({ RelayURL: "https://r.test" });

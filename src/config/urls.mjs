@@ -5,6 +5,9 @@
 /** Azure OpenAI 没指定 api-version 时用的版本（正式发布的版本） */
 export const DEFAULT_AZURE_VERSION = "2024-10-21";
 
+/** 百炼模板与流式请求共用的 OpenAI 兼容接口前缀。 */
+export const DASHSCOPE_ROOT = "https://dashscope.aliyuncs.com/compatible-mode/v1";
+
 /** Gemini 原生接口的地址前缀（画图用 :generateContent） */
 export const GEMINI_ROOT = "https://generativelanguage.googleapis.com/v1beta";
 
@@ -15,15 +18,23 @@ export const GEMINI_ROOT = "https://generativelanguage.googleapis.com/v1beta";
  */
 export const isGeminiURL = url => origin(url.trim()) === origin(GEMINI_ROOT);
 
+/** 只整理路径末尾的斜杠。查询串连同问号原样保留，避免重新编码或改变重复参数。 */
+export function splitServiceURL(raw) {
+	const url = raw.trim();
+	const cut = url.indexOf("?");
+	const base = (cut < 0 ? url : url.slice(0, cut)).replace(/\/+$/, "");
+	return [base, cut < 0 || cut === url.length - 1 ? "" : url.slice(cut)];
+}
+
 /**
  * 规范中转地址：必须以 http(s):// 开头；只写了域名时自动补 /v1。
  * @param {string} raw 用户填写的地址
  * @returns {string} 规范后的地址；不合法时返回空字符串
  */
 export function normalizeRelayURL(raw) {
-	const url = raw.trim().replace(/\/+$/, "");
-	if (!origin(url)) return "";
-	return /^https?:\/\/[^/]+$/i.test(url) ? `${url}/v1` : url;
+	if (!origin(raw.trim())) return "";
+	const [base, query] = splitServiceURL(raw);
+	return (/^https?:\/\/[^/]+$/i.test(base) ? base + "/v1" : base) + query;
 }
 
 /**
@@ -34,19 +45,16 @@ export function normalizeRelayURL(raw) {
  * @returns {{baseURL:string,apiVersion:string}|null} 资源地址和 api-version；不合法时返回 null
  */
 export function normalizeAzureURL(raw) {
-	const text = raw.trim();
-	const cut = text.indexOf("?");
-	const head = (cut < 0 ? text : text.slice(0, cut)).replace(/\/+$/, "");
-	if (!origin(text)) return null;
-	const query = cut < 0 ? "" : text.slice(cut + 1);
-	const version = /(?:^|&)api-version=([^&#\s]+)/i.exec(query)?.[1];
+	if (!origin(raw.trim())) return null;
+	const [head, query] = splitServiceURL(raw);
+	const version = /(?:^|&)api-version=([^&#\s]+)/i.exec(query.slice(1))?.[1];
 	return { baseURL: head.replace(/\/openai(?:\/(?:deployments\/[^/]+(?:\/.*)?|v1(?:\/.*)?))?$/i, ""), apiVersion: version ?? DEFAULT_AZURE_VERSION };
 }
 
 /** 脚本环境没有统一的 URL 构造器。只接受没有用户信息的 HTTP(S) 主机，按默认端口比较源。 */
 export function origin(url) {
-	if (typeof url !== "string") return "";
-	const query = url.search(/[?#]/);
+	if (typeof url !== "string" || url.includes("#")) return "";
+	const query = url.indexOf("?");
 	if (query >= 0) {
 		try {
 			if (/[?&#](?:(?:x[-_])?api[-_]?key|key|(?:access[-_]?|refresh[-_]?)?token|secret|password|authorization)=/i.test(decodeURIComponent(url.slice(query)))) return "";
@@ -54,7 +62,7 @@ export function origin(url) {
 			return "";
 		}
 	}
-	const match = /^(https?):\/\/([a-z0-9.-]+|\[[a-f0-9:]+\])(?::(\d{1,5}))?(?=[/?#]|$)/i.exec(url);
+	const match = /^(https?):\/\/([a-z0-9.-]+|\[[a-f0-9:]+\])(?::(\d{1,5}))?(?=[/?]|$)/i.exec(url);
 	if (!match || /[\s\\\u0000-\u001f\u007f]/.test(url)) return "";
 	const scheme = match[1].toLowerCase();
 	const port = match[3] ? Number(match[3]) : scheme === "https" ? 443 : 80;

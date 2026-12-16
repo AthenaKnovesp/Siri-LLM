@@ -4,7 +4,7 @@ import { headerOf } from "../core/headers.mjs";
 import { UpstreamError, apiRoot, errorMessage, failureText, notJsonError, requestHeaders } from "../llm/index.mjs";
 import { EFFORTS, SPEEDS, normalizeSpeed } from "./modes.mjs";
 import { cachedCatalog, saveCatalog, validCreated, validModelId } from "./model-cache.mjs";
-import { GEMINI_ROOT } from "../config/urls.mjs";
+import { GEMINI_ROOT, splitServiceURL } from "../config/urls.mjs";
 
 /** 最多返回多少个模型名（个别中转会列出上千个） */
 const MAX_MODELS = 500;
@@ -20,7 +20,7 @@ const NOT_CHAT = /embed|rerank|tts|transcribe|whisper|moderation|dall-e|gpt-imag
 export const isChatModel = id => !NOT_CHAT.test(id);
 
 /**
- * 构造「列出模型」的请求：OpenAI 兼容（含 Responses）的是 GET {前缀}/models，Claude 是 GET {前缀}/models?limit=1000。
+ * OpenAI 兼容（含 Responses）和 Claude 都用 GET {前缀}/models。Claude 未指定 limit 时补 1000。
  * 自定义服务商里设的 User-Agent 和额外请求头也会带上（有的中转没有它们连模型列表都不给看）。
  * @param {{format:string,provider:string,builtin?:string,baseURL:string,key:string,userAgent?:string,headers?:object}} source 对话配置（resolveConfig 的成功结果），或画图的配置加上 format: "openai"
  * @returns {{url:string,headers:Record<string,string>}} 请求
@@ -32,10 +32,13 @@ export function buildModelsRequest(source) {
 		const headers = requestHeaders({ ...source, key: "" }, { "x-goog-api-key": source.key });
 		return { url: `${GEMINI_ROOT}/models?pageSize=${MAX_MODELS}`, headers };
 	}
-	return {
-		url: source.format === "anthropic" ? `${root}/models?limit=1000` : `${root}/models`,
-		headers: requestHeaders(source),
-	};
+	const [base, query] = splitServiceURL(root);
+	let url = base + "/models" + query;
+	if (source.format === "anthropic") {
+		const hasLimit = query.slice(1).split("&").some(pair => decodeURIComponent(pair.split("=", 1)[0]) === "limit");
+		if (!hasLimit) url += query ? "&limit=1000" : "?limit=1000";
+	}
+	return { url, headers: requestHeaders(source) };
 }
 
 // 缺失和空列表含义不同。只有明确不支持或返回空列表才写入 []，单独声明不支持的档位另记。

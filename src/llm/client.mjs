@@ -6,7 +6,7 @@ import { modeConflict } from "../models/mode-view.mjs";
 import { describeNow } from "../core/now.mjs";
 import { echoesCredentials, requestSecrets } from "../security/redact.mjs";
 import { UpstreamError, errorDetails, failureText, modeRejected, notJsonError } from "./errors.mjs";
-import { buildRequest } from "./request.mjs";
+import { buildRequest, isDashScopeChat } from "./request.mjs";
 import { extractReply, readReport, stripThinking } from "./response.mjs";
 import { parseStream } from "./stream.mjs";
 
@@ -17,6 +17,8 @@ const BUSY_STATUS = 503;
 const BUSY_PAUSE_MS = 1000;
 /** 剩下的时间不到这么多秒，就不重发了 */
 const MIN_RETRY_SECONDS = 10;
+/** 百炼对非流式调用的明确拒绝，提示用户检查配置，不自动改动思考设置。 */
+const STREAM_REQUIRED = /enable_thinking (?:must be set to false for non-streaming calls|only support stream call)|this model only support stream mode|current user api does not support http call/i;
 
 /**
  * 发请求。连接被对方断开、或上游回 503（太忙），剩下的时间又够用时，自动重发一次（重发的超时是剩下的时间）。
@@ -131,6 +133,9 @@ export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeou
 		if (mode.accepted && (mode.effort || mode.speed)) saveVerification(cfg, mode);
 		return reply;
 	} catch (error) {
+		if (error instanceof UpstreamError && STREAM_REQUIRED.test(error.message) && isDashScopeChat(cfg)) {
+			error.message += "（百炼要求流式输出，请检查 stream 设置或换用支持非流式输出的模型。）";
+		}
 		if (modeRejected(error, metrics.mode)) {
 			error.modeRejected = true;
 			metrics.mode.accepted = false;
