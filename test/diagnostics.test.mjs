@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setInput, surge } from "./surge-global.mjs";
-import { argString, siriBody, stubHttp } from "./helpers.mjs";
+import { argString, fakePng, siriBody, stubHttp } from "./helpers.mjs";
 import { openPanel } from "./panel-harness.mjs";
 import { run } from "../src/main.mjs";
 import { readSettings } from "../src/settings.mjs";
@@ -25,7 +25,7 @@ async function delayed(action) {
 
 test("保存中编辑同一字段、改回原值和新增字段都保留，下次只提交差异", async () => {
 	const { panel, release } = await delayed("save");
-	const type = (field, text) => panel.type(panel.input("对话模型", field), text);
+	const type = (field, text) => panel.type(panel.input("模型供应商", field), text);
 	type("模型", "A");
 	type("地址", "https://other.example/v1");
 	panel.button("保存").click();
@@ -37,62 +37,192 @@ test("保存中编辑同一字段、改回原值和新增字段都保留，下�
 	await panel.settle();
 	assert.equal(readSettings().RelayModel, "A");
 	assert.equal(panel.barCount(), "3 项未保存");
-	assert.equal(panel.input("对话模型", "模型").value, "B");
+	assert.equal(panel.input("模型供应商", "模型").value, "B");
 	panel.button("保存").click();
 	await panel.settle();
 	assert.deepEqual(readSettings(), { RelayModel: "B", RelayURL: args.RelayURL, Timeout: "80" });
 	assert.equal(panel.barShown(), false);
 });
 
-test("绘图等待中切换模型、修改描述、放弃或保存都不会显示旧结果", async () => {
-	for (const change of ["模型", "描述", "放弃", "保存"]) {
+const taskButton = (panel, task) => panel.row("任务分配", task).querySelector(".check-action");
+const taskResults = (panel, task) => panel.row("任务分配", task).findAll(el => el.hasClass("badge")).map(el => el.textContent);
+
+test("绘图等待中切换模型、放弃或保存都不会显示旧结果", async () => {
+	for (const change of ["模型", "放弃", "保存"]) {
 		const { panel, release } = await delayed("draw");
-		panel.type(panel.input("绘图", "模型"), "first");
-		panel.button("画一张试试").click();
-		if (change === "模型") panel.type(panel.input("绘图", "模型"), "second");
-		else if (change === "描述") panel.type(panel.area("绘图"), "new");
+		panel.expand("任务分配");
+		panel.type(panel.input("模型供应商", "模型"), "first");
+		taskButton(panel, "绘图").click();
+		if (change === "模型") panel.type(panel.input("模型供应商", "模型"), "second");
 		else panel.button(change).click();
 		release();
 		await panel.settle();
-		assert.equal(panel.section("绘图").querySelector(".result"), null, change);
+		assert.equal(panel.section("任务分配").querySelector(".result"), null, change);
 	}
 });
 
-test("按任务配置、列模型和检测使用对应服务商，不会产生真实绘图或写入连接测试", async t => {
-	const panel = await openPanel({ args });
-	const task = "按任务选模型";
-	panel.choose(panel.select(task, "写作服务商"), "openai");
-	panel.type(panel.input(task, "写作密钥"), "test-credential");
-	panel.type(panel.input(task, "写作模型"), "writer");
-	panel.type(panel.input(task, "识图模型"), "eye");
-	panel.button("保存").click();
+function assertIdleCheck(panel, name) {
+	const row = panel.row("任务分配", name);
+	assert.equal(row.querySelector(".badge"), null, name);
+	assert.doesNotMatch(row.textContent, /未检测/);
+	const button = row.querySelector(".check-action");
+	assert.equal(button.textContent, "测试");
+	assert.equal(button.getAttribute("aria-label"), "测试" + name);
+	assert.equal(button.disabled, false, name);
+}
+
+test("一键清除后，迟到的绘图测试结果不会重新显示", async () => {
+	const { panel, release } = await delayed("draw");
+	taskButton(panel, "绘图").click();
+	panel.cardButton("维护", "一键清除").click();
+	panel.answer("清除");
+	await new Promise(resolve => setImmediate(resolve));
+	release();
 	await panel.settle();
-	assert.equal(panel.input(task, "写作模型").value, "writer");
-	assert.equal(panel.input(task, "识图模型").value, "eye");
-	const models = stubHttp(t, "get", (_, done) => done(null, { status: 200 }, '{"data":[{"id":"writer"}]}'));
-	assert.deepEqual((await api("models", { target: "compose" })).models, ["writer"]);
-	assert.match(models[0].url, /api\.openai\.com/);
-	const calls = stubHttp(t, "post", (req, done) => {
+	assertIdleCheck(panel, "绘图");
+	assert.equal(panel.section("任务分配").querySelector(".result"), null);
+});
+
+test("一键测试按页面顺序完成两项对话检测后出图一次，再测写作和识图，不覆写连接测试", async t => {
+	const panel = await openPanel({ args });
+	const card = "模型供应商";
+	panel.expand("任务分配");
+	const head = panel.section("任务分配").querySelector(".card-head");
+	assert.equal(head.querySelector("h2").textContent, "任务分配");
+	assert.doesNotMatch(head.textContent, /跟随对话/);
+	const requests = stubHttp(t, "post", (req, done) => {
 		const body = JSON.parse(req.body);
+		if (body.model === "img") return done(null, { status: 200 }, JSON.stringify({ data: [{ b64_json: Buffer.from(fakePng(320, 200, 2048)).toString("base64") }] }));
 		const content = { eye: "红色", writer: "你好\n@@@\n第一\n第二\n第三", m: "7319" }[body.model];
 		const message = body.tools ? { tool_calls: [{ function: { name: "generate_image", arguments: '{"prompt":"penguin"}' } }] } : { content };
 		done(null, { status: 200 }, JSON.stringify({ choices: [{ message }] }));
 	});
-	for (const title of ["绘图工具调用", "多轮对话", "写作格式", "图片识别"]) {
-		panel.row("能力检测", title).querySelector("button").click();
+	for (const [id, task, model] of [["openai", "写作", "writer"], ["grok", "识图", "eye"]]) {
+		panel.choose(panel.select(card, "供应商"), id);
+		panel.type(panel.input(card, "密钥"), "test-credential-" + id);
+		panel.type(panel.input(card, "模型"), model);
+		panel.cardButton(card, "测试连接").click();
 		await panel.settle();
-		assert.equal(panel.row("能力检测", title).querySelector(".badge").textContent, "通过", title);
+		panel.choose(panel.select("任务分配", task), id);
 	}
-	assert.deepEqual(calls.map(req => JSON.parse(req.body).model), ["m", "m", "writer", "eye"]);
-	assert.ok(calls.every(req => req.url.endsWith("/chat/completions")));
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(readSettings().OpenAIModel, "writer");
+	assert.equal(readSettings().GrokModel, "eye");
+	const models = stubHttp(t, "get", (_, done) => done(null, { status: 200 }, '{"data":[{"id":"writer"}]}'));
+	assert.deepEqual((await api("models", { target: "compose" })).models, ["writer"]);
+	assert.match(models[0].url, /api\.openai\.com/);
+	const last = readState().test;
+	const before = requests.length;
+	assert.equal(panel.area("任务分配"), undefined);
+	for (const task of ["对话", "写作", "识图", "绘图"]) {
+		assert.equal(panel.row("任务分配", task).findAll(el => el.hasClass("check-action")).length, 1, task);
+		assertIdleCheck(panel, task);
+	}
+	panel.button("一键测试").click();
+	assert.equal(panel.button("一键测试").disabled, true);
+	assert.equal(taskButton(panel, "绘图").disabled, true);
+	await panel.settle();
+	assert.equal(panel.section("任务分配").querySelector("img"), null);
+	assert.ok(panel.row("任务分配", "绘图").querySelector(".view-image"));
+	assert.equal(panel.button("一键测试").disabled, false);
+	const calls = requests.slice(before);
+	assert.deepEqual(taskResults(panel, "对话"), ["通过", "通过"]);
+	for (const task of ["写作", "识图", "绘图"]) assert.deepEqual(taskResults(panel, task), ["通过"], task);
+	assert.deepEqual(calls.map(req => JSON.parse(req.body).model), ["m", "m", "img", "writer", "eye"]);
+	assert.ok(calls.every((req, i) => req.url.endsWith(i === 2 ? "/images/generations" : "/chat/completions")));
 	assert.equal(JSON.parse(calls[1].body).messages.at(-2).role, "assistant");
-	assert.match(calls[3].body, /data:image\/png;base64/);
-	assert.equal(readState().test, undefined);
-	panel.type(panel.input(task, "识图模型"), "changed");
-	assert.equal(panel.row("能力检测", "图片识别").querySelector(".badge").textContent, "未检测");
+	assert.match(calls[4].body, /data:image\/png;base64/);
+	assert.deepEqual(readState().test, last);
+	panel.type(panel.input(card, "模型"), "changed");
+	assertIdleCheck(panel, "识图");
+	assert.equal(panel.section("任务分配").querySelector(".view-image"), null);
+	assert.equal(panel.section("任务分配").querySelector("details"), null);
+	assert.equal(panel.section("任务分配").querySelector("img"), null);
 	await assert.rejects(api("test", { capability: "unknown" }), /未知/);
 	await assert.rejects(api("models", { target: 123 }), /未知/);
-	assert.equal(calls.length, 4);
+});
+
+test("未启用绘图时一键测试仅运行四项", async t => {
+	const panel = await openPanel({ args: { ...args, ImageProvider: "" } });
+	stubHttp(t, "post", (_, done) => done(null, { status: 401 }, "{}"));
+	panel.expand("任务分配");
+	panel.button("一键测试").click();
+	await panel.settle();
+	assert.equal(taskButton(panel, "绘图"), null);
+	assert.deepEqual(panel.calls.filter(c => ["test", "draw"].includes(c.action)).map(c => c.body.capability), ["tools", "context", "compose", "vision"]);
+});
+
+test("任务分配：关闭对话时绘图也提示接管已关闭，一键测试跳过出图，重新开启保留分配", async t => {
+	const panel = await openPanel({ args });
+	const card = "任务分配";
+	const image = panel.value(card, "绘图");
+	stubHttp(t, "post", (_, done) => done(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"}}]}'));
+	panel.toggle("Siri 对话");
+	for (const task of ["对话", "绘图"]) {
+		assert.equal(panel.row(card, task).textContent, task + "接管已关闭");
+		assert.equal(panel.select(card, task), null);
+		assert.equal(taskButton(panel, task), null);
+	}
+	assert.doesNotMatch(panel.section(card).textContent, /含实际绘图/);
+	panel.cardButton(card, "一键测试").click();
+	await panel.settle();
+	const calls = panel.calls.filter(c => ["test", "draw"].includes(c.action));
+	assert.deepEqual(calls.map(c => c.body.capability), ["compose", "vision"]);
+	panel.toggle("Siri 对话");
+	assert.equal(panel.value(card, "绘图"), image);
+	assertIdleCheck(panel, "绘图");
+});
+
+test("任务分配：三项接管都关闭时，已有绘图配置也不允许一键测试", async () => {
+	const panel = await openPanel({ args: { ...args, EnableChat: "0", EnableCompose: "0", EnableVision: "0", EnableAccount: "1" } });
+	for (const task of ["对话", "绘图", "写作", "识图"]) {
+		assert.equal(panel.select("任务分配", task), null, task);
+		assert.equal(panel.row("任务分配", task).textContent, task + "接管已关闭");
+		assert.equal(taskButton(panel, task), null, task);
+	}
+	const button = panel.cardButton("任务分配", "一键测试");
+	assert.equal(button.disabled, true);
+	const before = panel.calls.length;
+	button.click();
+	assert.equal(panel.calls.length, before);
+});
+
+test("一键测试遇到失败仍执行绘图，单独重测对话只检测工具调用和多轮对话", async t => {
+	const panel = await openPanel({ args });
+	const calls = stubHttp(t, "post", (_, done, n) => {
+		if (n === 1) return done(null, { status: 401 }, '{"error":{"message":"denied"}}');
+		done(null, { status: 200 }, '{"choices":[{"message":{"content":"7319"}}]}');
+	});
+	const card = "任务分配";
+	panel.expand(card);
+	panel.button("一键测试").click();
+	await panel.settle();
+	assert.deepEqual(taskResults(panel, "对话"), ["未通过", "通过"]);
+	assert.deepEqual(taskResults(panel, "绘图"), ["未通过"]);
+	assert.equal(calls.length, 5);
+	const before = panel.calls.length;
+	taskButton(panel, "对话").click();
+	await panel.settle();
+	assert.deepEqual(panel.calls.slice(before).filter(c => c.action === "test").map(c => c.body.capability), ["tools", "context"]);
+	assert.deepEqual(taskResults(panel, "对话"), ["未通过", "通过"]);
+	assert.deepEqual(taskResults(panel, "绘图"), ["未通过"]);
+	assert.equal(calls.length, 7);
+	assert.equal(panel.calls.filter(c => c.action === "draw").length, 1);
+});
+
+test("一键测试期间修改配置会停止余下检测并丢弃旧结果", async t => {
+	const { panel, release } = await delayed("test");
+	stubHttp(t, "post", (_, done) => done(null, { status: 401 }, "{}"));
+	panel.expand("任务分配");
+	panel.button("一键测试").click();
+	panel.type(panel.input("模型供应商", "模型"), "new");
+	release();
+	await panel.settle();
+	assert.deepEqual(panel.calls.filter(c => c.action === "test").map(c => c.body.capability), ["tools"]);
+	assert.equal(panel.calls.some(c => c.action === "draw"), false);
+	assertIdleCheck(panel, "对话");
+	assert.equal(panel.button("一键测试").disabled, false);
 });
 
 test("上游回显密钥时 Siri、DEBUG 请求结构、历史、模型测试、列表和绘图不泄露明文", async t => {
@@ -126,9 +256,10 @@ test("分组中位数只看成功，调用数包括失败，旧数据不猜次�
 	assert.deepEqual(view.performance.map(x => [x.feature, x.samples, x.medianMs, x.calls, x.counted]), [
 		["image", 1, 1000, 3, 1], ["compose", 2, 600, 0, 0], ["chat", 3, 200, 8, 4],
 	]);
-	assert.match(panel.section("数据").textContent, /中位耗时 0.2 秒/);
+	assert.doesNotMatch(panel.section("统计数据").textContent, /中位耗时|成功样本|旧记录未统计调用|按最近请求分组/);
+	assert.match(panel.section("统计数据").textContent, /平均耗时/);
 	assert.match(panel.section("最近请求").textContent, /下载 100 ms/);
-	panel.cardButton("维护", "清除对话记录").click();
+	panel.cardButton("维护", "对话记录").click();
 	panel.answer("清除");
 	await panel.settle();
 	assert.equal(surge.store.get("SiriLLMSessions"), "{}");

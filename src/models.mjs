@@ -3,7 +3,7 @@ import { fetch } from "./deps.mjs";
 import { headerOf } from "./headers.mjs";
 import { UpstreamError, apiRoot, errorMessage, failureText, notJsonError, requestHeaders } from "./llm.mjs";
 import { EFFORTS, SPEEDS, normalizeSpeed } from "./modes.mjs";
-import { cachedCatalog, saveCatalog, validModelId } from "./model-cache.mjs";
+import { cachedCatalog, saveCatalog, validCreated, validModelId } from "./model-cache.mjs";
 import { GEMINI_ROOT } from "./urls.mjs";
 
 /** 最多返回多少个模型名（个别中转会列出上千个） */
@@ -22,13 +22,13 @@ export const isChatModel = id => !NOT_CHAT.test(id);
 /**
  * 构造「列出模型」的请求：OpenAI 兼容（含 Responses）的是 GET {前缀}/models，Claude 是 GET {前缀}/models?limit=1000。
  * 自定义服务商里设的 User-Agent 和额外请求头也会带上（有的中转没有它们连模型列表都不给看）。
- * @param {{format:string,provider:string,baseURL:string,key:string,userAgent?:string,headers?:object}} source 对话配置（resolveConfig 的成功结果），或画图的配置加上 format: "openai"
+ * @param {{format:string,provider:string,builtin?:string,baseURL:string,key:string,userAgent?:string,headers?:object}} source 对话配置（resolveConfig 的成功结果），或画图的配置加上 format: "openai"
  * @returns {{url:string,headers:Record<string,string>}} 请求
  */
 export function buildModelsRequest(source) {
 	const root = apiRoot(source.baseURL);
 	// 内置 Gemini 使用原生目录读取 thinking 字段。只在固定官方地址使用此认证方式。
-	if (source.provider === "gemini" && root === `${GEMINI_ROOT}/openai`) {
+	if ((source.builtin ?? source.provider) === "gemini" && root === `${GEMINI_ROOT}/openai`) {
 		const headers = requestHeaders({ ...source, key: "" }, { "x-goog-api-key": source.key });
 		return { url: `${GEMINI_ROOT}/models?pageSize=${MAX_MODELS}`, headers };
 	}
@@ -59,19 +59,37 @@ function levels(raw, options, normalize = value => value) {
 	return no.size ? { excluded: [...no] } : {};
 }
 
+function createdTime({ created, created_at: iso }) {
+	if (Number.isSafeInteger(created) && validCreated(created * 1000)) return created * 1000;
+	if (typeof iso !== "string" || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(iso)) return;
+	const time = Date.parse(iso);
+	// Date.parse 会把 2 月 30 日等无效日期自动进位。只核对日期部分，避免受时区偏移影响。
+	const day = iso.slice(0, 10);
+	if (validCreated(time) && new Date(day).toISOString().startsWith(day)) return time;
+}
+
+const declared = value => typeof value === "boolean" ? value : typeof value?.supported === "boolean" ? value.supported : undefined;
+const lists = (values, name) => Array.isArray(values) && values.includes(name);
+
 /** DeepSeek 的 effort 仅列出开启思考时的档位，Claude 单独声明能否关闭，Gemini 有时只返回布尔值。 */
 function modelCapabilities(item) {
 	const caps = item.capabilities ?? {};
 	const thinking = caps.thinking ?? item.thinking;
 	const disabled = thinking?.types?.disabled?.supported;
 	const active = item.effort?.supported_levels;
-	const raw = active ?? caps.effort ?? caps.reasoning_efforts ?? caps.reasoning_effort ?? item.reasoning_efforts ?? item.supported_reasoning_efforts ?? item.reasoning_effort;
-	const tiers = caps.speed ?? caps.speeds ?? caps.service_tiers ?? caps.service_tier ?? item.service_tiers ?? item.supported_service_tiers ?? item.speeds ?? item.supported_speeds ?? item.service_tier;
+	const raw = active ?? caps.effort ?? caps.reasoning_efforts ?? caps.reasoning_effort ?? item.reasoning_efforts ?? item.supported_reasoning_efforts ?? item.reasoning_effort ?? item.effort;
+	const tiers = caps.speed ?? caps.speeds ?? caps.service_tiers ?? caps.service_tier ?? item.service_tiers ?? item.supported_service_tiers ?? item.speeds ?? item.supported_speeds ?? item.service_tier ?? item.speed;
 	const result = {};
-	if (typeof thinking === "boolean") result.thinking = thinking;
+	const created = createdTime(item);
+	if (created) result.created = created;
+	if (declared(caps.vision) ?? lists(item.input_modalities ?? item.architecture?.input_modalities, "image")) result.vision = true;
+	if (declared(caps.tools) ?? lists(item.supported_parameters, "tools")) result.tools = true;
+	if (declared(caps.image_generation) ?? lists(item.output_modalities ?? item.architecture?.output_modalities, "image")) result.image = true;
+	const supported = declared(thinking);
+	if (supported !== undefined) result.thinking = supported;
 	if (thinking?.types?.adaptive?.supported === false) result.adaptive = false;
 	const effort = levels(raw, EFFORTS);
-	if (thinking === false || thinking?.supported === false) result.effort = [];
+	if (supported === false) result.effort = [];
 	else if (effort.values) {
 		const values = effort.values;
 		if ((disabled === true || (Array.isArray(active) && values.length)) && !values.includes("none")) values.unshift("none");

@@ -370,6 +370,15 @@ test("视频：模型按提示词说明做不了，脚本不会尝试别的（�
 const drawArgs = (up, extra = {}) => relayArgs(up, { RelayModel: "chat-1", ImageProvider: "relay", ImageModel: "img-1", ...extra });
 const PENGUIN = { prompt: "a cute baby penguin on ice", caption: "一只站在冰面上的小企鹅" };
 
+test("关闭对话接管后，即使已分配绘图也原样放行 Siri 画图请求", async t => {
+	const up = await startUpstream((_, res) => reply(res, toolCall(PENGUIN)));
+	t.after(() => up.close());
+	surge.reset();
+	const { out } = await trigger({ body: ask("嘿Siri让千问画一只企鹅"), args: drawArgs(up, { EnableChat: "0" }) });
+	assert.deepEqual(out, {});
+	assert.equal(up.requests.length, 0);
+});
+
 test("画图：模型调用工具 → 请求画图接口 → 图片存本地 → Siri 收到图片事件，之后能把图取回来", async t => {
 	const png = fakePng(800, 600, 4000);
 	const up = await startFakeProvider({

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import "./surge-global.mjs";
+import { openPanel } from "./panel-harness.mjs";
 import { ACTION_NAMES } from "../src/web-api.mjs";
 import { client } from "../src/web-client.mjs";
 import { pageHeaders, renderNoticePage, renderPanelPage } from "../src/web-page.mjs";
@@ -54,6 +55,30 @@ test("renderPanelPage：页面只加载网页端程序，参数为令牌和代�
 	assert.equal(script, `(${client.toString()})(${JSON.stringify({ token: TOKEN, app: "Surge" })});`);
 	assert.ok(!script.includes(NONCE), "随机数只在标签属性里");
 	assert.doesNotMatch(html, /<canvas|siriGlass|siri-llm-look|webgl|requestAnimationFrame/i);
+});
+
+test("renderPanelPage：导航、供应商和能力图标各内联一份，由页面内的 SVG 引用", async () => {
+	const html = renderPanelPage({ token: TOKEN, nonce: NONCE });
+	const names = [...html.matchAll(/<symbol id="ic-([a-z]+)" viewBox="0 0 (\d+) \2"[^>]*><path d="[^"]+"/g)].map(match => match[1]);
+	assert.equal(new Set(names).size, names.length);
+	for (const name of ["home", "cpu", "text", "sliders", "message", "pen", "eye", "user", "alert", "chevron", "image", "bolt", "play", "thinking", "tools", "openai", "grok", "claude", "deepseek", "gemini", "relay"]) {
+		assert.ok(names.includes(name), `缺少图标 ${name}`);
+	}
+	for (const [brand, color] of Object.entries({ grok: "currentColor", openai: "currentColor", deepseek: "#4D6BFE", claude: "#D97757", gemini: "#3186FF" })) {
+		const logo = html.split(`<symbol id="ic-${brand}"`)[1].split("</symbol>")[0];
+		assert.ok(logo.includes('stroke="none"') && logo.includes(`fill="${color}"`), brand);
+	}
+	for (let i = 0; i < 3; i++) {
+		assert.ok(html.includes(`<linearGradient id="gem-${i}"`));
+		assert.ok(html.includes(`fill="url(#gem-${i})"`));
+	}
+	const panel = await openPanel();
+	const icons = panel.app.findAll(element => element.hasClass("ic"));
+	assert.ok(icons.length > 0);
+	for (const icon of icons) {
+		const href = icon.querySelector("use").getAttribute("href");
+		assert.ok(names.some(name => href === "#ic-" + name), `未定义的图标 ${href}`);
+	}
 });
 
 test("renderPanelPage：令牌只能是十六进制，别的一律拒绝（不会把任何东西带进页面脚本里）", () => {

@@ -70,6 +70,20 @@ test("parseBody：留空表示没有；要是 JSON 对象；数组、数字、�
 	assert.equal(({}).polluted, undefined);
 });
 
+test("readCustom：手填名称优先，留空时用模板名称；模板不改变连接设置", () => {
+	for (const { id, name } of TEMPLATES) {
+		const args = profile({ Template: id, Name: "  ", URL: "https://relay.test/v1", Model: "m" });
+		const config = resolveCustom(args, "ab12cd");
+		assert.equal(config.label, name);
+		assert.equal(config.baseURL, "https://relay.test/v1");
+		assert.equal(config.format, "openai");
+	}
+	assert.equal(readCustom(profile({ Template: "openrouter", Name: " 写作 " }), "ab12cd").name, "写作");
+	for (const Template of ["", "unknown", "__proto__", ["openrouter"]]) {
+		assert.equal(readCustom(profile({ Template }), "ab12cd").name, "未命名服务商");
+	}
+});
+
 test("readCustom：没填的项用默认值；格式、识图、长度字段认不得就退回默认；密钥开头多的 Bearer 去掉；请求头和请求体坏了当作没有", () => {
 	const blank = readCustom({}, "ab12cd");
 	assert.deepEqual(blank, { id: "ab12cd", exists: false, name: "未命名服务商", format: "openai", url: "", key: "", model: "", vision: "auto", userAgent: "", headers: {}, body: {}, tokensField: "" });

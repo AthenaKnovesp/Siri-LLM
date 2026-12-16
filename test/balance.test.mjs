@@ -25,6 +25,15 @@ test("supportsBalance：内置服务商只有 DeepSeek", () => {
 	assert.equal(supportsBalance(resolveConfig({ Provider: "claude", ClaudeKey: "k" })), false);
 });
 
+test("DeepSeek 同品牌配置各自认证，不复用上一份的余额", async t => {
+	const up = await fakeDeepSeek(t, () => ({ body: balanceBody(cny("5")) }));
+	await getBalance(deepseek());
+	const other = resolveConfig({ Provider: "custom:alt", CustomIds: "alt", Custom_alt_Builtin: "deepseek", Custom_alt_Key: "alt-key" });
+	assert.equal(cachedBalanceInfo(other).status, "empty");
+	assert.equal(await getBalance(other), "¥5.00");
+	assert.equal(up.requests[1].headers.authorization, "Bearer alt-key");
+});
+
 test("区分从未查询、失败、实时、缓存和过期；失败保留上次成功的时间", async t => {
 	let status = 401;
 	await fakeDeepSeek(t, () => ({ status, body: balanceBody(cny("5")) }));

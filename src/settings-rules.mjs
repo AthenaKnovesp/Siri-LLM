@@ -1,5 +1,5 @@
-import { IMAGE_PROVIDERS, TIMEOUT, normalizeRelayURL } from "./config.mjs";
-import { FORMATS, MAX_CUSTOM, TOKEN_FIELDS, VISION_MODES, isBalancePath, isBalanceURL, isCustomId, parseBalance, parseBody, parseCustomName, parseHeaders, parseIds, parseProviderId } from "./custom.mjs";
+import { DUPLICABLE_PROVIDERS, IMAGE_PROVIDERS, TIMEOUT, normalizeRelayURL } from "./config.mjs";
+import { FORMATS, MAX_CUSTOM, TEMPLATES, TOKEN_FIELDS, VISION_MODES, isBalancePath, isBalanceURL, isCustomId, parseBalance, parseBody, parseCustomName, parseHeaders, parseIds, parseProviderId } from "./custom.mjs";
 import { FEATURES } from "./features.mjs";
 import { EFFORTS, PROFILES, SPEEDS, TASKS } from "./modes.mjs";
 import { PROVIDERS, resolveProviderName } from "./providers.mjs";
@@ -144,9 +144,12 @@ const RULES = {
 };
 RULES.ComposeProvider = RULES.Provider;
 RULES.VisionProvider = RULES.Provider;
+const providerName = raw => singleLine(raw, "服务商名称", LIMIT.name);
+const effort = choice("思考强度", ["original", ...EFFORTS]);
+const speed = choice("响应速度", ["original", ...SPEEDS]);
 for (const task of Object.values(TASKS)) {
-	RULES[task + "Effort"] = choice("思考强度", ["original", ...EFFORTS]);
-	RULES[task + "Speed"] = choice("响应速度", ["original", ...SPEEDS]);
+	RULES[task + "Effort"] = effort;
+	RULES[task + "Speed"] = speed;
 }
 // 创作提示词和系统提示词一样：保留换行和引号，限制长度；说明里的名字换成自己的
 RULES.ComposePrompt = raw => {
@@ -160,10 +163,14 @@ RULES.VisionPrompt = raw => {
 };
 // 接管项的开关
 for (const { arg } of FEATURES) RULES[arg] = toggle;
-// 每家服务商的密钥和模型名称
-for (const { arg, label } of Object.values(PROVIDERS)) {
+// 每家内置服务商单独设置，只有支持绘图的服务商才接受绘图模型。
+for (const { arg, label, image } of Object.values(PROVIDERS)) {
+	RULES[arg + "Name"] = providerName;
 	RULES[`${arg}Key`] = secret(`${label} 的密钥`);
 	RULES[`${arg}Model`] = model(`${label} 的模型名称`);
+	RULES[arg + "Effort"] = effort;
+	RULES[arg + "Speed"] = speed;
+	if (image) RULES[arg + "ImageModel"] = RULES.ImageModel;
 }
 
 /**
@@ -172,7 +179,12 @@ for (const { arg, label } of Object.values(PROVIDERS)) {
  */
 const CUSTOM_RULES = {
 	Profile: RULES.RelayProfile,
-	Name: raw => singleLine(raw, "服务商名称", LIMIT.name),
+	Name: providerName,
+	Builtin: choice("内置服务商", DUPLICABLE_PROVIDERS),
+	Template: value => !value || TEMPLATES.some(item => item.id === value) ? ok(value) : fail("服务商模板无效。"),
+	Effort: effort,
+	Speed: speed,
+	ImageModel: RULES.ImageModel,
 	Format: raw => {
 		const text = raw.trim().toLowerCase();
 		return !text || FORMATS.some(item => item.id === text) ? ok(text) : fail(`接口格式只能选：${FORMATS.map(item => item.label).join("、")}。`);
@@ -234,7 +246,7 @@ function ruleOf(name) {
 	return custom ? CUSTOM_RULES[custom.field] : undefined;
 }
 
-/** 固定设置项包含模块参数，以及面板专用的任务模型设置和自定义服务商编号清单。 */
+/** 固定设置项包含模块参数，以及面板专用的服务商、任务设置和自定义服务商编号清单。 */
 export const SETTING_NAMES = Object.freeze(Object.keys(RULES));
 
 /**

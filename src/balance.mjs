@@ -61,7 +61,7 @@ const balanceId = cfg => `${cfg.provider}:${fingerprint(cfg.balance ? JSON.strin
  * @param {{provider:string,balance?:object}} cfg resolveConfig 的成功结果
  * @returns {boolean} 能查返回 true
  */
-export const supportsBalance = cfg => Object.hasOwn(SOURCES, cfg.provider) || !!cfg.balance;
+export const supportsBalance = cfg => Object.hasOwn(SOURCES, cfg.builtin ?? cfg.provider) || !!cfg.balance;
 
 /** 只读本账号的余额。过期仍能显示上次结果，面板同时标明读取时间。 */
 export function cachedBalanceInfo(cfg) {
@@ -80,7 +80,7 @@ export function cachedBalanceInfo(cfg) {
 export async function getBalanceInfo(cfg, { force = false, timeout = 5 } = {}) {
 	const cached = cachedBalanceInfo(cfg);
 	if (cached.status === "unsupported" || (!force && cached.status === "cached")) return cached;
-	const source = cfg.balance ?? SOURCES[cfg.provider];
+	const source = cfg.balance ?? SOURCES[cfg.builtin ?? cfg.provider];
 	try {
 		const response = await fetch({
 			url: source.url,

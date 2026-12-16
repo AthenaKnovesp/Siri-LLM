@@ -14,6 +14,8 @@ const KEEP_IMAGES = 5;
 const KEEP_CHUNKS = 6;
 /** 请求记录最多留几条（设置面板的「最近请求」用） */
 export const KEEP_HISTORY = 20;
+/** 6 家内置服务商加上最多 20 份自定义配置。 */
+const KEEP_CONNECTIONS = 26;
 
 /** 余额和请求记录用的本地指纹，只用于区分配置，不用于鉴权。 */
 export function fingerprint(text) {
@@ -24,7 +26,7 @@ export function fingerprint(text) {
 
 /**
  * 读取已保存的状态。
- * @returns {{last?:object,lastAccount?:{name:string,t:number},test?:object,balance?:object,images?:{id:string,n:number}[],history?:object[],ok?:number,fail?:number,passed?:number}} 没有数据时是空对象
+ * @returns {{last?:object,lastAccount?:{name:string,t:number},test?:object,connections?:object[],balance?:object,images?:{id:string,n:number}[],history?:object[],ok?:number,fail?:number,passed?:number}} 没有数据时是空对象
  */
 export function readState() {
 	const state = Storage.getItem(KEY, {});
@@ -71,12 +73,27 @@ export function recordPass(feature) {
 	patchState({ passed: (state.passed ?? 0) + 1, history: pushHistory(state.history, { pass: true, feature, t: Date.now() }) });
 }
 
+/** 各配置通过的连接指纹。旧版只保存了一次测试，需用当时的完整配置指纹匹配。 */
+export function passedConnections({ connections, test }) {
+	if (Array.isArray(connections)) return connections.slice(0, KEEP_CONNECTIONS).filter(entry => typeof entry?.provider === "string" && typeof entry.id === "string");
+	if (test?.ok === true && typeof test.provider === "string" && typeof test.configId === "string") return [{ provider: test.provider, id: test.configId, legacy: true }];
+	return [];
+}
+
 /**
  * 记录一次「测试模型」的结果（不计入累计次数）。只存这几项，模型的回答不存。
- * @param {{ok:boolean,ms:number,provider?:string,model?:string,configId?:string,error?:string}} result 测试结果
+ * @param {{ok:boolean,ms:number,provider?:string,model?:string,configId?:string,connectionId?:string,error?:string}} result 测试结果
  */
-export function recordTest({ ok, ms, provider, model, configId, error }) {
-	patchState({ test: { ok, ms, provider, model, configId, t: Date.now(), error: error?.slice(0, 200) } });
+export function recordTest({ ok, ms, provider, model, configId, connectionId, error }) {
+	const test = { ok, ms, provider, model, configId, t: Date.now(), error: error?.slice(0, 200) };
+	const connections = passedConnections(readState()).filter(entry => {
+		if (entry.provider !== provider) return true;
+		// 新的成功替换旧记录。失败只撤销本次测试的连接，避免错误草稿影响已保存的配置。
+		return !ok && entry.id !== (entry.legacy ? configId : connectionId);
+	});
+	if (ok && provider && connectionId) connections.unshift({ provider, id: connectionId });
+	else if (ok && provider && configId) connections.unshift({ provider, id: configId, legacy: true });
+	patchState({ test, connections: connections.slice(0, KEEP_CONNECTIONS) });
 }
 
 /** 只留上次账号响应的显示名和时间，不记录身份信息，也不计入模型请求。 */
@@ -86,7 +103,7 @@ export function recordAccount(name) {
 
 /** 清除统计、请求记录、账号响应和测试结果（余额缓存和已生成的图片不动） */
 export function resetStats() {
-	patchState({ ok: 0, fail: 0, passed: 0, last: undefined, lastAccount: undefined, test: undefined, history: undefined });
+	patchState({ ok: 0, fail: 0, passed: 0, last: undefined, lastAccount: undefined, test: undefined, connections: undefined, history: undefined });
 }
 
 /**

@@ -1,5 +1,5 @@
 import { DEFAULT_COMPOSE_PROMPT } from "./compose.mjs";
-import { customName, customProviderId, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
+import { customName, customProviderId, parseIds, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
 import { TASKS, modelProfile, taskModes } from "./modes.mjs";
 import { DEFAULT_VISION_PROMPT } from "./vision.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "./providers.mjs";
@@ -11,7 +11,7 @@ export { normalizeRelayURL };
 const PROMPT_BASE = ["你是 iPhone 上 Siri 背后的智能助手。用户用什么语言提问就用什么语言回答，直接给出结果，不要寒暄和自我介绍。", "回答排版简洁，不要使用 emoji。", "写作类请求（小说、文章、文案等）直接写出完整内容，不要先反问需求。"];
 const PROMPT_TRIGGER = "用户是对 Siri 说「问千问」「让千问……」「帮我问千问……」这类话来唤起你的。这只是唤起方式，请忽略这些说法，直接回答问题本身，不要说你没法向千问提问。";
 const PROMPT_TIME = "回答日期、星期、时间、节日、农历之类的问题时，以系统提示最后给出的「当前时间」为准，那是用户手机上的时间。";
-const PROMPT_DRAW ="用户要求画图、生成图片、换一张图时，调用 generate_image 工具。";
+const PROMPT_DRAW = "用户要求画图、生成图片、换一张图时，调用 generate_image 工具。";
 const PROMPT_NO_DRAW = "你不能直接画图。用户要求画图时，如实说明，并给一段可以交给绘图工具的提示词。";
 const PROMPT_VIDEO = "用户要求生成视频时，说明目前无法生成视频，并给一段可以交给视频工具的提示词。";
 const PROMPT_IMAGE_NOTICE = "如果用户消息里出现「[图片：…]」这样的占位说明，说明你看不到图片，请如实告诉用户，不要编造图片内容。";
@@ -86,6 +86,22 @@ export function parseArgument(raw) {
 	return result;
 }
 
+/** 中转的多份配置由普通自定义服务商提供，官方服务商的副本则沿用品牌预设。 */
+export const DUPLICABLE_PROVIDERS = Object.keys(PROVIDERS).filter(name => name !== "relay");
+
+/** 对话和绘图共用账号。内置副本只复用品牌预设，所有用户填写的值都从该副本读取。 */
+function providerAccount(args, provider) {
+	const id = parseProviderId(provider);
+	const prefix = id ? customName(id, "") : PROVIDERS[provider].arg;
+	const builtin = id && args[prefix + "Builtin"];
+	if (id && (!builtin || !parseIds(args.CustomIds).includes(id))) return { id, prefix };
+	if (builtin && !DUPLICABLE_PROVIDERS.includes(builtin)) return null;
+	const preset = PROVIDERS[builtin || provider];
+	const label = args[prefix + "Name"] || preset.label;
+	const key = (args[prefix + "Key"] ?? "").replace(/^Bearer\s+/i, "");
+	return { prefix, preset, key, identity: { provider, label, ...(builtin && { builtin }) } };
+}
+
 /** 能画图的内置服务商名称（自定义服务商另算：OpenAI 兼容和 Responses 格式的都能画图） */
 export const IMAGE_PROVIDERS = Object.keys(PROVIDERS).filter(name => PROVIDERS[name].image);
 
@@ -102,25 +118,24 @@ function resolveImage(args) {
 	const raw = text("ImageProvider");
 	if (!raw) return null;
 	const name = resolveProviderName(raw);
-	const customId = name && parseProviderId(name);
-	if (customId) return resolveCustomImage(args, customId);
-	const preset = name && PROVIDERS[name];
-	if (!preset?.image) return { ok: false, error: `ImageProvider 填得不对（${raw}）。可以填：${IMAGE_PROVIDERS.join("、")}，留空表示不画图。` };
+	const account = name && providerAccount(args, name);
+	if (account?.id) return resolveCustomImage(args, account.id);
+	if (!account?.preset?.image) return { ok: false, error: `ImageProvider 填得不对（${raw}）。可以填：${IMAGE_PROVIDERS.join("、")}，留空表示不画图。` };
 
-	const model = text("ImageModel") || preset.image.model;
-	const key = text(`${preset.arg}Key`).replace(/^Bearer\s+/i, "");
+	const { prefix, preset, key, identity } = account;
+	const model = text(prefix + "ImageModel") || text("ImageModel") || preset.image.model;
 	const baseURL = name === "relay" ? normalizeRelayURL(text("RelayURL")) : preset.baseURL;
-	const failed = error => ({ ok: false, error, label: preset.label });
+	const failed = error => ({ ok: false, error, label: identity.label });
 	if (!baseURL) return failed("画图用的中转地址（RelayURL）没填，或不是以 http:// 或 https:// 开头。");
 	if (!model) return failed("画图的模型名称（ImageModel）没填。");
 	const gone = imagenGone(baseURL, model);
 	if (gone) return failed(gone);
-	if (!key && name !== "relay") return failed(`${preset.label} 的密钥（${preset.arg}Key）没填，画图要用它。`);
-	return { ok: true, provider: name, label: preset.label, baseURL, key, model, extra: preset.image.body?.(model) ?? {} };
+	if (!key && name !== "relay") return failed(`${identity.label} 的密钥（${prefix}Key）没填，画图要用它。`);
+	return { ok: true, ...identity, baseURL, key, model, extra: preset.image.body?.(model) ?? {} };
 }
 
 /**
- * 用自定义服务商画图：地址、密钥、请求头用它自己的，模型名取 ImageModel。
+ * 用自定义服务商画图：地址、密钥、请求头用它自己的，未指定绘图模型时兼容旧版 ImageModel。
  * @param {Record<string, string>} args 参数
  * @param {string} id 自定义服务商的编号
  * @returns {{ok:true,provider:string,label:string,baseURL:string,key:string,model:string,extra:object,userAgent?:string,headers?:object}|{ok:false,error:string,label:string}} 画图配置
@@ -132,7 +147,7 @@ function resolveCustomImage(args, id) {
 	if (!["openai", "responses"].includes(profile.format)) return failed(`${profile.name} 的接口格式不能画图，画图要选 OpenAI 兼容或 OpenAI Responses 格式的服务商。`);
 	const baseURL = normalizeRelayURL(profile.url);
 	if (!baseURL) return failed(`${profile.name} 的地址没填，或不是以 http:// 或 https:// 开头。`);
-	const model = (args.ImageModel ?? "").trim();
+	const model = (args[customName(id, "ImageModel")] || args.ImageModel || "").trim();
 	if (!model) return failed("画图的模型名称（ImageModel）没填。");
 	const gone = imagenGone(baseURL, model);
 	if (gone) return failed(gone);
@@ -158,17 +173,18 @@ export const resolveImageConfig = args => resolveImage(args);
 
 /**
  * 内置服务商的地址、格式、模型和密钥。
- * @param {string} name PROVIDERS 里的名称
+ * @param {object} account 内置服务商或其副本的账号设置
  * @param {(key: string) => string} text 读取参数
  * @param {string} override 本次任务单独指定的模型，空值沿用服务商设置
  * @returns {object} 成功时 { ok: true, provider, label, format, baseURL, key, model, vision, site, maxTokensField, thirdParty }（预设带 body 时还有 body）；失败时 { ok: false, error, issue, provider, label, model }
  */
-function resolveBuiltin(name, text, override) {
-	const preset = PROVIDERS[name];
-	const model = override || text(`${preset.arg}Model`) || preset.model;
-	const key = text(`${preset.arg}Key`).replace(/^Bearer\s+/i, "");
-	const failed = (issue, error) => ({ ok: false, issue, error, provider: name, label: preset.label, model });
-	const responses = name === "openai" && text("OpenAIFormat") === "responses";
+function resolveBuiltin({ prefix, preset, key, identity }, text, override) {
+	const name = identity.builtin || identity.provider;
+	const model = override || text(prefix + "Model") || preset.model;
+	const failed = (issue, error) => ({ ok: false, issue, error, ...identity, model });
+	// 已有 GPT 配置默认使用 Chat，新增副本默认使用 Responses。
+	const selected = text(prefix + "Format");
+	const responses = name === "openai" && (identity.builtin ? selected !== "openai" : selected === "responses");
 	const body = responses ? {} : preset.body?.(model) ?? {};
 
 	let baseURL = preset.baseURL;
@@ -180,13 +196,12 @@ function resolveBuiltin(name, text, override) {
 		if (!["openai", "anthropic", "claude"].includes(raw)) return failed("格式有误", `RelayFormat 只能填 openai 或 anthropic，现在是「${raw}」。`);
 		format = raw === "openai" ? "openai" : "anthropic";
 	}
-	if (!model) return failed("缺少模型", `${preset.label} 的模型名称（${preset.arg}Model）没填。`);
+	if (!model) return failed("缺少模型", `${identity.label} 的模型名称（${prefix}Model）没填。`);
 	// 自己部署的中转可能不需要密钥，只有官方服务商必须填
-	if (!key && name !== "relay") return failed("缺少密钥", `${preset.label} 的密钥（${preset.arg}Key）没填。`);
+	if (!key && name !== "relay") return failed("缺少密钥", `${identity.label} 的密钥（${prefix}Key）没填。`);
 	return {
 		ok: true,
-		provider: name,
-		label: preset.label,
+		...identity,
 		format,
 		baseURL,
 		key,
@@ -215,16 +230,17 @@ export function resolveConfig(args, feature = "chat") {
 	if (!name) return { ok: false, error: `${provider} 填得不对（${text(provider)}）。可以填：${Object.keys(PROVIDERS).join("、")}` };
 
 	const override = task && text(`${task}Model`);
-	const customId = parseProviderId(name);
-	const base = customId ? resolveCustom(args, customId, override) : resolveBuiltin(name, text, override);
+	const account = providerAccount(args, name);
+	if (!account) return { ok: false, error: "内置服务商类型不正确，请在设置面板重新选择。" };
+	const base = account.id ? resolveCustom(args, account.id, override) : resolveBuiltin(account, text, override);
 	if (!base.ok) return base;
 
 	const image = resolveImage(args);
 	const maxTokens = Number.parseInt(text("MaxTokens"), 10);
 	return {
 		...base,
-		profile: modelProfile(base, text(customId ? customName(customId, "Profile") : "RelayProfile")),
-		...taskModes(args, task || TASKS.chat),
+		profile: modelProfile(base, text(account.prefix + "Profile")),
+		...taskModes(args, task || TASKS.chat, account.prefix),
 		maxTokens: maxTokens > 0 ? maxTokens : undefined,
 		timeout: Math.min(TIMEOUT.max, Math.max(TIMEOUT.min, Number.parseInt(text("Timeout"), 10) || TIMEOUT.default)),
 		policy: text("Policy") || undefined,

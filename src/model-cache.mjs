@@ -35,13 +35,19 @@ export function validModelId(id) {
 	return typeof id === "string" && /^[^\s\u0000-\u001f\u007f]{1,200}$/.test(id) && !Object.hasOwn(Object.prototype, id) && id !== "prototype";
 }
 
+// 只接受正的毫秒时间戳，年份不超过四位，避免将毫秒误作秒再次换算。
+export const validCreated = time => Number.isSafeInteger(time) && time > 0 && time < Date.UTC(10000, 0, 1);
+
 function validLevels(values, allowed) {
 	return values === undefined || (Array.isArray(values) && values.every(value => allowed.includes(value)));
 }
 
 function validCapabilities(item) {
 	if (!item || typeof item !== "object" || Array.isArray(item)) return false;
-	if (item.thinking !== undefined && typeof item.thinking !== "boolean") return false;
+	if (item.created !== undefined && !validCreated(item.created)) return false;
+	for (const key of ["thinking", "vision", "tools", "image"]) {
+		if (item[key] !== undefined && typeof item[key] !== "boolean") return false;
+	}
 	if (item.adaptive !== undefined && item.adaptive !== false) return false;
 	return validLevels(item.effort, EFFORTS) && validLevels(item.speed, SPEEDS) &&
 		validLevels(item.unsupportedEffort, EFFORTS) && validLevels(item.unsupportedSpeed, SPEEDS);

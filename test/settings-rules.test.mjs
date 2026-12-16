@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ARGUMENTS } from "../src/arguments.mjs";
 import { TIMEOUT } from "../src/config.mjs";
+import { TEMPLATES } from "../src/custom.mjs";
+import { PROVIDERS } from "../src/providers.mjs";
 import { SETTING_NAMES, normalizeValues } from "../src/settings-rules.mjs";
 
 /** 校验单独一项，返回 { value } 或 { error } */
@@ -10,9 +12,10 @@ function check(name, raw) {
 	return errors.length ? { error: errors[0].error } : { value: values[name] };
 }
 
-test("固定规则覆盖模块参数以及面板独有的服务商编号清单和任务模型", () => {
+test("固定规则覆盖模块参数及面板独有的服务商和任务设置", () => {
 	const modes = ["OpenAIFormat", "RelayProfile", "ReasoningEffort", "Speed", "ChatEffort", "ChatSpeed", "VisionEffort", "VisionSpeed", "ComposeEffort", "ComposeSpeed"];
-	assert.deepEqual([...SETTING_NAMES].sort(), [...ARGUMENTS.map(item => item.name), "CustomIds", "ComposeProvider", "VisionProvider", "ComposeModel", "VisionModel", ...modes].sort());
+	const providers = Object.values(PROVIDERS).flatMap(({ arg, image }) => [arg + "Name", arg + "Effort", arg + "Speed", ...(image ? [arg + "ImageModel"] : [])]);
+	assert.deepEqual([...SETTING_NAMES].sort(), [...ARGUMENTS.map(item => item.name), "CustomIds", "ComposeProvider", "VisionProvider", "ComposeModel", "VisionModel", ...modes, ...providers].sort());
 	for (const field of [...modes, "Custom_abc_Profile"]) {
 		assert.ok(check(field, "invalid").error);
 		assert.deepEqual(check(field, ""), { value: "" });
@@ -26,6 +29,33 @@ test("固定规则覆盖模块参数以及面板独有的服务商编号清单�
 		assert.deepEqual(check(`${task}Model`, "  "), { value: "" });
 		assert.match(check(`${task}Model`, "invalid model").error, /空格/);
 	}
+});
+
+test("自定义服务商模板只接受已定义的模板编号或空字符串", () => {
+	const name = "Custom_abc_Template";
+	for (const value of ["", ...TEMPLATES.map(item => item.id)]) assert.deepEqual(check(name, value), { value });
+	for (const value of ["OpenRouter", " openrouter ", "unknown", "__proto__", "custom:abc", 1, ["groq"], null]) assert.ok(check(name, value).error);
+});
+
+test("服务商名称、思考、速度、绘图模型和内置副本品牌按原有规则校验", () => {
+	for (const prefix of ["OpenAI", "Relay", "Custom_abc_"]) {
+		for (const [field, value] of [["Name", "工作账号"], ["Effort", "high"], ["Speed", "fast"], ["ImageModel", "image-1"]]) {
+			assert.deepEqual(check(prefix + field, " " + value + " "), { value });
+			assert.deepEqual(check(prefix + field, ""), { value: "" });
+		}
+		for (const field of ["Effort", "Speed"]) {
+			assert.deepEqual(check(prefix + field, "original"), { value: "original" });
+			assert.ok(check(prefix + field, "invalid").error);
+		}
+		assert.ok(check(prefix + "Name", "a\nb").error);
+		assert.ok(check(prefix + "Name", "a".repeat(31)).error);
+		assert.ok(check(prefix + "ImageModel", "invalid model").error);
+	}
+	for (const name of ["ClaudeImageModel", "DeepSeekImageModel"]) assert.ok(check(name, "image").error);
+	for (const value of ["openai", "grok", "gemini", "deepseek", "claude", ""]) {
+		assert.deepEqual(check("Custom_abc_Builtin", value.toUpperCase()), { value });
+	}
+	for (const value of ["relay", "custom:abc", "__proto__", "unknown"]) assert.ok(check("Custom_abc_Builtin", value).error);
 });
 
 test("Provider：别名和大小写规范成内置名称；不认识的报错；空值保留", () => {

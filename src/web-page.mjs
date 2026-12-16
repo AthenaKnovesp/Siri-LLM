@@ -1,5 +1,6 @@
 import { APP } from "./platform.mjs";
 import { client } from "./web-client.mjs";
+import { ICONS } from "./web-icons.mjs";
 import { STYLE } from "./web-style.mjs";
 
 const TITLE = "Siri 大模型";
@@ -78,7 +79,7 @@ ${LOGO}
 	});
 
 /**
- * 设置面板本体。页面里只有一个空的容器和一段脚本，界面由脚本生成（见 web-client.mjs）。
+ * 设置面板本体。内联图标供网页端程序引用，界面由脚本生成（见 web-client.mjs）。
  * @param {{token:string,nonce:string}} options token 是访问令牌（只能是十六进制，页面脚本用它调用接口）；nonce 是本次响应的随机数；页面还会拿到运行在哪个代理工具里
  * @returns {string} 网页
  */
@@ -86,7 +87,7 @@ export function renderPanelPage({ token, nonce }) {
 	if (!/^[0-9a-f]+$/.test(token)) throw new Error("令牌格式不对");
 	return shell({
 		nonce,
-		body: '<div id="app"></div>\n<div id="layer"></div>',
+		body: ICONS + '<div id="app"></div>\n<div id="layer"></div>',
 		script: `<script nonce="${nonce}">(${client.toString()})(${JSON.stringify({ token, app: APP })});</script>`,
 	});
 }

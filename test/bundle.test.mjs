@@ -225,10 +225,10 @@ test("设置面板（打包后）：入口直接跳到面板页；页面脚本�
 		return { status: done.response.status, json: async () => JSON.parse(done.response.body) };
 	};
 	const panel = await openPanel({ args, runner: env => runPage(script, env), transport });
-	assert.deepEqual(panel.tabNames(), ["概览", "模型", "提示词", "接管", "设置"]);
-	assert.deepEqual(panel.titles(), ["数据", "接管状态", "最近请求"]);
+	assert.deepEqual(panel.tabNames(), ["概览", "模型", "提示词", "设置"]);
+	assert.deepEqual(panel.titles(), ["任务模型", "统计数据", "最近请求"]);
 	assert.ok(panel.calls.every(call => call.headers["X-Siri-Token"] === token), "页面脚本用的是入口跳转地址里的令牌");
-	assert.equal(panel.input("对话模型", "密钥").attrs.placeholder, "已填写 bund…-key");
+	assert.equal(panel.input("模型供应商", "密钥").attrs.placeholder, "已填写 bund…-key");
 
 	panel.button("选择").click();
 	await panel.settle();
@@ -238,11 +238,11 @@ test("设置面板（打包后）：入口直接跳到面板页；页面脚本�
 		.findAll(element => element.hasClass("pick") && element.textContent === "bundle-model-b")[0]
 		.click();
 	await panel.settle();
-	assert.match(panel.section("思考与速度").textContent, /bundle-model-b/);
+	assert.equal(panel.input("模型供应商", "模型").value, "bundle-model-b");
 	assert.equal(up.requests.length, 1, "切换模型的能力预览复用已获取的目录");
-	panel.button("发送测试").click();
+	panel.cardButton("模型供应商", "测试连接").click();
 	await panel.settle();
-	assert.equal(panel.section("测试连接").querySelector(".reply").textContent, "打包后的测试回答");
+	assert.equal(panel.section("模型供应商").querySelector(".reply").textContent, "打包后的测试回答");
 	assert.equal(up.requests.find(request => request.url.endsWith("/chat/completions")).body.model, "bundle-model-b", "测试用的是还没保存的草稿");
 	assert.equal(surge.store.has("SiriLLMSettings"), false);
 
@@ -250,7 +250,7 @@ test("设置面板（打包后）：入口直接跳到面板页；页面脚本�
 	await panel.settle();
 	assert.equal(panel.toast().textContent, "已保存");
 	assert.deepEqual(JSON.parse(surge.store.get("SiriLLMSettings")), { RelayModel: "bundle-model-b" });
-	assert.equal(panel.app.querySelector(".sub").textContent, "中转 · bundle-model-b");
+	assert.equal(panel.hero().querySelector(".big").textContent, "bundle-model-b");
 	assert.equal(panel.value("关于", "版本"), version, "打包时把 package.json 里的版本号放进了面板");
 	assert.deepEqual(panel.titles(), ["通用", "维护", "关于"]);
 	assert.equal(panel.app.findAll(element => element.hasClass("slot")).length, 3, "设置页没有空白卡片");

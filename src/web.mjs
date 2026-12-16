@@ -70,7 +70,7 @@ async function api(request, action) {
 	try {
 		return json(200, await handleApi(action, request.body));
 	} catch (error) {
-		if (error instanceof ApiError) return json(error.status, { ok: false, error: error.message });
+		if (error instanceof ApiError) return json(error.status, error.toJSON());
 		throw error;
 	}
 }

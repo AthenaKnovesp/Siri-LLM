@@ -17,7 +17,8 @@ export const modelFamily = cfg => cfg.model.split("/").pop().toLowerCase();
 export function modelProfile(cfg, manual) {
 	if (cfg.format === "anthropic") return "claude";
 	if (cfg.format !== "openai") return "openai";
-	if (PROFILES.includes(cfg.provider)) return cfg.provider;
+	const brand = cfg.builtin || cfg.provider;
+	if (PROFILES.includes(brand)) return brand;
 	if (PROFILES.includes(manual)) return manual;
 	const name = modelFamily(cfg);
 	if (name.startsWith("deepseek")) return "deepseek";
@@ -26,9 +27,10 @@ export function modelProfile(cfg, manual) {
 	return "openai";
 }
 
-export function taskModes(args, task) {
+export function taskModes(args, task, prefix) {
 	const pick = (local, global, allowed) => {
-		const value = args[task + local] || args[global];
+		// 旧配置没有服务商档位，继续按任务和全局设置分别取值。
+		const value = args[prefix + local] || args[task + local] || args[global];
 		return allowed.includes(value) ? value : undefined; // original 不继承，也不覆盖已有 JSON
 	};
 	return { effort: pick("Effort", "ReasoningEffort", EFFORTS), speed: pick("Speed", "Speed", SPEEDS) };

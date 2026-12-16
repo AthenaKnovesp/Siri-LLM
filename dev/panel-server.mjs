@@ -4,7 +4,7 @@
  *   npm run dev          然后打开 http://localhost:5191/
  *
  * 做法：把浏览器的请求交给真正的 src/web.mjs 脚本处理（假的 Surge 全局环境来自 test/），
- * 模型、画图、模型列表、余额这些服务商接口由一个本地的假服务代答，所以点「测试」「画一张试试」都有结果。
+ * 模型、画图、模型列表、余额这些服务商接口由一个本地的假服务代答，所以可在本机测试连接、选择模型和预览绘图结果。
  * 数据只存在内存里，重启就清空。改了样式，刷新页面就能看到，不用重启。
  */
 import { statSync } from "node:fs";
@@ -14,6 +14,7 @@ import { surge } from "../test/surge-global.mjs";
 import { parseArgument, resolveConfig } from "../src/config.mjs";
 import { configId } from "../src/llm.mjs";
 import { ENTRY_PATH, OAUTH_HOST } from "../src/constants.mjs";
+import { PROVIDERS } from "../src/providers.mjs";
 import { recordPass, recordRequest, recordTest } from "../src/state.mjs";
 import { run } from "../src/web.mjs";
 import { argString, startUpstream } from "../test/helpers.mjs";
@@ -57,22 +58,88 @@ const json = (res, body, status = 200) => {
 	res.end(JSON.stringify(body));
 };
 
+// 仅用于演示筛选和能力图标，型号、时间、能力均为模拟数据。
+const think = ["low", "medium", "high"];
+const fast = ["standard", "fast"];
+const chat = (id, { vision = true, tools = true, effort = [], speed = [], created } = {}) => ({
+	id, created, capabilities: { vision, tools, thinking: effort.length > 0, effort, speed },
+});
+const image = id => ({ id, output_modalities: ["image"] });
+const catalogs = {
+	relay: [
+		chat("fake-chat-1", { speed: fast, created: 1740787200 }),
+		chat("fake-chat-2", { effort: think, speed: fast, created: 1746057600 }),
+		chat("fake-reasoner", { vision: false, effort: think }),
+		chat("fake-vision-1", { tools: false }),
+		chat("fake-vision-2"),
+		image("fake-image-1"), image("fake-image-2"),
+	],
+	openai: [
+		chat(PROVIDERS.openai.model, { effort: ["none", ...think], speed: fast }),
+		chat("gpt-6.2-sol", { effort: [...think, "xhigh"], speed: fast }),
+		chat("gpt-5.1-mini", { vision: false, effort: think, created: 1761955200 }),
+		chat("gpt-5.2-mini", { effort: think, speed: fast, created: 1764547200 }),
+		chat("gpt-5-nano", { vision: false }),
+		chat("gpt-4.1"), chat("gpt-4.1-mini"),
+		image("gpt-image-1"), image(PROVIDERS.openai.image.model),
+	],
+	claude: [
+		chat(PROVIDERS.claude.model, { effort: think }),
+		chat("claude-sonnet-4-5", { created: 1759276800 }),
+		chat("claude-sonnet-4-6", { effort: think, created: 1772323200 }),
+		chat("claude-opus-4-6", { effort: [...think, "max"], speed: fast }),
+		chat("claude-haiku-4-5"),
+	],
+	gemini: [
+		chat(PROVIDERS.gemini.model, { effort: think }),
+		chat("gemini-2.5-flash-lite"), chat("gemini-2.5-pro", { effort: think }),
+		chat("gemini-3.1-pro", { effort: think }), image(PROVIDERS.gemini.image.model),
+	],
+	grok: [
+		chat(PROVIDERS.grok.model, { effort: think }), chat("grok-4.5", { effort: think }),
+		chat("grok-3-mini", { vision: false }), image(PROVIDERS.grok.image.model),
+	],
+	deepseek: [
+		chat(PROVIDERS.deepseek.model, { effort: ["none", "low", "high"] }),
+		chat("deepseek-v4-pro", { vision: false, effort: ["none", "high", "max"] }),
+		chat("deepseek-chat", { vision: false }), chat("deepseek-reasoner", { vision: false, tools: false, effort: ["high"] }),
+	],
+};
+
+// 与 capability.mjs 的内置写作和识图样本配套，按请求内容匹配，切换任务供应商后也能检测。
+function sampleReply(messages) {
+	const content = messages.at(-1).content;
+	const text = Array.isArray(content) ? content.find(part => part.text)?.text : content;
+	if (text === "写一句周末问候。") return "祝你周末愉快！\n@@@\n更简短\n更正式\n更活泼";
+	if (text === "只回答图片的主要颜色。" && Array.isArray(content) && content.some(part => part.image_url || part.type === "image")) return "红色";
+}
+
 /** 假的服务商：对话、画图、模型列表、余额 */
 const provider = await startUpstream(async (req, res) => {
 	await sleep(Number(process.env.DELAY) || 700);
-	const path = req.url.split("?")[0];
+	const { pathname: path, searchParams } = new URL(req.url, provider.url);
+	if (path.endsWith("/models")) return json(res, { data: catalogs[searchParams.get("provider") || "relay"] });
 	if (path.endsWith("/chat/completions")) {
 		const system = req.body.messages.find(message => message.role === "system")?.content ?? "";
 		const user = req.body.messages.filter(message => message.role === "user").at(-1)?.content ?? "";
-		return json(res, { choices: [{ message: { content: `这是模拟模型的回答。\n你问的是：${user}\n系统提示词一共 ${system.length} 个字。` } }] });
+		const content = sampleReply(req.body.messages) ?? `这是模拟模型的回答。\n你问的是：${user}\n系统提示词一共 ${system.length} 个字。`;
+		return json(res, { choices: [{ message: { content } }] });
 	}
 	if (path.endsWith("/images/generations")) return json(res, { data: [{ b64_json: gradientPng(320, 200).toString("base64") }] });
-	if (path.endsWith("/models")) return json(res, { data: ["fake-chat-1", "fake-chat-2", "fake-reasoner", "fake-image-1", "fake-image-2"].map(id => ({ id })) });
+	if (path.endsWith("/responses")) return json(res, { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: sampleReply(req.body.input) ?? "这是模拟模型的回答。" }] }] });
+	if (path.endsWith("/messages")) return json(res, { content: [{ type: "text", text: sampleReply(req.body.messages) ?? "这是模拟模型的回答。" }] });
+	if (path.endsWith(":generateContent")) return json(res, { candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: gradientPng(320, 200).toString("base64") } }] } }] });
 	if (path === "/user/balance") return json(res, { is_available: true, balance_infos: [{ currency: "CNY", total_balance: "88.80" }] });
 	json(res, { error: { message: `假服务没有 ${path}` } }, 404);
 });
-// 官方的 DeepSeek 地址指到假服务，这样选 DeepSeek 时也能看到余额
-surge.route = url => url.replace("https://api.deepseek.com", provider.url);
+// 仅将官方地址改写到本机模拟服务，其他外网地址仍由测试环境拦截。
+const official = Object.entries(PROVIDERS).filter(([, item]) => item.baseURL);
+const origins = new Map(official.map(([id, item]) => [new URL(item.baseURL).origin, id]));
+surge.route = url => {
+	const { origin, pathname } = new URL(url);
+	const id = origins.get(origin);
+	return id ? `${provider.url}${pathname}?provider=${id}` : url;
+};
 
 /** 模块参数：相当于用户在 Surge 里填的。选「中转」就是本地假服务 */
 const ARGUMENT = argString({
@@ -80,31 +147,37 @@ const ARGUMENT = argString({
 	RelayURL: `${provider.url}/v1`,
 	RelayKey: "sk-dev-1234567890abcdef",
 	RelayModel: "fake-chat-1",
-	DeepSeekKey: "sk-ds-1234567890abcdef",
-	ImageProvider: "relay",
-	ImageModel: "fake-image-1",
+	...Object.fromEntries(official.map(([id, item]) => [item.arg + "Key", `sk-demo-${id}-1234567890abcdef`])),
+	ComposeProvider: "claude",
+	VisionProvider: "gemini",
+	ImageProvider: "grok",
 	LogLevel: "INFO",
 });
 
 /**
- * 预先放几条请求记录和一次测试结果，这样一打开就能看到「数据」「最近请求」长什么样。
+ * 预置各任务的请求和连接测试记录。
  * 记录的时间是现在往前推的，所以先把 Date.now 临时改一下再还原。
  */
 const realNow = Date.now;
-const cfg = resolveConfig(parseArgument(ARGUMENT));
-const base = { provider: cfg.provider, label: cfg.label, model: cfg.model, kind: "text", configId: configId(cfg) };
+const args = parseArgument(ARGUMENT);
+const cfg = resolveConfig(args);
+const sample = cfg => ({ provider: cfg.provider, label: cfg.label, model: cfg.model, kind: "text", configId: configId(cfg) });
+const base = sample(cfg);
 const ago = (minutes, write) => {
 	Date.now = () => realNow() - minutes * 60_000;
 	write();
 };
 ago(95, () => recordRequest({ ...base, feature: "chat", ok: true, ms: 2300, chars: 168 }));
-ago(80, () => recordRequest({ ...base, feature: "compose", ok: true, ms: 3100, chars: 312 }));
-ago(60, () => recordRequest({ ...base, feature: "vision", ok: true, ms: 4200, chars: 96 }));
-ago(45, () => recordRequest({ ...base, feature: "chat", kind: "image", ok: true, ms: 8600, chars: 0 }));
+ago(80, () => recordRequest({ ...sample(resolveConfig(args, "compose")), feature: "compose", ok: true, ms: 3100, chars: 312 }));
+ago(60, () => recordRequest({ ...sample(resolveConfig(args, "vision")), feature: "vision", ok: true, ms: 4200, chars: 96 }));
+ago(45, () => recordRequest({ provider: cfg.image.provider, label: cfg.image.label, model: cfg.image.model, feature: "chat", kind: "image", ok: true, ms: 8600, chars: 0 }));
 ago(30, () => recordRequest({ ...base, feature: "vision", ok: false, ms: 1100, chars: 0, error: "上游返回 429：请求太频繁，请稍后再试" }));
 ago(20, () => recordPass("vision"));
 ago(5, () => recordRequest({ ...base, feature: "chat", ok: true, ms: 1800, chars: 54 }));
-ago(2, () => recordTest({ ...base, ok: true, ms: 1200 }));
+for (const Provider of [args.ComposeProvider, args.VisionProvider, args.ImageProvider, args.Provider]) {
+	const account = resolveConfig({ ...args, Provider });
+	ago(2, () => recordTest({ ...sample(account), connectionId: configId(account, { connectionOnly: true }), ok: true, ms: 1200 }));
+}
 Date.now = realNow;
 
 /** Surge 一次只会给脚本一个请求；这里排队处理，避免共用的全局变量串台 */

@@ -42,6 +42,17 @@ test("recordTest：只存结果的几项，多余的字段（比如模型的回�
 	assert.equal(state.test.error.length, 200);
 });
 
+test("通过记录只保留每个供应商的最近连接指纹，最多 26 份", () => {
+	surge.reset();
+	for (let n = 100; n < 130; n++) recordTest({ ok: true, provider: "custom:" + n, connectionId: n.toString(16), ms: 1 });
+	recordTest({ ok: true, provider: "custom:117", connectionId: "abcd", ms: 1 });
+	const { connections } = readState();
+	assert.equal(connections.length, 26);
+	assert.deepEqual(connections[0], { provider: "custom:117", id: "abcd" });
+	assert.equal(connections.at(-1).provider, "custom:104");
+	assert.equal(connections.filter(entry => entry.provider === "custom:117").length, 1);
+});
+
 test("resetStats：清掉累计次数、最近一次请求和测试结果；余额缓存和已生成的图片不动", () => {
 	surge.reset();
 	recordRequest({ ok: true, kind: "text", ms: 10, chars: 5 });
@@ -51,6 +62,7 @@ test("resetStats：清掉累计次数、最近一次请求和测试结果；余�
 	resetStats();
 	const state = readState();
 	assert.deepEqual([state.ok, state.fail, state.last, state.test], [0, 0, undefined, undefined]);
+	assert.equal(state.connections, undefined);
 	assert.equal(state.balance.text, "¥1.00");
 	assert.deepEqual(state.images, [{ id: ID, n: 1 }]);
 	resetStats();

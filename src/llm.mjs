@@ -247,9 +247,12 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 }
 
 /** 用实际对话接口、请求头和参数区分配置。排除本次问题和动态时间，面板和 Siri 共用。 */
-export function configId(cfg) {
-	const request = buildRequest(cfg, cfg.system, []);
-	return fingerprint(JSON.stringify([cfg.provider, cfg.model, cfg.key, cfg.format, cfg.policy, cfg.timeout, request]));
+export function configId(cfg, { connectionOnly = false } = {}) {
+	// 分配任务只核对连接本身。提示词（含启用绘图时的默认提示词）改变不影响连接资格。
+	const request = buildRequest(cfg, connectionOnly ? "" : cfg.system, []);
+	const parts = [cfg.provider, cfg.model, cfg.key, cfg.format, cfg.policy, cfg.timeout, request];
+	if (connectionOnly) parts.push(cfg.profile, cfg.effort, cfg.speed);
+	return fingerprint(JSON.stringify(parts));
 }
 
 /** 只传递可识别的参数名，其他上游字段不带入错误对象。 */

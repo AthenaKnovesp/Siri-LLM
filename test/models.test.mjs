@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
+import { resolveConfig } from "../src/config.mjs";
 import { UpstreamError, apiRoot, authHeaders } from "../src/llm.mjs";
 import { buildModelsRequest, isChatModel, listModels, parseModels } from "../src/models.mjs";
 import { reply, startUpstream } from "./helpers.mjs";
@@ -45,6 +46,14 @@ test("parseModels：OpenAI / Claude 的 { data: [{ id }] }、{ models: [...] }�
 	assert.deepEqual(parseModels(200, JSON.stringify({ models: [{ name: "m2" }, { name: "m1" }] })), ["m1", "m2"]);
 	assert.deepEqual(parseModels(200, JSON.stringify([{ id: "b" }, "a"])), ["a", "b"]);
 	assert.deepEqual(parseModels(200, JSON.stringify({ data: ["z", "y"] })), ["y", "z"]);
+});
+
+test("Gemini 的独立配置沿用原生模型目录，使用该配置的密钥", () => {
+	const cfg = resolveConfig({ Provider: "custom:alt", GeminiKey: "main", CustomIds: "alt", Custom_alt_Builtin: "gemini", Custom_alt_Key: "alt-key" });
+	const { url, headers } = buildModelsRequest(cfg);
+	assert.match(url, /\/models\?pageSize=/);
+	assert.equal(headers["x-goog-api-key"], "alt-key");
+	assert.equal(headers.Authorization, undefined);
 });
 
 test("parseModels：去重、排序、去掉 Gemini 的 models/ 前缀、最多 500 个", () => {

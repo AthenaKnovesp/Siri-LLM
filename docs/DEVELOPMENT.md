@@ -8,7 +8,7 @@ npm run build                    # 打包脚本并生成四个工具的配置
 npm run dev                      # 在电脑上预览设置面板
 ```
 
-`npm run dev` 之后打开 <http://localhost:5191/>（需要 Node 22.2 以上）。它把浏览器的请求交给真正的 `src/web.mjs`，模型、画图、模型列表、余额由一个本地的假服务代答，所以「测试」「选择」「画一张试试」都有结果；数据只存在内存里。看手机上的效果，把浏览器窗口调成手机宽度即可。改了 `src/web-style.mjs` 里的样式，刷新页面就能看到，不用重启（改 `src/web-client.mjs` 要重启）。
+`npm run dev` 之后打开 <http://localhost:5191/>（需要 Node 22.2 以上）。它把浏览器的请求交给真正的 `src/web.mjs`，模型、画图、模型列表、余额由一个本地的假服务代答，所以「测试连接」「选择」「一键测试」都有结果；数据只存在内存里。看手机上的效果，把浏览器窗口调成手机宽度即可。改了 `src/web-style.mjs` 里的样式，刷新页面就能看到，不用重启（改 `src/web-client.mjs` 要重启）。
 
 对照真实抓包样本（前三个指向抓到的 SSE 响应文件，视觉智能的是整段 HAR；没设置时对应的测试会跳过）：
 
@@ -35,11 +35,13 @@ src/web.mjs          设置面板脚本：路由、入口跳转、令牌和跨�
 src/web-api.mjs      设置面板的后端接口（状态、保存、测试、模型列表、画图测试、余额……）
 src/web-auth.mjs     设置面板的访问令牌
 src/web-page.mjs     设置面板的页面外壳、响应头（内容安全策略）、提示页
+src/web-icons.mjs    设置面板内嵌的图标和供应商品牌标志
 src/web-client.mjs   设置面板的网页端程序（在手机浏览器里运行；页面直接用它的源码）
 src/web-style.mjs    设置面板的样式（纯色卡片、浅色和深色、手机底部标签栏 / 宽屏侧栏）
 src/settings.mjs     面板里保存的设置，和模块参数合并
 src/settings-rules.mjs  面板提交的值的校验规则（每个模块参数一条）
 src/models.mjs       获取模型列表并校验服务商声明的能力
+src/model-family.mjs 按系列、型号和发布日期筛选每系最新模型
 src/model-cache.mjs  分账号存储模型目录与参数验证记录
 src/modes.mjs        任务继承、模型规格、最终参数和协议限制
 src/mode-view.mjs    面板的档位选项、参数预览和冲突提示
@@ -92,14 +94,18 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 
 ## 模型能力与缓存
 
-- 面板通过 `ReasoningEffort`、`Speed` 设置全局值。`Chat`、`Compose`、`Vision` 加上 `Effort` 或 `Speed` 表示任务覆盖，空值继承，`original` 跳过全局设置。内置 GPT 的 `OpenAIFormat` 支持 `openai`、`responses`。中转和自定义服务商使用 `RelayProfile`、`Custom_<编号>_Profile` 指定模型规格，留空自动识别。
+- `Provider`、`ComposeProvider`、`VisionProvider`、`ImageProvider` 保存任务分配。编辑对象仅在前端记录，获取模型和测试时临时传入相应的配置。保存时发生档位冲突，接口返回 `providerId` 和可选的 `task`，用于定位错误。
+- 内置服务使用品牌参数前缀。新增配置使用 `Custom_<编号>_` 前缀，`Builtin` 指向官方预设，留空表示自定义地址。配置的 `Name`、`Model`、`Key`、`Effort`、`Speed` 和支持绘图时的 `ImageModel` 相互独立。新增 GPT 默认用 Responses，原有 GPT 未指定接口时用 Chat Completions。中转和自定义服务商可用 `RelayProfile`、`Custom_<编号>_Profile` 指定模型规格。
+- 思考与速度分别优先使用供应商档位。空值兼容旧版任务档位和全局 `ReasoningEffort`、`Speed`，`original` 跳过旧档位。旧版写作和识图模型保留到用户重新分配该任务或主动清除。重新分配绘图前将旧 `ImageModel` 迁移到原配置。
+- `state` 和 `model-capabilities` 的 `testedProviders` 列出当前配置中通过连接测试的供应商 ID。后者按草稿核对，可用 `editingProvider` 指定正在编辑的配置。每份配置的连接指纹只保存在本机，不含提示词或配置名称，清除统计时一并删除。
 - `models` 仍返回 `models` 和 `hidden`，补充 `cache` 及可选 `warning`。`model-capabilities` 接受草稿 `values` 和任务 `target`（`chat`、`compose`、`vision`），返回档位来源、预览和冲突。两者共享目录，`force: true` 手动刷新。能力接口还可用 `cacheOnly: true` 只读本机，不可与强制刷新同时启用。`state.modes` 给出已保存配置的三项预览。
 - 目录按服务商、地址、协议、凭据和请求头的摘要隔离。索引 `SiriLLMModelIndex` 管理独立的 `SiriLLMModels_*` 记录，最多 26 个来源，合计 90 万字符。每份目录最多 500 个模型。`SiriLLMModelChecks` 最多保存 100 条实测组合，另区分模型、规格、是否携带工具、思考和速度。缓存不按时间过期。`clear-model-cache` 删除目录和验证记录，保留设置、会话、余额及请求统计。
+- 设置页的「一键清除」调用 `clear-all`，合并执行 `clear-conversations`、`clear-stats` 和 `clear-model-cache` 对应的清理操作，返回更新后的面板状态。保留设置、余额和已生成的图片。
 - 连接测试、能力检测和请求历史的 `metrics.mode` 中，`selectedEffort/selectedSpeed` 表示面板指定值，`effort/speed` 表示最终请求，`reportedEffort/reportedSpeed` 为上游回报。只记录可识别的档位和非负整数 `reasoningTokens`。缺少回执时不推断档位，`accepted` 只说明参数组合是否被明确拒绝或返回了有效回答。
 
 ## 诊断和性能验证
 
-- `test` 不传 `capability` 时执行普通连接测试。传入 `tools`、`context`、`compose` 或 `vision` 时只运行对应样例，结果不覆盖连接测试。列模型的 `models.target` 增加 `compose`、`vision`。
+- `test` 不传 `capability` 时执行普通连接测试。传入 `tools`、`context`、`compose` 或 `vision` 时只运行对应样例，结果不覆盖连接测试。「一键测试」按页面顺序执行 `tools`、`context`、`draw`、`compose`、`vision`，跳过关闭的任务。仅在对话接管开启且已分配绘图模型时调用 `draw`。点击预览直接读取本次返回的图片。
 - `history[].metrics` 包括实际 HTTP 次数 `calls` 和按需记录的 `modelMs`、`imageMs`、`downloadMs`、`localMs`。总耗时从进入请求脚本算到组装完响应，含读取和保存前文，不含统计写入和交付给宿主的时间。模型阶段包含构造请求、等待、重发和解析。本地阶段是其余耗时。
 - `performance` 按功能、服务商、模型及发送的思考和速度档位分组。绘图仅按图片模型统计。`samples` 是成功计时样本数，`counted` 是有实际调用数的记录数。`balanceInfo` 提供缓存状态、是否刷新失败、毫秒时间戳和展示时间，原有 `balance` 仍为金额文本或 null。
 - 部分中转在 `stream:false` 时仍返回 SSE。解析器按工具序号合并 Chat、Responses、Claude 分片，收到完成事件中的完整副本时避免重复执行。损坏的工具参数会报错。脚本仍在完整响应到达后一次性交给 Siri。

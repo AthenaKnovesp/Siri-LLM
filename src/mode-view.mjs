@@ -65,6 +65,8 @@ export function modeView(cfg, target, catalog = cfg.ok ? cachedCatalog(cfg) : un
 	const model = cfg.model;
 	const tools = target === "tools" || (target === "chat" && cfg.image?.ok === true);
 	const mode = preview(cfg, tools);
+	// 「默认」沿用预设或高级 JSON。只返回可识别的档位，不暴露请求体。
+	const { effort: defaultEffort, speed: defaultSpeed } = describeMode(cfg, cfg.body || {});
 	const caps = capabilitiesFor(catalog, model);
 	const checks = readVerifications(cfg);
 	const status = (field, value) => {
@@ -81,6 +83,7 @@ export function modeView(cfg, target, catalog = cfg.ok ? cachedCatalog(cfg) : un
 	return {
 		ok: true, model, format: cfg.format, profile: cfg.profile, cache: cacheSummary(catalog),
 		effort, speed, preview: mode, verification: matchingVerification(checks, mode),
+		...(defaultEffort || defaultSpeed ? { defaults: { effort: defaultEffort, speed: defaultSpeed } } : {}),
 		...(conflict && { conflict }),
 		...(catalog?.error && { warning: catalog.error }),
 	};

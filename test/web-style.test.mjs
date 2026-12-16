@@ -58,6 +58,12 @@ for (const [mode, vars] of [
 		check("--on-accent", "--toast");
 	});
 
+	test(`${mode}：接管开关与行背景、白色滑块的对比度不低于 3:1`, () => {
+		for (const track of ["--switch-on", "--switch-off"]) {
+			for (const bg of ["--surface", "--thin", "--soft", "--on-accent"]) check(track, bg, 3);
+		}
+	});
+
 	test(`${mode}：占位文字、箭头的对比度不低于 3:1`, () => {
 		for (const bg of ["--field", "--surface", "--thin"]) check("--faint", bg, 3);
 	});
@@ -70,9 +76,20 @@ for (const [mode, vars] of [
 }
 
 test("静态面板：卡片和弹层使用纯色，不做背景模糊或装饰性动画", () => {
-	assert.match(STYLE, /\.card,\.tabs,\.appbar,\.savebar,\.intro,\.notice,\.sheet,\.dialog\{background:var\(--surface\)\}/);
+	assert.match(STYLE, /\.card,\.tabs,\.appbar,\.savebar,\.notice,\.sheet,\.dialog\{background:var\(--surface\)\}/);
 	assert.doesNotMatch(STYLE, /backdrop-filter|gradient\(|mask-composite|\.lens|glass-bg|type=range/);
 	assert.deepEqual(STYLE.match(/@keyframes [\w-]+/g), ["@keyframes spin"], "只保留加载指示器动画");
+});
+
+test("宽屏导航按内容收起，短窗口可滚动，保存栏偏移随导航宽度与边距变化", () => {
+	const wide = STYLE.slice(STYLE.indexOf("@media (min-width:900px)"));
+	const nav = wide.match(/\.tabs\{([^}]+)\}/)[1];
+	assert.match(nav, /position:sticky/);
+	assert.match(nav, /max-height:/);
+	assert.doesNotMatch(nav, /;height:/);
+	assert.match(nav, /overflow-y:auto/);
+	assert.match(wide, /\.savebar\{[^}]*var\(--side-w\)[^}]*var\(--side-inset\)/);
+	assert.match(STYLE.slice(0, STYLE.indexOf("@media (min-width:900px)")), /\.tabs\{position:fixed;[^}]*bottom:/);
 });
 
 test("提供高对比度、强制颜色和减少动态效果的样式", () => {
@@ -81,9 +98,58 @@ test("提供高对比度、强制颜色和减少动态效果的样式", () => {
 	assert.match(STYLE, /@media \(prefers-reduced-motion:reduce\)\{\*\{transition:none!important;animation:none!important\}\}/);
 });
 
-test("手指够得着：按钮和输入框 44px 高，小按钮、文字按钮、开关都向外多留了点可点的范围", () => {
+test("下拉列表：保留原生选择，增强菜单限制尺寸，区分选中、禁用和键盘焦点", () => {
+	assert.match(STYLE, /\.row\.chevron:focus-within \.value\{[^}]*outline:2px/);
+	const picker = STYLE.match(/\.row\.chevron select::picker\(select\)\{([^}]*position-area:[^}]*)\}/)[1];
+	assert.match(picker, /max-inline-size:/);
+	assert.match(picker, /max-block-size:/);
+	assert.match(picker, /overflow:auto/);
+	assert.match(STYLE, /\.row\.chevron option\{[^}]*min-height:44px[^}]*overflow-wrap:anywhere/);
+	assert.match(STYLE, /option:checked\{[^}]*var\(--soft\)/);
+	assert.match(STYLE, /option::checkmark\{/);
+	assert.match(STYLE, /option:disabled\{[^}]*var\(--faint\)/);
+	assert.match(STYLE, /option:focus-visible\{[^}]*outline:2px/);
+});
+
+test("任务配置与测试按钮并排，选择区覆盖完整控件，长名称省略，检测按钮保留触控空间", () => {
+	assert.match(STYLE, /\.assignments \.row\.chevron\{[^}]*flex:1 1 110px;min-width:0;min-height:44px/);
+	assert.match(STYLE, /\.assignments \.row\.chevron \.value\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
+	assert.match(STYLE, /\.assignments \.row\.chevron select\{inset:0;max-width:100%/);
+	assert.match(STYLE, /\.check-action\{[^}]*min-height:44px;min-width:44px[^}]*white-space:nowrap/);
+	assert.match(STYLE, /\.row\.assignment\{flex-wrap:wrap;gap:8px/);
+});
+
+test("模型搜索和筛选并排，能力图标靠右排列", () => {
+	assert.match(STYLE, /\.model-filter\{display:flex/);
+	assert.match(STYLE, /\.model-filter \.segmented button\{[^}]*white-space:nowrap/);
+	assert.match(STYLE, /\.pick \.caps\{margin-left:auto;justify-content:flex-end/);
+	assert.doesNotMatch(STYLE, /\.pick \.caps\{[^}]*(max-width|flex-wrap)/);
+});
+
+test("概览按任务复用供应商图标，长模型名可换行，连接状态靠右", () => {
+	assert.match(STYLE, /:is\(\.row\.provider,\.hero\) \.chip\{[^}]*var\(--thin\)/);
+	assert.match(STYLE, /\.hero \.row\{[^}]*overflow-wrap:anywhere/);
+	assert.match(STYLE, /\.hero \.badge\{margin-left:auto\}/);
+	assert.doesNotMatch(STYLE, /\.connection\b/);
+});
+
+test("弹窗外层裁剪圆角，桌面列表滚动区与右边和底部保持间距", () => {
+	assert.match(STYLE, /\.sheet\{display:flex;[^}]*overflow:hidden/);
+	assert.match(STYLE, /\.sheet-body\{min-height:0;[^}]*overflow-x:hidden;overflow-y:auto/);
+	assert.match(STYLE, /\.sheet-mask \.sheet-body\{margin:0 8px 16px 0;[^}]*scrollbar-width:thin/);
+});
+
+test("供应商弹窗保留触控高度及底部安全区", () => {
+	assert.match(STYLE, /\.editor-mask \.row\{min-height:46px;padding-block:5px/);
+	assert.match(STYLE, /\.editor-mask \.sheet-head \.link\{min-height:44px/);
+	assert.match(STYLE, /\.editor-mask \.sheet\{[^}]*env\(safe-area-inset-top\)/);
+	assert.match(STYLE, /\.editor-mask \.sheet-body\{[^}]*env\(safe-area-inset-bottom\)/);
+});
+
+test("按钮、输入框和接管开关提供足够的触控区域", () => {
 	assert.match(STYLE, /\n\.btn\{[^}]*height:44px/);
 	assert.match(STYLE, /\n\.row input\[type=text\],\.search\{[^}]*height:44px/);
 	assert.match(STYLE, /\.btn\.small::after,\.link::after\{[^}]*inset:-6px/);
-	assert.match(STYLE, /\n\.switch::after\{[^}]*inset:-6px/);
+	assert.match(STYLE, /\.feature\{[^}]*width:50px;min-height:44px/);
+	assert.match(STYLE, /\.feature:focus-visible\{[^}]*outline-offset:2px/);
 });

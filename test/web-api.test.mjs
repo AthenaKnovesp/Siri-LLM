@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { surge } from "./surge-global.mjs";
+import { setInput, surge } from "./surge-global.mjs";
 import { bytesToBase64 } from "../src/bytes.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "../src/compose.mjs";
 import { DEFAULT_VISION_PROMPT } from "../src/vision.mjs";
 import { TIMEOUT, defaultSystemPrompt, resolveConfig } from "../src/config.mjs";
+import { OAUTH_HOST, PANEL_PATH } from "../src/constants.mjs";
 import { isEnabled } from "../src/features.mjs";
 import { MAX_IMAGE_BYTES } from "../src/image.mjs";
 import { configId } from "../src/llm.mjs";
+import { cachedCatalog, readVerifications, saveCatalog, saveVerification } from "../src/model-cache.mjs";
 import { loadArgs, readSettings } from "../src/settings.mjs";
 import { readState } from "../src/state.mjs";
 import { ACTION_NAMES, ApiError, buildView, handleApi } from "../src/web-api.mjs";
-import { argString, fakePng, reply, startFakeProvider, startUpstream } from "./helpers.mjs";
+import { issueToken } from "../src/web-auth.mjs";
+import { run } from "../src/web.mjs";
+import { argString, fakePng, reply, startFakeProvider, startUpstream, stubHttp } from "./helpers.mjs";
 
 /** 调一次面板接口；body 是对象时先转成 JSON 文本 */
 const api = (action, body) => handleApi(action, body === undefined ? undefined : JSON.stringify(body));
@@ -61,13 +65,121 @@ test("state：服务商清单包含每家的默认模型、能不能画图、能
 		["grok", "claude", "openai", "gemini", "deepseek", "relay"],
 	);
 	const by = id => providers.find(item => item.id === id);
-	assert.deepEqual(by("grok"), { id: "grok", label: "Grok", arg: "Grok", model: "grok-4.7", relay: false, balance: false, image: { model: "grok-imagine-image-2.0" } });
+	assert.deepEqual(by("grok"), { id: "grok", label: "Grok", arg: "Grok", model: "grok-4.7", format: "openai", relay: false, balance: false, image: { model: "grok-imagine-image-2.0" } });
+	assert.equal(by("claude").format, "anthropic");
 	assert.equal(by("deepseek").balance, true);
 	assert.equal(by("deepseek").image, null);
 	assert.equal(by("claude").image, null);
 	assert.equal(by("relay").relay, true);
 	assert.equal(by("relay").model, "");
 	assert.equal(by("relay").image.model, "");
+});
+
+test("state：原品牌和别名分别返回，副本按任务读取独立配置", async () => {
+	fresh({ Provider: "openai", OpenAIKey: "original-key" });
+	const set = {
+		OpenAIName: "日常", OpenAIEffort: "low", OpenAISpeed: "original", OpenAIImageModel: "image-a", RelayName: "备用",
+		CustomIds: "abc", Custom_abc_Builtin: "openai", Custom_abc_Name: "写手", Custom_abc_Key: "second-secret",
+		Custom_abc_Effort: "high", Custom_abc_Speed: "fast", Custom_abc_ImageModel: "image-b", ComposeProvider: "custom:abc",
+	};
+	await api("save", { set });
+	const view = await api("state");
+	for (const [name, value] of Object.entries(set)) {
+		if (name !== "Custom_abc_Key") assert.equal(view.values[name], value, name);
+	}
+	assert.equal(view.providers.find(item => item.id === "openai").label, "GPT");
+	assert.equal(view.values.ClaudeSpeed, "");
+	assert.ok(!("ClaudeImageModel" in view.values));
+	assert.ok(!JSON.stringify(view).includes("second-secret"));
+	assert.equal(view.modes.chat.preview.effort, "low");
+	assert.deepEqual(view.modes.compose.preview, { format: "responses", tools: false, selectedEffort: "high", selectedSpeed: "fast", effort: "high", speed: "fast" });
+});
+
+test("save：内置副本只允许 GPT 手动指定两种官方格式，自定义服务商不受影响", async () => {
+	fresh({});
+	const save = (builtin, format) => api("save", { set: { CustomIds: "abc", Custom_abc_Builtin: builtin, Custom_abc_Format: format } });
+	for (const [brand, format] of [["claude", "anthropic"], ["gemini", "openai"], ["openai", "azure"]]) {
+		await assert.rejects(save(brand, format), { providerId: "custom:abc", message: /接口格式/ });
+	}
+	assert.deepEqual(readSettings(), {});
+	await save("deepseek", "");
+	await assert.rejects(api("save", { set: { ImageProvider: "custom:abc" } }), { providerId: "custom:abc", task: "image", message: /不支持绘图/ });
+	await assert.rejects(api("save", { set: { Custom_abc_ImageModel: "image" } }), { providerId: "custom:abc", message: /不支持绘图/ });
+	await assert.rejects(api("save", { set: { Custom_abc_Format: "responses" } }), { providerId: "custom:abc", message: /接口格式/ });
+	for (const [brand, format] of [["claude", ""], ["openai", ""], ["openai", "openai"], ["openai", "responses"], ["", "anthropic"]]) {
+		assert.equal((await save(brand, format)).values.Custom_abc_Format, format);
+	}
+});
+
+test("save：关闭对话后独立分配绘图，重新开启对话时校验绘图工具兼容性", async () => {
+	fresh({ Provider: "deepseek", DeepSeekKey: "key", DeepSeekEffort: "high", GrokKey: "draw-key", EnableChat: "0" });
+	const save = set => api("save", { set });
+	const view = await save({ ImageProvider: "grok" });
+	assert.equal(view.config.image.ok, true);
+	assert.equal(view.values.ImageProvider, "grok");
+	assert.equal(view.modes.chat.preview.tools, false);
+	const caps = await api("model-capabilities", { editingProvider: "deepseek", cacheOnly: true });
+	assert.equal(caps.preview.tools, false);
+	assert.equal(caps.conflict, undefined);
+	await assert.rejects(save({ EnableChat: "1" }), { task: "chat", message: /绘图/ });
+	assert.equal(readSettings().ImageProvider, "grok");
+	assert.equal((await save({ EnableChat: "1", ImageProvider: "" })).values.EnableChat, "1");
+});
+
+test("save：未分配的服务商按无工具连接校验，未填密钥可以先保存；旧冲突不阻碍修改其他服务商", async () => {
+	fresh({ Provider: "grok", GrokKey: "grok-key", GrokSpeed: "fast", ImageProvider: "grok" });
+	const save = set => api("save", { set });
+	assert.equal((await save({ DeepSeekSpeed: "fast" })).values.DeepSeekSpeed, "fast");
+	await assert.rejects(save({ DeepSeekKey: "new-key" }), { providerId: "deepseek", task: undefined, message: /fast/ });
+	assert.equal(readSettings().DeepSeekKey, undefined);
+	await save({ DeepSeekKey: "new-key", DeepSeekSpeed: "original", DeepSeekEffort: "high" });
+	await save({ VisionProvider: "deepseek", ClaudeKey: "other", ClaudeEffort: "low" });
+	await assert.rejects(save({ Provider: "deepseek" }), { providerId: "deepseek", task: "chat", message: /绘图/ });
+	await assert.rejects(save({ CustomIds: "abc", Custom_abc_Builtin: "claude", Custom_abc_Key: "third", Custom_abc_Effort: "minimal" }), { providerId: "custom:abc", task: undefined });
+});
+
+test("save：HTTP 错误只回传冲突服务商和受影响任务，未分配时省略任务", async () => {
+	fresh({});
+	const post = async set => {
+		setInput({ url: `https://${OAUTH_HOST}${PANEL_PATH}api/save`, headers: { "x-siri-token": issueToken() }, body: { set } });
+		await run();
+		const { response } = surge.done.at(-1);
+		assert.equal(response.status, 400);
+		return JSON.parse(response.body);
+	};
+	const values = { ClaudeEffort: "minimal", ClaudeKey: "secret" };
+	const idle = await post(values);
+	assert.match(idle.error, /Minimal/);
+	assert.deepEqual(idle, { ok: false, error: idle.error, providerId: "claude" });
+	const inUse = await post({ ...values, ComposeProvider: "claude" });
+	assert.match(inUse.error, /写作.*Minimal/);
+	assert.deepEqual(inUse, { ...idle, error: inUse.error, task: "compose" });
+	assert.deepEqual(readSettings(), {});
+});
+
+test("models、model-capabilities 和 test：编辑同品牌另一份配置时沿用其官方地址和默认模型，保留原分配", async t => {
+	fresh({ Provider: "openai", OpenAIKey: "primary", OpenAIModel: "daily" });
+	const values = {
+		Provider: "custom:abc", CustomIds: "abc", Custom_abc_Builtin: "openai", Custom_abc_Name: "写手",
+		Custom_abc_Key: "second", Custom_abc_Effort: "high", Custom_abc_Speed: "fast", Custom_abc_URL: "https://other.test/v1",
+	};
+	const gets = stubHttp(t, "get", (_, done) => done(null, { status: 200 }, '{"data":[{"id":"gpt-6-luna"}]}'));
+	const posts = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, '{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}'));
+	assert.deepEqual((await api("models", { values })).models, ["gpt-6-luna"]);
+	assert.equal(gets[0].url, "https://api.openai.com/v1/models");
+	assert.equal(gets[0].headers.Authorization, "Bearer second");
+	const caps = await api("model-capabilities", { values });
+	assert.deepEqual([caps.model, caps.format, caps.preview.effort, caps.preview.speed], ["gpt-6-luna", "responses", "high", "fast"]);
+	assert.equal(gets.length, 1);
+	assert.equal((await api("test", { values })).reply, "ok");
+	assert.equal(posts[0].url, "https://api.openai.com/v1/responses");
+	assert.equal(posts[0].headers.Authorization, "Bearer second");
+	const body = JSON.parse(posts[0].body);
+	assert.deepEqual([body.model, body.reasoning.effort, body.service_tier], ["gpt-6-luna", "high", "fast"]);
+	assert.equal((await api("models", { values: { ...values, ImageProvider: "custom:abc" }, target: "image", force: true })).ok, true);
+	assert.equal(gets[1].headers.Authorization, "Bearer second");
+	assert.equal(buildView().values.Provider, "openai");
+	assert.deepEqual(readSettings(), {});
 });
 
 test("state：别名和大小写规范成面板下拉里的写法；没有模块参数时有合理的默认", async () => {
@@ -124,7 +236,8 @@ test("state：只显示与生效配置匹配的最近测试，和 Surge 面板�
 	const { status } = await api("state");
 	assert.equal(status.test, "失败 · 11-05 03:12 · 0.8 秒 · 超时");
 	assert.equal(status.testOk, false);
-	assert.deepEqual(Object.keys(status).sort(), ["accountName", "balance", "balanceSupported", "lastAccount", "test", "testOk"], "请求和累计次数改由 stats / history 给，状态里不再重复");
+	assert.deepEqual(status.testedTasks, []);
+	assert.deepEqual(Object.keys(status).sort(), ["accountName", "balance", "balanceSupported", "lastAccount", "test", "testOk", "testedTasks"], "请求和累计次数改由 stats / history 给，状态里不再重复");
 
 	moduleArgs({ Provider: "relay", RelayURL: "http://127.0.0.1:1/v1", RelayModel: "other-model" });
 	assert.equal((await api("state")).status.test, "", "更换模型后测试失效");
@@ -133,6 +246,18 @@ test("state：只显示与生效配置匹配的最近测试，和 Surge 面板�
 	const stale = (await api("state")).status;
 	assert.equal(stale.test, "", "没有配置指纹的旧结果不作为当前配置的测试结果");
 	assert.equal(stale.testOk, null);
+});
+
+test("state：测试标记匹配实际任务连接，覆盖模型、档位或密钥不会误用原标记", async () => {
+	const args = { Provider: "relay", RelayURL: "https://relay.example/v1", RelayModel: "m", RelayKey: "test" };
+	fresh(args);
+	const id = configId(resolveConfig(args), { connectionOnly: true });
+	surge.store.set("SiriLLM", JSON.stringify({ connections: [{ provider: "relay", id }] }));
+	assert.deepEqual((await api("state")).status.testedTasks, ["chat", "compose", "vision"]);
+	moduleArgs({ ...args, ComposeModel: "other", VisionSpeed: "fast" });
+	assert.deepEqual((await api("state")).status.testedTasks, ["chat"]);
+	moduleArgs({ ...args, RelayKey: "new" });
+	assert.deepEqual((await api("state")).status.testedTasks, []);
 });
 
 test("state：账号响应只给出名称和时间，旧版缺失或记录损坏时不冒充预览值", async () => {
@@ -260,6 +385,68 @@ test("test：不写问题就问「只回复：pong」；问题太长会截断；
 	assert.equal(asked[2].length, 2000);
 });
 
+test("任务候选只包含当前配置测试通过的供应商，草稿、保存、改名和失败复测互不串用", async t => {
+	fresh({ Provider: "relay", RelayURL: "https://relay.test/v1", RelayModel: "daily", ChatEffort: "low", GrokKey: "grok", ImageProvider: "grok" });
+	const requests = stubHttp(t, "post", (_, done, n) => {
+		if (n >= 3) return done(null, { status: 401 }, '{"error":{"message":"bad key"}}');
+		done(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"}}]}');
+	});
+	const draft = {
+		CustomIds: "abc,def", Custom_abc_Name: "写作", Custom_abc_Model: "writer", Custom_abc_URL: "https://api.test/v1", Custom_abc_Key: "credential-writer",
+		Custom_def_Name: "同地址另一份", Custom_def_Model: "writer", Custom_def_URL: "https://api.test/v1", Custom_def_Key: "credential-writer",
+	};
+	const caps = values => api("model-capabilities", { editingProvider: "custom:abc", values, cacheOnly: true });
+	const both = ["relay", "custom:abc"];
+	assert.deepEqual(buildView().testedProviders, []);
+	assert.equal((await api("test")).ok, true);
+	const preview = await caps(draft);
+	assert.deepEqual(preview.testedProviders, ["relay"]);
+	assert.equal(preview.model, "writer");
+	assert.equal(preview.preview.tools, false);
+	assert.equal(preview.preview.effort, undefined);
+	const testDraft = () => api("test", { values: { ...draft, Provider: "custom:abc", ChatEffort: "", ImageProvider: "" } });
+	const result = await testDraft();
+	assert.equal(result.ok, true);
+	assert.deepEqual((await caps(draft)).testedProviders, both);
+	assert.deepEqual(buildView().testedProviders, ["relay"], "未保存的供应商不出现在已保存候选中");
+	assert.deepEqual((await api("save", { set: draft })).testedProviders, both);
+	assert.deepEqual((await api("save", { set: { ImageProvider: "", SystemPrompt: "新提示词", Custom_abc_Name: "助手" } })).testedProviders, both);
+	assert.deepEqual((await api("state")).testedProviders, both);
+	assert.doesNotMatch(JSON.stringify([buildView(), result, await caps({})]), /credential-writer|connectionId|configId|connections/);
+	assert.doesNotMatch(JSON.stringify(readState()), /credential-writer|pong/);
+	for (const [name, value] of Object.entries({ Model: "new", Key: "other", URL: "https://other.test", Format: "responses", Headers: "X-Api: other", Effort: "high", Speed: "fast", Body: '{"temperature":0.1}' })) {
+		assert.deepEqual((await caps({ ["Custom_abc_" + name]: value })).testedProviders, ["relay"], name);
+	}
+	assert.equal(requests.length, 2, "读取和保存不触发测试");
+	await api("test", { values: { Provider: "custom:abc", Custom_abc_Key: "temporary" } });
+	assert.deepEqual(buildView().testedProviders, both, "临时换密钥测试失败，已保存配置的有效结果应保留");
+	assert.equal((await testDraft()).ok, false);
+	assert.deepEqual((await caps({})).testedProviders, ["relay"]);
+	assert.deepEqual((await api("clear-stats")).testedProviders, []);
+});
+
+test("旧版通过记录必须匹配配置指纹，继续测试其他配置时保留旧记录", async t => {
+	const args = { Provider: "relay", RelayURL: "https://relay.test/v1", RelayModel: "daily", GrokKey: "key" };
+	fresh(args);
+	const old = { provider: "relay", ok: true, t: Date.now(), ms: 5, configId: configId(resolveConfig(args)) };
+	surge.store.set("SiriLLM", JSON.stringify({ test: old }));
+	assert.deepEqual(buildView().testedProviders, ["relay"]);
+	assert.deepEqual((await api("model-capabilities", { cacheOnly: true, values: { RelayModel: "other" } })).testedProviders, []);
+	stubHttp(t, "post", (_, done) => done(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"}}]}'));
+	await api("test", { values: { Provider: "grok" } });
+	assert.deepEqual(buildView().testedProviders, ["grok", "relay"]);
+	assert.equal(buildView().status.testOk, null, "旧版最近测试仍然只看最后一次");
+	assert.deepEqual((await api("save", { set: { RelayModel: "other" } })).testedProviders, ["grok"]);
+});
+
+test("能力预览拒绝无效、已删除或非对话任务中的编辑对象", async () => {
+	fresh({});
+	for (const editingProvider of [null, 0, "", {}, ["grok"], "__proto__", "bad", "custom:abc"]) {
+		await rejects(api("model-capabilities", { editingProvider }), 400, /供应商无效/);
+	}
+	await rejects(api("model-capabilities", { editingProvider: "grok", target: "compose" }), 400, /供应商无效/);
+});
+
 test("test：同一服务商和模型换了密钥或请求配置，最近测试必须重新匹配", async t => {
 	const up = await chatServer(t);
 	const args = { Provider: "relay", RelayURL: up.url, RelayModel: "m", RelayKey: "old-key" };
@@ -353,6 +540,33 @@ test("models：用草稿里的地址和密钥列出模型（去重排序）；�
 	assert.equal(up.requests[0].headers.authorization, "Bearer list-key");
 	assert.equal(surge.calls[0].timeout, 15);
 	assert.deepEqual(readSettings(), {});
+});
+
+test("models：只标注上游明确声明的能力，隐藏项、绘图列表与缓存保留相同标注", async t => {
+	const data = [
+		{ id: "full", capabilities: { vision: true, tools: { supported: true }, effort: ["high"], speed: ["standard", "fast"] }, output_modalities: ["image"] },
+		{ id: "gpt-image-1", capabilities: { thinking: { supported: true } }, output_modalities: ["image"] },
+		{ id: "inputs", architecture: { input_modalities: ["image", "text"] }, supported_parameters: ["tools"], service_tiers: ["priority"] },
+		{ id: "flags", input_modalities: ["image"], capabilities: { vision: { supported: false }, tools: true, thinking: false, effort: ["high"] } },
+		{ id: "basic", capabilities: { effort: ["none"], speed: ["standard"] } },
+		"vision-image-fast",
+	];
+	const up = await startUpstream((_, res) => reply(res, { data }));
+	t.after(() => up.close());
+	fresh({ Provider: "relay", ImageProvider: "relay", RelayURL: up.url + "/v1", RelayModel: "full" });
+	const expected = {
+		full: ["vision", "thinking", "tools", "fast", "image"],
+		"gpt-image-1": ["thinking", "image"],
+		inputs: ["vision", "tools", "fast"],
+		flags: ["tools"],
+	};
+	const chat = await api("models", {});
+	assert.deepEqual(chat.features, expected);
+	assert.deepEqual(chat.hidden, ["gpt-image-1"]);
+	const image = await api("models", { target: "image" });
+	assert.deepEqual(image.features, expected);
+	assert.ok(image.models.includes("gpt-image-1"));
+	assert.equal(up.requests.length, 1);
 });
 
 test("models：Claude 格式的中转用 x-api-key；官方服务商缺密钥时说清楚，不发请求", async t => {
@@ -492,6 +706,38 @@ test("reset 清掉面板里保存的全部设置，改回用模块参数；clear
 	assert.deepEqual(readSettings(), {});
 });
 
+test("clear-all：一并清理追问文字与照片、请求统计和模型缓存，保留设置与生成的图片", async () => {
+	fresh({ Provider: "relay", RelayURL: "https://relay.example/v1", RelayModel: "m" });
+	const set = { RelayKey: "secret", Timeout: "70" };
+	await api("save", { set });
+	const cfg = resolveConfig(loadArgs());
+	saveCatalog(cfg, { ids: ["m"], capabilities: {}, t: 1 });
+	saveVerification(cfg, { effort: "low", tools: false, accepted: true });
+	assert.ok(cachedCatalog(cfg));
+	assert.equal(readVerifications(cfg).length, 1);
+	const image = JSON.stringify({ mime: "image/png", b64: bytesToBase64(fakePng(32, 32)) });
+	surge.store.set("SiriLLMImage_a", image);
+	surge.store.set("SiriLLMSessions", JSON.stringify({ sid: ["hello"] }));
+	surge.store.set("SiriLLMPhotos", JSON.stringify({ sid: ["photo"] }));
+	surge.store.set("SiriLLM", JSON.stringify({
+		ok: 1, fail: 2, passed: 3, images: ["a"], history: [{ t: 1, pass: true, feature: "chat" }],
+		test: { ok: true, provider: "relay", model: "m", configId: configId(cfg), t: 1, ms: 100 },
+		connections: [{ provider: "relay", id: configId(cfg, { connectionOnly: true }) }],
+	}));
+
+	const view = await api("clear-all");
+	assert.deepEqual(view, buildView());
+	assert.deepEqual([view.stats.total, view.stats.passed, view.history, view.testedProviders], [0, 0, [], []]);
+	assert.equal(readState().test, undefined);
+	assert.equal(surge.store.get("SiriLLMSessions"), "{}");
+	assert.equal(surge.store.get("SiriLLMPhotos"), "{}");
+	assert.equal(cachedCatalog(cfg), undefined);
+	assert.deepEqual(readVerifications(cfg), []);
+	assert.deepEqual(readSettings(), set);
+	assert.deepEqual(readState().images, ["a"]);
+	assert.equal(surge.store.get("SiriLLMImage_a"), image);
+});
+
 test("handleApi：不存在的操作 404；请求体不是 JSON / 不是对象时 400；空请求体当作空对象", async () => {
 	fresh({});
 	await rejects(api("nope"), 404, /没有这个操作/);
@@ -503,7 +749,7 @@ test("handleApi：不存在的操作 404；请求体不是 JSON / 不是对象�
 	await rejects(handleApi("state", '"text"'), 400, /格式不对/);
 	assert.equal((await handleApi("state", "")).ok, true);
 	assert.equal((await handleApi("state", undefined)).ok, true);
-	assert.deepEqual(ACTION_NAMES, ["state", "save", "test", "models", "model-capabilities", "clear-model-cache", "draw", "balance", "reset", "clear-stats", "clear-conversations"]);
+	assert.deepEqual(ACTION_NAMES, ["state", "save", "test", "models", "model-capabilities", "clear-model-cache", "draw", "balance", "reset", "clear-stats", "clear-conversations", "clear-all"]);
 });
 
 test("密钥只进不出：不管调哪个接口、成功还是失败，响应里都不会出现已保存或刚提交的密钥", async t => {
@@ -525,6 +771,7 @@ test("密钥只进不出：不管调哪个接口、成功还是失败，响应�
 		await api("draw", {}),
 		await api("balance"),
 		await api("clear-stats"),
+		await api("clear-all"),
 		buildView(),
 		await api("save", { set: { RelayKey: "k".repeat(401) } }).catch(error => ({ error: error.message })),
 		await api("save", { set: { RelayKey: `${secret} 带空格` } }).catch(error => ({ error: error.message })),

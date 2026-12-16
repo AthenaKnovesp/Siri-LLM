@@ -65,6 +65,26 @@ test("模型目录只保留有效名称和明确声明的档位，兼容 DeepSee
 	assert.doesNotMatch(JSON.stringify([...surge.store]), /test-key|tenant-token|__proto__|supported_levels/);
 });
 
+test("模型目录校验能力声明和创建时间，只缓存支持标记与毫秒时间戳", async t => {
+	const { cfg } = await setup(t, (_, res) => reply(res, [
+		{ id: "a", created: 1700000000, capabilities: { vision: { supported: true }, tools: true, token: "test-key" } },
+		{ id: "b", created_at: "2024-02-29T08:00:00+08:00", input_modalities: ["image"], architecture: { output_modalities: ["image"] } },
+		{ id: "c", created_at: "2025-01-01", capabilities: { thinking: { supported: true } } },
+		{ id: "d", created: "1700000000", input_modalities: "image", output_modalities: [true], supported_parameters: "tools" },
+		{ id: "e", created_at: "2023-02-29T00:00:00Z", capabilities: { vision: "true", tools: { supported: 1 }, image: "test-key" } },
+		{ id: "f", created: -50, created_at: "2023-13-01" },
+		{ id: "g", created: 1700000000000, created_at: "now" },
+	]));
+	const expected = {
+		a: { created: 1700000000000, vision: true, tools: true },
+		b: { created: Date.UTC(2024, 1, 29), vision: true, image: true },
+		c: { created: Date.UTC(2025, 0, 1), thinking: true },
+	};
+	assert.deepEqual((await getCatalog(cfg)).capabilities, expected);
+	assert.deepEqual(cachedCatalog(cfg).capabilities, expected);
+	assert.doesNotMatch(JSON.stringify([...surge.store]), /test-key|input_modalities|created_at/);
+});
+
 test("首次获取持久化，支持跳过缓存刷新；抓取失败只展示旧时间和脱敏提示", async t => {
 	let data = { data: [{ id: "alpha", speeds: ["fast"] }] };
 	const { cfg, requests } = await setup(t, (_, res) => reply(res, data, data.error ? 403 : 200));
@@ -175,6 +195,9 @@ test("缓存内容结构损坏时不向设置页传递无效能力，下次主�
 		{ ids: [42] }, { ids: ["bad model"] },
 		{ capabilities: { alpha: { speed: {} } } }, { capabilities: { alpha: { effort: ["unknown"] } } },
 		{ capabilities: { alpha: { adaptive: "false" } } }, { capabilities: { alpha: { thinking: 1 } } },
+		{ capabilities: { alpha: { vision: "true" } } }, { capabilities: { alpha: { tools: 1 } } },
+		{ capabilities: { alpha: { image: [] } } }, { capabilities: { alpha: { created: "1700000000000" } } },
+		{ capabilities: { alpha: { created: 0 } } }, { capabilities: { alpha: { created: 1.5 } } },
 	]) {
 		surge.store.set(key, JSON.stringify({ ...data, ...patch }));
 		assert.equal(cachedCatalog(cfg), undefined);

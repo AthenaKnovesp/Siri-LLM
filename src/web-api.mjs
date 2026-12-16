@@ -6,13 +6,14 @@ import { testCapability } from "./capability.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "./compose.mjs";
 import { TIMEOUT, defaultSystemPrompt, maskKey, resolveConfig, resolveImageConfig } from "./config.mjs";
 import { USER_AGENT } from "./constants.mjs";
-import { CUSTOM_FIELDS, FORMATS, MAX_CUSTOM, TEMPLATES, customName, parseIds, parseProviderId } from "./custom.mjs";
+import { CUSTOM_FIELDS, FORMATS, MAX_CUSTOM, TEMPLATES, customName, customProviderId, parseIds, parseProviderId } from "./custom.mjs";
 import { time } from "./deps.mjs";
-import { describeFeatures } from "./features.mjs";
+import { describeFeatures, isEnabled } from "./features.mjs";
 import { generateImage, inspectImage } from "./image.mjs";
-import { failureText } from "./llm.mjs";
+import { configId, failureText } from "./llm.mjs";
 import { cacheSummary, modeView } from "./mode-view.mjs";
 import { clearModelCache } from "./model-cache.mjs";
+import { latestModels } from "./model-family.mjs";
 import { getCatalog, isChatModel } from "./models.mjs";
 import { EFFORTS, SPEEDS, TASKS } from "./modes.mjs";
 import { describeEntry, describeTest } from "./panel.mjs";
@@ -21,7 +22,7 @@ import { requestSecrets } from "./redact.mjs";
 import { clearConversations } from "./session.mjs";
 import { clearSettings, loadArgs, pruneCustom, readSettings, saveSettings } from "./settings.mjs";
 import { isSettingName, normalizeValues, validateBalanceSettings } from "./settings-rules.mjs";
-import { readState, recordTest, resetStats } from "./state.mjs";
+import { passedConnections, readState, recordTest, resetStats } from "./state.mjs";
 import { matchingTest, testModel } from "./test-model.mjs";
 import { DEFAULT_VISION_PROMPT } from "./vision.mjs";
 
@@ -39,10 +40,16 @@ const VERSION = typeof __SIRI_LLM_VERSION__ === "undefined" ? "" : __SIRI_LLM_VE
 
 /** 请求有问题（令牌不对、内容不合规矩）。message 直接给用户看，status 是 HTTP 状态码 */
 export class ApiError extends Error {
-	constructor(message, status = 400) {
+	constructor(message, status = 400, providerId, task) {
 		super(message);
 		this.name = "ApiError";
 		this.status = status;
+		this.providerId = providerId;
+		this.task = task;
+	}
+
+	toJSON() {
+		return { ok: false, error: this.message, ...(this.providerId && { providerId: this.providerId }), ...(this.task && { task: this.task }) };
 	}
 }
 
@@ -61,10 +68,10 @@ const SECRET_NAMES = new Set(Object.values(PROVIDERS).map(({ arg }) => `${arg}Ke
 
 /**
  * 给前端用的服务商清单。
- * @returns {{id:string,label:string,arg:string,model:string,relay:boolean,balance:boolean,image:{model:string}|null}[]} 服务商
+ * @returns {{id:string,label:string,arg:string,model:string,format:string,relay:boolean,balance:boolean,image:{model:string}|null}[]} 服务商
  */
 const describeProviders = () =>
-	Object.entries(PROVIDERS).map(([id, { label, arg, model, image }]) => ({ id, label, arg, model, relay: id === "relay", balance: supportsBalance({ provider: id }), image: image ? { model: image.model } : null }));
+	Object.entries(PROVIDERS).map(([id, { label, arg, model, format, image }]) => ({ id, label, arg, model, format, relay: id === "relay", balance: supportsBalance({ provider: id }), image: image ? { model: image.model } : null }));
 
 /** 上次账号脚本生成的名称独立于当下的预览，旧版没有这项记录。 */
 function describeLastAccount(record) {
@@ -115,8 +122,41 @@ function performanceByModel(records) {
 /** 保留原 balance 字符串，并补充读数来源和最后成功时间。 */
 const balanceDetails = info => ({ status: info.status, failed: Boolean(info.failed), updatedAt: info.t ?? null, when: info.t ? time("MM-dd HH:mm:ss", info.t) : "" });
 
-function taskPreviews(args, chat = resolveConfig(args)) {
-	return Object.fromEntries(Object.keys(TASKS).map(target => [target, modeView(target === "chat" ? chat : resolveConfig(args, target), target)]));
+function taskConfigs(args, chat = resolveConfig(args)) {
+	return { chat, compose: resolveConfig(args, "compose"), vision: resolveConfig(args, "vision") };
+}
+
+// 关闭 Siri 对话后，分配图片模型不再给普通连接附加绘图工具约束。
+const modeTarget = (args, task) => task === "chat" && !isEnabled(args, "chat") ? "test" : task;
+
+function taskPreviews(args, configs = taskConfigs(args)) {
+	return Object.fromEntries(Object.entries(configs).map(([target, cfg]) => {
+		const info = modeView(cfg, modeTarget(args, target));
+		if (target === "vision" && cfg.ok && !cfg.vision) info.warning = "当前模型不支持识图";
+		return [target, info];
+	}));
+}
+
+function matchesConnection(cfg, saved) {
+	return cfg.ok && saved.id === configId(cfg, { connectionOnly: !saved.legacy });
+}
+
+const providerIds = args => [...Object.keys(PROVIDERS), ...parseIds(args.CustomIds).map(customProviderId)];
+
+/** 未分配给对话的配置独立测试，不带入当前对话的旧档位和绘图工具。 */
+function providerConfig(args, id) {
+	if (id === resolveProviderName(args.Provider || DEFAULT_PROVIDER)) return resolveConfig(args);
+	return resolveConfig({ ...args, Provider: id, ChatEffort: "", ChatSpeed: "", ImageProvider: "" });
+}
+
+/** 只把仍然匹配的配置编号发给面板，指纹留在本机。 */
+function testedProviders(args, state) {
+	const connections = passedConnections(state);
+	return providerIds(args).filter(id => {
+		const saved = connections.find(entry => entry.provider === id);
+		if (!saved) return false;
+		return matchesConnection(providerConfig(args, id), saved);
+	});
 }
 
 /**
@@ -147,6 +187,10 @@ export function buildView() {
 	values.RelayFormat = format === "claude" ? "anthropic" : format || "openai";
 	// 开关统一成 1 / 0（没填、填空都是打开）
 	for (const item of features) values[item.arg] = item.enabled ? "1" : "0";
+	for (const { arg, image } of Object.values(PROVIDERS)) {
+		for (const field of ["Name", "Effort", "Speed"]) values[arg + field] = args[arg + field] ?? "";
+		if (image) values[arg + "ImageModel"] = args[arg + "ImageModel"] ?? "";
+	}
 	// 自定义服务商：编号清单和每一份的设置；密钥和上面一样，只给「有没有填」和遮住的样子
 	const customIds = parseIds(args.CustomIds);
 	values.CustomIds = customIds.join(",");
@@ -160,7 +204,8 @@ export function buildView() {
 		}
 	}
 
-	for (const name of ["ComposeProvider", "ComposeModel", "VisionProvider", "VisionModel", "RelayProfile", "ReasoningEffort", "Speed"]) values[name] = args[name] ?? "";
+	for (const name of ["ComposeProvider", "VisionProvider"]) values[name] = resolveProviderName(args[name]) ?? args[name] ?? "";
+	for (const name of ["ComposeModel", "VisionModel", "RelayProfile", "ReasoningEffort", "Speed"]) values[name] = args[name] ?? "";
 	values.OpenAIFormat = args.OpenAIFormat || "openai";
 	for (const task of Object.values(TASKS)) {
 		for (const suffix of ["Effort", "Speed"]) values[task + suffix] = args[task + suffix] ?? "";
@@ -168,6 +213,14 @@ export function buildView() {
 	const balanceInfo = cfg.ok && supportsBalance(cfg) ? cachedBalanceInfo(cfg) : null;
 	const balance = balanceInfo?.text;
 	const test = matchingTest(cfg, state.test);
+	const configs = taskConfigs(args, cfg);
+	const connections = passedConnections(state);
+	// 同一供应商可以有不同的任务模型和档位，按实际连接核对通过记录。
+	const testedTasks = Object.keys(configs).filter(task => {
+		const config = configs[task];
+		if (task === "vision" && !config.vision) return false;
+		return connections.some(entry => entry.provider === config.provider && matchesConnection(config, entry));
+	});
 	const records = Array.isArray(state.history) ? state.history : [];
 	const finished = records.filter(entry => entry.ok === true && typeof entry.ms === "number");
 	const total = (state.ok ?? 0) + (state.fail ?? 0);
@@ -187,12 +240,13 @@ export function buildView() {
 		saved: Object.keys(saved),
 		fromArgs: ["Provider", ...SECRET_NAMES].filter(name => args[name] && !Object.hasOwn(saved, name)),
 		providers: describeProviders(),
+		testedProviders: testedProviders(args, state),
 		builtin: { plain: defaultSystemPrompt(false), draw: defaultSystemPrompt(true), compose: DEFAULT_COMPOSE_PROMPT, vision: DEFAULT_VISION_PROMPT },
 		limits: { timeout: TIMEOUT, custom: MAX_CUSTOM },
 		defaults: { userAgent: USER_AGENT },
 		formats: FORMATS,
 		modeOptions: { effort: EFFORTS, speed: SPEEDS },
-		modes: taskPreviews(args, cfg),
+		modes: taskPreviews(args, configs),
 		customFields: CUSTOM_FIELDS,
 		templates: TEMPLATES,
 		features,
@@ -201,6 +255,7 @@ export function buildView() {
 		history: records.map(describeEntry),
 		config: summarize(cfg, resolveImageConfig(args)),
 		status: {
+			testedTasks,
 			test: test ? describeTest(test) : "",
 			testOk: test ? test.ok : null,
 			balance: balance ?? null,
@@ -221,7 +276,22 @@ export function buildView() {
 function draftArgs(values) {
 	const { values: clean, errors } = normalizeValues(values ?? {});
 	if (errors.length > 0) throw new ApiError(errors.map(item => item.error).join("\n"));
-	return { ...loadArgs(), ...clean };
+	const args = { ...loadArgs(), ...clean };
+	validateBuiltinCopies(args);
+	return args;
+}
+
+// 品牌副本沿用官方接口，只有 GPT 支持手动换格式。普通自定义服务商仍可独立选择格式。
+function validateBuiltinCopies(args) {
+	for (const id of parseIds(args.CustomIds)) {
+		const builtin = args[customName(id, "Builtin")];
+		if (!builtin) continue;
+		const format = args[customName(id, "Format")];
+		if (format && !(builtin === "openai" && ["openai", "responses"].includes(format))) {
+			throw new ApiError("该内置服务商不支持所选接口格式，请恢复默认格式。", 400, customProviderId(id));
+		}
+		if (args[customName(id, "ImageModel")] && !PROVIDERS[builtin]?.image) throw new ApiError("该内置服务商不支持绘图。", 400, customProviderId(id));
+	}
 }
 
 /**
@@ -235,12 +305,56 @@ function withPlaceholderModels(args) {
 	const chat = resolveProviderName(args.Provider || DEFAULT_PROVIDER);
 	const customId = chat && parseProviderId(chat);
 	if (customId) {
-		if (!args[customName(customId, "Model")]) patch[customName(customId, "Model")] = "-";
+		if (!args[customName(customId, "Builtin")] && !args[customName(customId, "Model")]) patch[customName(customId, "Model")] = "-";
 	} else if (chat && !PROVIDERS[chat].model && !args[`${PROVIDERS[chat].arg}Model`]) patch[`${PROVIDERS[chat].arg}Model`] = "-";
 	const image = resolveProviderName(args.ImageProvider ?? "");
-	const imageDefault = image && !parseProviderId(image) ? PROVIDERS[image].image?.model : "";
-	if (image && !imageDefault && !args.ImageModel) patch.ImageModel = "-";
+	if (image && !args.ImageModel) {
+		const id = parseProviderId(image);
+		const preset = id ? PROVIDERS[args[customName(id, "Builtin")]] : PROVIDERS[image];
+		const name = id ? customName(id, "ImageModel") : preset.arg + "ImageModel";
+		if (!args[name] && !preset?.image?.model) patch.ImageModel = "-";
+	}
 	return { ...args, ...patch };
+}
+
+/** 已分配的供应商按任务校验，其他供应商按普通连接校验。旧缓存失效不应影响无关的设置。 */
+function validateModes(args, previous, changed) {
+	const imageId = parseProviderId(args.ImageProvider);
+	if (imageId && ["ImageProvider", customName(imageId, "Builtin"), customName(imageId, "Format")].some(key => changed.has(key))) {
+		const builtin = args[customName(imageId, "Builtin")];
+		const format = args[customName(imageId, "Format")] || "openai";
+		const supportsImage = builtin ? PROVIDERS[builtin]?.image : ["openai", "responses"].includes(format);
+		if (!supportsImage) throw new ApiError("所选配置不支持绘图，请在任务分配中更换绘图供应商或选择「不画图」。", 400, args.ImageProvider, "image");
+	}
+	const edited = new Map();
+	const track = (id, prefix) => {
+		if (["Builtin", "Model", "Profile", "Format", "Key", "URL", "UserAgent", "Headers", "Body", "Effort", "Speed"].some(field => changed.has(prefix + field))) edited.set(id, prefix);
+	};
+	for (const [id, { arg }] of Object.entries(PROVIDERS)) track(id, arg);
+	for (const id of parseIds(args.CustomIds)) track(customProviderId(id), customName(id, ""));
+
+	const active = new Set();
+	for (const [task, name] of Object.entries({ chat: "普通对话", compose: "写作", vision: "视觉智能" })) {
+		const cfg = resolveConfig(args, task);
+		active.add(cfg.provider);
+		if (!cfg.ok || (!cfg.effort && !cfg.speed)) continue;
+		const prefix = TASKS[task];
+		const provider = task === "chat" ? "Provider" : prefix + "Provider";
+		const fields = [provider, prefix + "Model", prefix + "Effort", prefix + "Speed", "ReasoningEffort", "Speed"];
+		if (!args[provider]) fields.push("Provider");
+		const target = modeTarget(args, task);
+		const toolsChanged = target === "chat" && !!cfg.image?.ok !== (isEnabled(previous, "chat") && !!resolveImageConfig(previous)?.ok);
+		if (!edited.has(cfg.provider) && !toolsChanged && previous[provider] === args[provider] && !fields.some(field => changed.has(field))) continue;
+		const { conflict } = modeView(cfg, target);
+		if (conflict) throw new ApiError(`${name}：${conflict}`, 400, cfg.provider, task);
+	}
+	for (const [id, prefix] of edited) {
+		if (active.has(id) || (!args[prefix + "Effort"] && !args[prefix + "Speed"])) continue;
+		const cfg = providerConfig(args, id);
+		if (!cfg.ok || (!cfg.effort && !cfg.speed)) continue;
+		const { conflict } = modeView(cfg, "test");
+		if (conflict) throw new ApiError(`${cfg.label}：${conflict}`, 400, id);
+	}
 }
 
 /**
@@ -253,21 +367,15 @@ function save({ set = {}, remove = [] }) {
 	const { values, errors } = normalizeValues(set);
 	if (errors.length > 0) throw new ApiError(errors.map(item => item.error).join("\n"));
 	if (!Array.isArray(remove) || remove.some(name => !isSettingName(name))) throw new ApiError("要恢复的设置项不对。");
-	const next = { ...readSettings(), ...values };
+	const saved = readSettings();
+	const next = { ...saved, ...values };
 	for (const name of remove) delete next[name];
 	pruneCustom(next);
 	const args = loadArgs(next);
+	validateBuiltinCopies(args);
 	const issue = validateBalanceSettings(args);
 	if (issue) throw new ApiError(issue);
-	// 目录刷新后旧档位可能失效，仍允许单独调整超时、提示词或关闭接管。
-	if ([...Object.keys(values), ...remove].some(key => /(?:Provider|Model|Profile|Format|Key|URL|UserAgent|Headers|Body|Effort|Speed|CustomIds)$/.test(key))) {
-		for (const [task, name] of Object.entries({ chat: "普通对话", compose: "写作", vision: "视觉智能" })) {
-			const cfg = resolveConfig(args, task);
-			if (!cfg.ok || (!cfg.effort && !cfg.speed)) continue;
-			const { conflict } = modeView(cfg, task);
-			if (conflict) throw new ApiError(`${name}：${conflict}`);
-		}
-	}
+	validateModes(args, loadArgs(saved), new Set([...Object.keys(values), ...remove]));
 	saveSettings({ set: values, remove });
 	return buildView();
 }
@@ -289,23 +397,43 @@ async function test({ values, prompt, capability }) {
 }
 
 /** 读草稿或本地缓存不发请求。仅主动获取能力时访问上游的模型列表。 */
-async function modelCapabilities({ values, target = "chat", force = false, cacheOnly = false }) {
+async function modelCapabilities({ values, target = "chat", editingProvider, force = false, cacheOnly = false }) {
 	if (typeof target !== "string" || !Object.hasOwn(TASKS, target)) throw new ApiError("未知的任务类型。");
 	if (typeof force !== "boolean" || typeof cacheOnly !== "boolean" || (force && cacheOnly)) throw new ApiError("能力刷新参数无效。");
-	const cfg = resolveConfig(draftArgs(values), target);
-	if (!cfg.ok || cacheOnly || cfg.format === "azure") return modeView(cfg, target);
+	const args = draftArgs(values);
+	if (editingProvider !== undefined && (target !== "chat" || !providerIds(args).includes(editingProvider))) throw new ApiError("要编辑的供应商无效。");
+	const cfg = editingProvider ? providerConfig(args, editingProvider) : resolveConfig(args, target);
+	const result = catalog => ({ ...modeView(cfg, modeTarget(args, target), catalog), testedProviders: testedProviders(args, readState()) });
+	if (!cfg.ok || cacheOnly || cfg.format === "azure") return result();
 	try {
 		const catalog = await getCatalog(cfg, { force, timeout: WAIT.models });
-		return modeView(cfg, target, catalog);
+		return result(catalog);
 	} catch (error) {
-		return { ...modeView(cfg, target), warning: failureText(error, ...requestSecrets(cfg)) };
+		return { ...result(), warning: failureText(error, ...requestSecrets(cfg)) };
 	}
+}
+
+/** 只给模型列表标注上游声明的能力，未知的能力不按模型名推断。 */
+function modelFeatures(catalog) {
+	const features = {};
+	for (const id of catalog.ids) {
+		const caps = catalog.capabilities[id];
+		if (!caps) continue;
+		const names = [];
+		if (caps.vision) names.push("vision");
+		if (caps.thinking || caps.effort?.some(level => level !== "none")) names.push("thinking");
+		if (caps.tools) names.push("tools");
+		if (caps.speed?.some(level => level === "fast" || level === "ultrafast")) names.push("fast");
+		if (caps.image) names.push("image");
+		if (names.length) features[id] = names;
+	}
+	return features;
 }
 
 /**
  * 向服务商要模型列表，让面板里可以直接选。
  * @param {{values?:object,target?:"chat"|"image"|"compose"|"vision",force?:boolean}} body values 是草稿，target 指定任务，force 表示手动刷新
- * @returns {Promise<object>} { ok, models, hidden, cache, warning? } 或 { ok: false, error }。对话列表默认隐藏嵌入、语音等模型，绘图列表展示所有模型。
+ * @returns {Promise<object>} { ok, models, hidden, latest?, features?, cache, warning? } 或 { ok: false, error }。对话列表默认隐藏嵌入、语音等模型，绘图列表展示所有模型。
  */
 async function models({ values, target = "chat", force = false }) {
 	if (!["chat", "image", "compose", "vision"].includes(target)) throw new ApiError("未知的模型类型。");
@@ -326,10 +454,14 @@ async function models({ values, target = "chat", force = false }) {
 	try {
 		const catalog = await getCatalog(source, { force, timeout: WAIT.models });
 		const all = catalog.ids;
+		const features = modelFeatures(catalog);
+		const latest = latestModels(all, catalog.capabilities);
 		return {
 			ok: true,
 			models: target === "image" ? all : all.filter(isChatModel),
 			hidden: target === "image" ? [] : all.filter(id => !isChatModel(id)),
+			...(latest.length < all.length && { latest }),
+			...(Object.keys(features).length && { features }),
 			cache: cacheSummary(catalog),
 			...(catalog.error && { warning: catalog.error }),
 		};
@@ -400,6 +532,12 @@ const ACTIONS = {
 	"clear-conversations": () => {
 		clearConversations();
 		return { ok: true };
+	},
+	"clear-all": () => {
+		clearConversations();
+		resetStats();
+		clearModelCache();
+		return buildView();
 	},
 };
 

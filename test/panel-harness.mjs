@@ -48,7 +48,7 @@ export async function openPanel({ args = {}, app: tool, seed, runner, transport 
 			return { status: 200, json: async () => JSON.parse(JSON.stringify(data)) };
 		} catch (error) {
 			if (!(error instanceof ApiError)) throw error;
-			return { status: error.status, json: async () => ({ ok: false, error: error.message }) };
+			return { status: error.status, json: async () => error.toJSON() };
 		}
 	};
 
@@ -57,11 +57,23 @@ export async function openPanel({ args = {}, app: tool, seed, runner, transport 
 
 	const { app, layer } = document.containers;
 	const isButton = text => element => element.tagName === "BUTTON" && element.textContent === text;
-	const everything = predicate => [...app.findAll(predicate), ...layer.findAll(predicate)];
+	const everything = predicate => [...layer.findAll(predicate), ...app.findAll(predicate)];
 	const tabs = () => app.findAll(element => element.tagName === "BUTTON" && element.hasClass("tab"));
 	const cards = () => app.findAll(element => element.tagName === "SECTION" && element.hasClass("card"));
 	const cardOf = title => cards().find(card => card.querySelector("h2")?.textContent === title);
 	const pick = (node, selector) => node.querySelector(selector)?.textContent ?? "";
+	// 供应商表单在弹窗里。优先进入当前配置，未添加时从内置服务开始。
+	const form = title => {
+		const card = panel.section(title);
+		if (title !== "模型供应商" || card.querySelector(".editor-mask")) return card;
+		const active = card.findAll(el => el.hasClass("provider") && el.getAttribute("aria-current") === "true")[0];
+		if (active) active.click();
+		else {
+			panel.cardButton(title, "添加服务商").click();
+			panel.button("Grok").click();
+		}
+		return panel.section(title);
+	};
 
 	const panel = {
 		app,
@@ -102,12 +114,12 @@ export async function openPanel({ args = {}, app: tool, seed, runner, transport 
 		},
 		/** 卡片里标签为 label 的那一行 */
 		row(title, label) {
-			const found = panel.section(title).findAll(element => element.hasClass("row") && element.querySelector(".label")?.textContent === label)[0];
+			const found = form(title).findAll(element => element.hasClass("row") && element.querySelector(".label")?.textContent === label)[0];
 			assert.ok(found, `卡片「${title}」里没有「${label}」这一行`);
 			return found;
 		},
-		hasRow: (title, label) => panel.section(title).findAll(element => element.hasClass("row") && element.querySelector(".label")?.textContent === label).length > 0,
-		labels: title => panel.section(title).findAll(element => element.hasClass("label")).map(element => element.textContent),
+		hasRow: (title, label) => form(title).findAll(element => element.hasClass("row") && element.querySelector(".label")?.textContent === label).length > 0,
+		labels: title => form(title).findAll(element => element.hasClass("label")).map(element => element.textContent),
 		/** 一行里的输入框（input 或 textarea） */
 		input: (title, label) => panel.row(title, label).findAll(element => element.tagName === "INPUT" || element.tagName === "TEXTAREA")[0],
 		/** 卡片里第一个多行输入框 */
@@ -121,7 +133,7 @@ export async function openPanel({ args = {}, app: tool, seed, runner, transport 
 		select: (title, label) => panel.row(title, label).querySelector("select"),
 		/** 一行右边的文字 */
 		value: (title, label) => panel.row(title, label).querySelector(".value").textContent,
-		/** 概览页没有标题的那张卡片（顶部的服务商卡） */
+		/** 概览页顶部的任务模型卡片 */
 		hero: () => {
 			if (panel.page() !== "概览") panel.go("概览");
 			return cards().find(card => card.querySelector(".hero"));
@@ -133,10 +145,10 @@ export async function openPanel({ args = {}, app: tool, seed, runner, transport 
 			return found.querySelector(".value").textContent;
 		},
 		hasHeroRow: label => panel.hero().findAll(element => element.hasClass("row") && element.querySelector(".label")?.textContent === label).length > 0,
-		/** 概览页「数据」里的四块：名称 → { value, note, meter } */
+		/** 概览页「统计数据」里的四块：名称 → { value, note, meter } */
 		tiles() {
 			const found = {};
-			for (const tile of panel.section("数据").findAll(element => element.hasClass("tile"))) {
+			for (const tile of panel.section("统计数据").findAll(element => element.hasClass("tile"))) {
 				found[pick(tile, ".k")] = { value: pick(tile, ".v"), note: pick(tile, ".s"), meter: tile.querySelector("svg") };
 			}
 			return found;
@@ -159,23 +171,21 @@ export async function openPanel({ args = {}, app: tool, seed, runner, transport 
 		},
 
 		// ---- 接管（开关）----
-		switchOf: name => everything(element => element.tagName === "BUTTON" && element.getAttribute("role") === "switch" && element.getAttribute("aria-label") === name)[0],
-		/** 先翻到接管页，点一下这一项的开关 */
+		switchOf(name) {
+			if (panel.page() !== "概览") panel.go("概览");
+			return everything(element => element.tagName === "BUTTON" && element.getAttribute("role") === "switch" && element.getAttribute("aria-label") === name)[0];
+		},
 		toggle(name) {
-			panel.section(name);
 			panel.switchOf(name).click();
 		},
 		isOn: name => {
-			panel.section(name);
 			return panel.switchOf(name).getAttribute("aria-checked") === "true";
 		},
-		/** 接管卡片里被高亮的那一句说明 */
-		activeNote: name => panel.section(name).findAll(element => element.hasClass("state") && element.hasClass("active")).map(element => element.textContent),
 
 		// ---- 按钮、保存栏、提示、弹层 ----
 		/** 卡片里的按钮（几张卡片都有同名按钮时用它） */
 		cardButton(title, text) {
-			const found = panel.section(title).findAll(isButton(text))[0];
+			const found = (text === "添加服务商" ? panel.section(title) : form(title)).findAll(isButton(text))[0];
 			assert.ok(found, `卡片「${title}」里没有按钮「${text}」`);
 			return found;
 		},
@@ -189,7 +199,7 @@ export async function openPanel({ args = {}, app: tool, seed, runner, transport 
 		barShown: () => layer.querySelector(".savebar").hasClass("show"),
 		barCount: () => layer.querySelector(".savebar").querySelector(".count").textContent,
 		toast: () => layer.querySelector(".toast"),
-		/** 选择模型的弹层 */
+		/** 底部弹层 */
 		sheet: () => layer.querySelector(".sheet-mask"),
 		/** 弹层里能点的模型名 */
 		sheetItems: () => (layer.querySelector(".sheet-mask")?.findAll(element => element.hasClass("pick")) ?? []).map(element => element.textContent),
