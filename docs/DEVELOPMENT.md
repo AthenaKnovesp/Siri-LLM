@@ -88,19 +88,17 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 
 ## 自己托管脚本
 
-模块里脚本的位置由构建时的环境变量 `SCRIPT_BASE` 决定。
+`npm run build` 默认把四份配置的脚本地址指向 `https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/dist`。发布时请把四份 `Siri.LLM.*` 配置和 `dist/` 下的五个 `.js` 文件一起提交到 `main` 分支。安装时使用 [README 中的订阅链接](../README.md#安装)。
 
-- 设了网址前缀：script-path 是完整网址，装的时候各工具自动下载脚本。放到自己的 GitHub 仓库时这样构建，再用配置文件的 raw 链接安装：
+- 如需改用其他仓库，构建时指定 `SCRIPT_BASE`。
 
   ```bash
   SCRIPT_BASE=https://raw.githubusercontent.com/你的用户名/仓库名/main/dist npm run build
   ```
 
-- 没设：script-path 是相对路径。把 `Siri.LLM.sgmodule` 和 `dist` 里的五个 `.js` 文件放进 Surge 的配置目录（同一层）。只有 Surge 能这样用，另外三个工具的脚本必须是网址。
+- 如需在 Surge 本地加载脚本，运行 `SCRIPT_BASE="" npm run build`，再把 `Siri.LLM.sgmodule` 和 `dist` 里的五个 `.js` 文件放到同一个配置目录。其他三个工具需要完整的脚本网址。
 
-配置里的图标地址也从这个前缀换出来：末尾的 `/dist` 换成 `/docs/icon.png`（Surge、Loon、Stash 有图标字段，Quantumult X 没有）。前缀不以 `/dist` 结尾、或没设，就不写图标。
-
-仓库里提交的四个配置文件是用 `SCRIPT_BASE=https://raw.githubusercontent.com/githubdulong/Script/master/BabyBackup/siri-llm/dist` 构建的。改了代码重新构建、提交前要带上同样的 `SCRIPT_BASE`，否则配置会退回相对路径，从 raw 链接就装不了了。
+Surge、Loon 和 Stash 的图标地址由脚本前缀末尾的 `/dist` 替换为 `/docs/icon.png` 得到。前缀为空或不以 `/dist` 结尾时省略图标。Quantumult X 没有图标字段。
 
 ## 没做的想法
 

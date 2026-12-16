@@ -1,18 +1,17 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { build } from "esbuild";
 import { bundleOptions } from "./bundle-options.mjs";
-import { renderLoon, renderModule, renderQuanX, renderStash } from "./src/module.mjs";
+import { DEFAULT_SCRIPT_BASE, renderLoon, renderModule, renderQuanX, renderStash } from "./src/module.mjs";
 
 /**
  * 构建：把入口打成各个代理工具都能直接加载的单文件脚本（dist/），
  * 并生成四个工具的配置文件：Siri.LLM.sgmodule（Surge）、.lpx（Loon）、.quanx.conf（Quantumult X）、.stoverride（Stash）。
  *
- * 环境变量 SCRIPT_BASE：脚本所在网址的前缀，例如 https://raw.githubusercontent.com/你/仓库/main/dist
- *   - 设置了：配置里的脚本路径是完整网址，装的时候各个工具自动下载脚本；
- *   - 没设置：脚本路径是文件名，把 Surge 模块和 dist 里的 .js 放进 Surge 配置目录即可（其余三个工具要用网址）。
+ * 默认从本仓库 main 分支的 dist/ 加载脚本。设置 SCRIPT_BASE 可改用其他托管地址。
+ * 将 SCRIPT_BASE 设为空字符串时只写文件名，供 Surge 在本地加载同目录的脚本。
  */
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
-const scriptBase = process.env.SCRIPT_BASE ?? "";
+const scriptBase = process.env.SCRIPT_BASE ?? DEFAULT_SCRIPT_BASE;
 
 mkdirSync("dist", { recursive: true });
 await build({ ...bundleOptions, logLevel: "info" });

@@ -4,14 +4,14 @@ import { test } from "node:test";
 import { ARGUMENTS } from "../src/arguments.mjs";
 import { bundleOptions } from "../bundle-options.mjs";
 import { ENTRY_PATH, IMAGE_HOST, OAUTH_HOST, PATTERNS, SIRI_HOST } from "../src/constants.mjs";
-import { renderLoon, renderModule, renderQuanX, renderStash } from "../src/module.mjs";
+import { DEFAULT_SCRIPT_BASE, renderLoon, renderModule, renderQuanX, renderStash } from "../src/module.mjs";
 
 /**
  * 四个工具的配置文件：写法对照用户自己的去广告模块（芒果TV、优酷的 .lpx / .quanx.conf / .stoverride），
  * 并且彼此对得上：拦截地址、主机名、超时、参数、脚本文件名。
  */
 const BASE = "https://raw.example.com/me/repo/main/dist";
-const ICON = "https://raw.githubusercontent.com/githubdulong/Script/master/BabyBackup/icons/siri-llm.png";
+const ICON = "https://raw.example.com/me/repo/main/docs/icon.png";
 const options = { version: "1.2.3", date: "2026-11-05 03:12:00", scriptBase: BASE };
 const files = { Surge: renderModule(options), Loon: renderLoon(options), "Quantumult X": renderQuanX(options), Stash: renderStash(options) };
 const HOSTS = [SIRI_HOST, OAUTH_HOST, IMAGE_HOST];
@@ -252,7 +252,13 @@ test("脚本路径：不给网址前缀就是文件名；前缀末尾有斜杠�
 	}
 });
 
-test("图标：给了脚本前缀才写本仓库图标地址，没给就不写；Quantumult X 没有图标字段", () => {
+test("默认发布地址指向 Siri-LLM 的 main 分支，Loon 和 Stash 链接到同一仓库", () => {
+	assert.equal(DEFAULT_SCRIPT_BASE, "https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/dist");
+	assert.ok(lines(files.Loon).includes("#!homepage=https://github.com/AthenaKnovesp/Siri-LLM"));
+	assert.ok(lines(files.Stash).includes("homepage: 'https://github.com/AthenaKnovesp/Siri-LLM'"));
+});
+
+test("图标：脚本前缀末尾的 /dist 换成 /docs/icon.png；Quantumult X 没有图标字段", () => {
 	const expected = { Surge: `#!icon = ${ICON}`, Loon: `#!icon=${ICON}`, Stash: `icon: '${ICON}'` };
 	const render = scriptBase => ({ Surge: renderModule({ version: "1", date: "d", scriptBase }), Loon: renderLoon({ date: "d", scriptBase }), Stash: renderStash({ version: "1", date: "d", scriptBase }) });
 	for (const scriptBase of [BASE, `${BASE}/`]) {
