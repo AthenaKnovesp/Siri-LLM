@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="#安装">订阅安装</a> · <a href="#本仓库的累计优化">累计优化</a> · <a href="docs/USAGE.md">使用说明</a> · <a href="docs/DEVELOPMENT.md">开发与自托管</a>
+  <a href="#安装">订阅安装</a> · <a href="#页面截图">页面截图</a> · <a href="#本仓库的累计优化">累计优化</a> · <a href="docs/USAGE.md">使用说明</a> · <a href="docs/DEVELOPMENT.md">开发与自托管</a>
 </p>
 
 Siri-LLM 通过 iOS 的千问扩展，把 Siri 问答、写作工具的「撰写」和相机的「视觉智能」交给你选择的模型。你可以接着上一轮对话追问，也可以让 Siri 调用绘图模型生成图片。
@@ -37,6 +37,23 @@ Quantumult X 使用**远程重写**，模型和密钥在网页面板里设置。
 2. 在「模型 → 模型供应商」点「添加服务商」或编辑已有配置。填写密钥、选择模型，按需设置思考强度和响应速度。中转还需填写地址。配置名称留空可自动生成。点「测试连接」，通过后点右上角的「完成」。
 3. 在下方「任务分配」给「对话」选中刚才的配置，点「保存」。写作和识图默认跟随对话。
 4. 对 Siri 说「问千问，为什么天空是蓝色的？」打开「概览 → 最近请求」，核对使用的模型和耗时。
+
+## 页面截图
+
+以下截图来自浏览器手机模式，模型配置、连接测试结果和请求统计均为本地示例数据。点击图片可查看原图。
+
+| 概览 | 模型与任务分配 | 添加服务商 |
+| :---: | :---: | :---: |
+| [![各项任务的模型、开关和请求统计](docs/screenshots/overview.png)](docs/screenshots/overview.png) | [![为对话、绘图、写作和识图分别指定模型](docs/screenshots/models.png)](docs/screenshots/models.png) | [![选择内置服务商、通用协议或常用服务](docs/screenshots/add-provider.png)](docs/screenshots/add-provider.png) |
+
+<details>
+<summary>查看深色模式下的服务商配置、提示词和设置</summary>
+
+| 服务商配置 | 提示词 | 设置 |
+| :---: | :---: | :---: |
+| [![选择模型、调整思考强度和响应速度并测试连接](docs/screenshots/configure.png)](docs/screenshots/configure.png) | [![查看 Siri 内置对话提示词或切换到自定义提示词](docs/screenshots/prompts.png)](docs/screenshots/prompts.png) | [![设置等待时间、回答长度、账号名和日志级别](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
+
+</details>
 
 ## 本仓库的累计优化
 

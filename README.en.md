@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="#installation">Installation</a> · <a href="#improvements-in-this-repository">Improvements</a> · <a href="docs/USAGE.md">User guide (中文)</a> · <a href="docs/DEVELOPMENT.md">Development and self-hosting (中文)</a>
+  <a href="#installation">Installation</a> · <a href="#screenshots">Screenshots</a> · <a href="#improvements-in-this-repository">Improvements</a> · <a href="docs/USAGE.md">User guide (中文)</a> · <a href="docs/DEVELOPMENT.md">Development and self-hosting (中文)</a>
 </p>
 
 Siri-LLM uses the Qianwen (千问) extension on iOS to route Siri questions, Compose in Writing Tools, and Visual Intelligence in the camera to models you choose. You can ask follow-up questions or have Siri generate images.
@@ -40,6 +40,23 @@ The panel and detailed guides are in Chinese. The steps below include the labels
 2. Go to **模型 → 模型供应商** (Models → Providers). Tap **添加服务商** (Add provider) or edit an existing profile. Enter your API key and choose a model. If you use a relay, enter its URL. You can adjust reasoning effort and response speed, or leave the profile name blank to generate one automatically. Tap **测试连接** (Test connection). Once it passes, tap **完成** (Done) in the upper right.
 3. Under **任务分配** (Task assignments), select that profile for **对话** (Chat) and tap **保存** (Save). Writing and vision use the chat profile by default.
 4. Try asking Siri “问千问，为什么天空是蓝色的？” (“Ask Qianwen why the sky is blue.”) Open **概览 → 最近请求** (Overview → Recent requests) to check which model answered and how long it took.
+
+## Screenshots
+
+These screenshots use a browser’s mobile mode with sample profiles, connection tests, and request statistics. Select any image to view it at full size.
+
+| Overview | Models and tasks | Add a provider |
+| :---: | :---: | :---: |
+| [![Task models, feature switches, and request statistics](docs/screenshots/overview.png)](docs/screenshots/overview.png) | [![Separate model assignments for chat, image generation, writing, and vision](docs/screenshots/models.png)](docs/screenshots/models.png) | [![Built-in providers, API protocols, and popular services](docs/screenshots/add-provider.png)](docs/screenshots/add-provider.png) |
+
+<details>
+<summary>View provider configuration, prompts, and settings in dark mode</summary>
+
+| Provider configuration | Prompts | Settings |
+| :---: | :---: | :---: |
+| [![Model selection, reasoning effort, response speed, and connection test](docs/screenshots/configure.png)](docs/screenshots/configure.png) | [![Built-in Siri chat prompt and the option to write a custom prompt](docs/screenshots/prompts.png)](docs/screenshots/prompts.png) | [![Timeout, response length, account name, and log level](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
+
+</details>
 
 ## Improvements in this repository
 
