@@ -16,6 +16,18 @@ export function digest(text) {
 	const length = text.length * 2;
 	const data = new DataView(new ArrayBuffer(Math.ceil((length + 9) / 64) * 64));
 	for (let i = 0; i < text.length; i++) data.setUint16(i * 2, text.charCodeAt(i), true);
+	return sha256(data, length);
+}
+
+// CSP、PKCE 和 OAuth 使用 UTF-8。保留原有配置指纹的 UTF-16LE 编码。
+export function digestUtf8(text) {
+	const bytes = encodeURIComponent(text).replace(/%([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+	const data = new DataView(new ArrayBuffer(Math.ceil((bytes.length + 9) / 64) * 64));
+	for (let i = 0; i < bytes.length; i++) data.setUint8(i, bytes.charCodeAt(i));
+	return sha256(data, bytes.length);
+}
+
+function sha256(data, length) {
 	data.setUint8(length, 0x80);
 	data.setUint32(data.byteLength - 4, length * 8);
 

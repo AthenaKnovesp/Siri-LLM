@@ -1,12 +1,9 @@
-import sha256 from "node-forge/lib/sha256.js";
-import util from "node-forge/lib/util.js";
+import { digestUtf8 } from "../security/digest.mjs";
 import { base64ToBytes, bytesToBase64 } from "../core/bytes.mjs";
 
 export const ISSUER = "https://auth.openai.com";
-// forge 的 UTF-8 转换依赖宿主提供旧式 escape / unescape。用标准 URI 编码转换字节。
-const utf8 = text => encodeURIComponent(text).replace(/%([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
-export const hash = text => sha256.create().update(utf8(text)).digest();
-export const hash64 = text => util.encode64(hash(text).getBytes());
+const hash = text => Uint8Array.from(digestUtf8(text).match(/../g), hex => parseInt(hex, 16));
+export const hash64 = text => bytesToBase64(hash(text));
 export const challenge = verifier => hash64(verifier).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 
 function decode(value) {
@@ -16,12 +13,12 @@ function decode(value) {
 	return String.fromCharCode(...bytes);
 }
 
-const json = value => JSON.parse(decodeURIComponent(util.bytesToHex(decode(value)).replace(/../g, "%$&")));
-
 // 只信任固定 OpenAI JWKS 中的 RS256 签名密钥。QX 脚本环境无需提供 Web Crypto、Buffer 或 atob。
 export async function verifyIdentity(token, jwks, clientId, nonce) {
 	const parts = token.split(".");
 	if (parts.length !== 3 || !Array.isArray(jwks?.keys)) throw new Error();
+	const { default: util } = await import("node-forge/lib/util.js");
+	const json = value => JSON.parse(decodeURIComponent(util.bytesToHex(decode(value)).replace(/../g, "%$&")));
 	const [header, payload, signature] = parts;
 	const info = json(header);
 	if (info.alg !== "RS256" || !info.kid || typeof info.kid !== "string" || info.crit !== undefined) throw new Error();
@@ -33,7 +30,7 @@ export async function verifyIdentity(token, jwks, clientId, nonce) {
 	const { default: jsbn } = await import("node-forge/lib/jsbn.js");
 	const integer = value => new jsbn.BigInteger(util.bytesToHex(decode(value)), 16);
 	const key = rsa.setPublicKey(integer(jwk.n), integer(jwk.e));
-	if (key.n.bitLength() < 2048 || !key.verify(hash(header + "." + payload).getBytes(), decode(signature))) throw new Error();
+	if (key.n.bitLength() < 2048 || !key.verify(String.fromCharCode(...hash(header + "." + payload)), decode(signature))) throw new Error();
 	const data = json(payload);
 	const audience = Array.isArray(data.aud) ? data.aud : [data.aud];
 	if (data.iss !== ISSUER || !audience.includes(clientId) || ((audience.length > 1 || data.azp !== undefined) && data.azp !== clientId) ||

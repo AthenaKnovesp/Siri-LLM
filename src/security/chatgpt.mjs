@@ -1,29 +1,13 @@
 import { $app, Storage, fetch } from "../core/deps.mjs";
 import { digest } from "./digest.mjs";
+import { ACCOUNT_KEY, OAUTH_ROOT, activeAccount, needsRefresh, validAccountId } from "../oauth/shared.mjs";
 
+export { TICKET_KEY, isSecret, validAccountId } from "../oauth/shared.mjs";
 export const isQX = $app === "Quantumult X";
-export const QX_ORIGIN = "http://127.0.0.1:9999";
-export const OAUTH_ROOT = QX_ORIGIN + "/siri-llm/oauth/";
-export const ACCOUNT_KEY = "SiriLLMOAuthAccounts";
-export const TICKET_KEY = "SiriLLMOAuthTicket";
-
-export const validAccountId = id => typeof id === "string" && /^[a-f0-9]{32}$/.test(id);
-export const isSecret = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
-export const isToken = value => typeof value === "string" && /^[!-~]{1,32768}$/.test(value);
-export const hasPlanScope = scope => typeof scope === "string" && scope.split(/\s+/).includes("chatgpt.tokens.use.direct");
-export const needsRefresh = (account, now = Date.now()) =>
-	account.expiresAt - now <= 300_000 && now >= (account.earliestRefreshAt ?? 0);
 
 function accounts() {
 	const saved = isQX && Storage.getItem(ACCOUNT_KEY);
 	return Array.isArray(saved) ? saved.filter(a => validAccountId(a?.id) && typeof a.label === "string") : [];
-}
-
-export function activeAccount(a) {
-	return hasPlanScope(a?.scope) && isToken(a.accessToken) && isToken(a.refreshToken)
-		&& Number.isSafeInteger(a.expiresAt) && Number.isSafeInteger(a.earliestRefreshAt ?? 0)
-		&& typeof a.clientId === "string" && !!a.clientId && typeof a.sub === "string" && !!a.sub
-		&& isSecret(a.secret);
 }
 
 // 只有这三个字段可以返回网页。退出清除会话，新授权生成新 secret，普通续期不变。

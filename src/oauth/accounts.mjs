@@ -1,6 +1,7 @@
 import { Storage, fetch } from "./qx.mjs";
-import { ACCOUNT_KEY, OAUTH_ROOT, activeAccount, hasPlanScope, isSecret, isToken, needsRefresh, validAccountId } from "../security/chatgpt.mjs";
-import { ISSUER, challenge, hash, verifyIdentity } from "./identity.mjs";
+import { ACCOUNT_KEY, OAUTH_ROOT, activeAccount, hasPlanScope, isSecret, isToken, needsRefresh, validAccountId } from "./shared.mjs";
+import { digestUtf8 } from "../security/digest.mjs";
+import { ISSUER, challenge, verifyIdentity } from "./identity.mjs";
 
 const PREFIX = "SiriLLMOAuth";
 const PENDING = PREFIX + "Pending";
@@ -122,12 +123,12 @@ async function exchange(params, pending) {
 	if (previous && (previous.sub !== sub || previous.clientId !== clientId || previous.secret !== pending.previous)) throw new AuthError("账号身份或登录状态发生变化，请重新选择。");
 	if (!previous && list.some(account => account.clientId === clientId)) throw new AuthError("该账号已注册，请选择重新授权。");
 	const session = tokens(data);
-	const id = previous?.id ?? hash("account:" + pending.nonce + clientId).toHex().slice(0, 32);
+	const id = previous?.id ?? digestUtf8("account:" + pending.nonce + clientId).slice(0, 32);
 	const mail = typeof email === "string" && /^([^@\s])[^@\s]*@([\w.-]+)$/.exec(email);
 	const label = (mail ? mail[1] + "***@" + mail[2] : "ChatGPT") + " · " + id.slice(0, 6);
 	// 已确认身份但未授予套餐权限时，仅保留登录身份和注册，不能沿用上次的推理凭据。
 	const record = { id, clientId, sub, label, idToken: data.id_token };
-	if (session) Object.assign(record, session, { secret: hash(pending.nonce + session.refreshToken).toHex() });
+	if (session) Object.assign(record, session, { secret: digestUtf8(pending.nonce + session.refreshToken) });
 	save(ACCOUNT_KEY, previous ? list.map(item => item.id === id ? record : item) : [...list, record]);
 	if (!session) throw new AuthError(NO_PLAN);
 }

@@ -8,8 +8,9 @@ import { bundleOptions } from "../bundle-options.mjs";
 import { createQuantumultX } from "./platform-env.mjs";
 import { AGENTS, composeBody, joinDeltas, parseFrames, siriBody, visionBody } from "./helpers.mjs";
 import { SIRI_HOST } from "../src/core/constants.mjs";
+import { digest, digestUtf8 } from "../src/security/digest.mjs";
 
-const { outputFiles } = await build({ ...bundleOptions, write: false });
+const { outputFiles, metafile } = await build({ ...bundleOptions, write: false, metafile: true });
 const script = outputFiles.find(file => file.path.endsWith("SiriLLM.oauth.js")).text;
 const issuer = "https://auth.openai.com";
 const origin = "http://127.0.0.1:9999";
@@ -34,7 +35,12 @@ function identity(claims = {}, alg = "RS256") {
 }
 
 const response = (body, statusCode = 200) => ({ statusCode, body: JSON.stringify(body), headers: {} });
-function setup() {
+// QX 通过脚本参数提供能力，不应探测跨平台、DOM 或 Node 环境。
+const restricted = {
+	globalThis: undefined, window: { postMessage() {} }, MutationObserver: class {},
+	process: { versions: { node: "unavailable" } }, navigator: null,
+};
+function setup(constrained = false) {
 	const { store, globals } = createQuantumultX();
 	const logs = [];
 	const calls = [];
@@ -57,7 +63,8 @@ function setup() {
 			Object.assign($request.headers, { "Content-Type": "application/json" }, headers);
 			$request.body = JSON.stringify(body);
 		}
-		vm.runInNewContext(script, { ...globals, $request, $done: resolve, escape: undefined, unescape: undefined,
+		vm.runInNewContext(constrained ? "Object.freeze(Object.prototype);\n" + script : script, {
+			...globals, ...(constrained && restricted), $request, $done: resolve, escape: undefined, unescape: undefined,
 			console: { log: (...values) => logs.push(values) } });
 	});
 	const post = async (...args) => JSON.parse((await run(...args)).body);
@@ -121,14 +128,49 @@ test("QX 独立诊断脚本仅返回能力和匹配结果，不读存储或回�
 	assert.doesNotMatch(replies[0].body, /hidden|Authorization|code=|127\.0\.0\.1/);
 });
 
-test("QX 初始化异常会返回固定诊断代号，不把错误和原始请求带到页面", () => {
+test("OAuth UTF-8 摘要与既有 UTF-16LE 指纹分别匹配标准 SHA-256", () => {
+	for (const text of ["", "你好，Siri 🌙 %", ...[55, 56, 63, 64, 65, 2048].map(n => "a".repeat(n))]) {
+		assert.equal(digestUtf8(text), createHash("sha256").update(text, "utf8").digest("hex"));
+		assert.equal(digest(text), createHash("sha256").update(text, "utf16le").digest("hex"));
+	}
+});
+
+test("QX 首页不加载跨平台工具，也不读取全局对象或浏览器环境", () => {
+	const host = new Proxy({}, { has() { throw new Error("不应探测平台"); } });
+	for (const env of [{ globalThis: host }, { globalThis: undefined }, restricted]) {
+		const replies = [];
+		vm.runInNewContext(script, { ...env, $request: { url: root }, $done: value => replies.push(value) });
+		assert.equal(replies.length, 1);
+		assert.equal(replies[0].status, "HTTP/1.1 200 OK");
+		assert.match(replies[0].body, /ChatGPT 账号管理/);
+	}
+	const inputs = Object.entries(metafile.outputs["dist/SiriLLM.oauth.js"].inputs);
+	assert.deepEqual(inputs.filter(([name, info]) => name.includes("@nsnanocat") && info.bytesInOutput), []);
+});
+
+test("QX 冻结内置原型且缺少全局对象时，首页、PKCE 和 RSA 回调均正常，伪造签名仍拒绝", async () => {
+	const { run, login, post, finish, accounts, tokens } = setup(true);
+	const home = await run("");
+	assert.equal(home.status, "HTTP/1.1 200 OK");
+	for (const [, content] of home.body.matchAll(/<(?:script|style)>(.*?)<\/(?:script|style)>/gs)) {
+		assert.ok(home.headers["Content-Security-Policy"].includes(createHash("sha256").update(content).digest("base64")));
+	}
+	const account = await login();
+	assert.equal(account.secret, createHash("sha256").update(params.nonce + tokens.refresh_token).digest("hex"));
+	tokens.id_token = tokens.id_token.replace(/\.[^.]+$/, "." + Buffer.alloc(256).toString("base64url"));
+	await post("authorize", { ...params, id: account.id });
+	assert.match((await finish()).body, /身份验证失败/);
+	assert.deepEqual(accounts(), [account]);
+});
+
+test("QX 请求异常只返回固定诊断代号，不把错误和原始请求带到页面", () => {
 	const replies = [];
-	const host = new Proxy({}, { has() { throw new Error("private runtime value"); } });
 	vm.runInNewContext(script, {
-		globalThis: host, $request: { url: root + "callback?code=private" }, $done: value => replies.push(value),
+		$request: { get headers() { throw new Error("private runtime value"); }, url: root + "callback?code=private" },
+		$done: value => replies.push(value),
 	});
 	assert.equal(replies.length, 1);
-	assert.equal(replies[0].body, "Siri-LLM QX-INIT");
+	assert.equal(replies[0].body, "Siri-LLM QX-REQUEST");
 	assert.equal(replies[0].headers["Cache-Control"], "no-store");
 });
 

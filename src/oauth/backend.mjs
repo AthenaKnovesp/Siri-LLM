@@ -1,6 +1,6 @@
 import { Storage } from "./qx.mjs";
 import { headerOf } from "../core/headers.mjs";
-import { OAUTH_ROOT, QX_ORIGIN, TICKET_KEY, isSecret, validAccountId } from "../security/chatgpt.mjs";
+import { OAUTH_ROOT, QX_ORIGIN, TICKET_KEY, isSecret, validAccountId } from "./shared.mjs";
 import { AuthError, authorize, callback, fresh, logout, refresh, save, summary } from "./accounts.mjs";
 import { headers, page } from "./page.mjs";
 
