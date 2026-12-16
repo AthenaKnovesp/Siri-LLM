@@ -316,8 +316,12 @@ test("概览：按页面顺序测试对话、绘图、写作和识图，分别�
 	assert.match(calls[1].url, /\/images\/generations$/);
 	assert.match(calls[2].body, /写一句周末问候/);
 	assert.match(calls[3].body, /data:image\/png;base64/);
-	assert.deepEqual(panel.hero().querySelector(".hero").children.map(r => r.querySelector(".badge")?.textContent), Array(4).fill("测试通过"));
-	assert.match(panel.heroValue("最近测试"), /^4\/4 通过 · \d\d-\d\d \d\d:\d\d · \d+\.\d 秒$/);
+	for (const task of panel.hero().querySelector(".hero").children) {
+		const meta = task.querySelector(".provider-meta");
+		assert.ok(meta.querySelector(".eyebrow"));
+		assert.equal(meta.querySelector(".badge").textContent, "测试通过");
+	}
+	assert.match(panel.heroValue("最近测试"), /^4\/4 通过\n\d\d-\d\d \d\d:\d\d · \d+\.\d\u00a0秒$/);
 	const lastTest = panel.hero().querySelector(".last-test");
 	assert.equal(lastTest.parent.children[0].textContent, "测试连接");
 	assert.equal(lastTest.parent.children[1], lastTest);
@@ -327,6 +331,8 @@ test("概览：按页面顺序测试对话、绘图、写作和识图，分别�
 	assert.ok(chat.querySelector(".badge").hasClass("good"));
 	assert.equal(panel.hero().querySelector(".connection"), null);
 	assert.equal(panel.button("测试连接").disabled, false);
+	const { test, connections, imageTests } = readState();
+	assert.deepEqual([test, connections, imageTests], [undefined, undefined, undefined]);
 	panel.button("模型设置").click();
 	assert.equal(panel.page(), "模型");
 });
@@ -341,7 +347,8 @@ test("概览：「最近请求」的「清除」先问一句，点取消什么�
 		},
 	});
 	assert.equal(panel.log().length, 4);
-	assert.equal(panel.hasHeroRow("最近测试"), true);
+	assert.equal(panel.hasHeroRow("最近测试"), false);
+	assert.ok(readState().test.ok);
 
 	panel.cardButton("最近请求", "清除").click();
 	assert.equal(panel.dialog().querySelector("h3").textContent, "清除统计");
@@ -720,7 +727,7 @@ test("测试连接：把草稿交给 Surge 并使用内置问题，等待时按�
 	assert.equal(up.requests[0].body.model, "draft-model");
 	assert.equal(up.requests[0].body.messages.at(-1).content, "只回复：pong");
 	assert.deepEqual(readSettings(), {}, "测试不保存");
-	assert.equal(panel.hero().querySelector(".reply").textContent, "测试回答 <b>粗体</b><script>1</script>");
+	assert.equal(panel.section("模型供应商").querySelector(".reply").textContent, "测试回答 <b>粗体</b><script>1</script>");
 	assert.equal(panel.hasHeroRow("最近测试"), false, "测的是还没保存的模型，和现在用的不是同一个，所以不显示");
 	assert.equal(panel.hero().querySelector(".badge"), null);
 });
@@ -773,7 +780,7 @@ test("测试连接：等待期间放弃了模型草稿，迟到的旧回答不�
 	assert.equal(panel.button("测试连接").disabled, false);
 });
 
-test("测试连接：失败时显示红色的原因，「最近测试」也标红；配置不完整时给出原因（不发请求到服务商）", async t => {
+test("供应商测试：失败原因只在编辑器显示；配置不完整时给出原因（不发请求到服务商）", async t => {
 	const up = await startFakeProvider({ chat: () => ({ status: 401, body: { error: { message: "密钥无效 <img src=x>" } } }) });
 	t.after(() => up.close());
 	const panel = await openPanel({ args: { Provider: "relay", RelayURL: `${up.url}/v1`, RelayModel: "m1" } });
@@ -786,10 +793,9 @@ test("测试连接：失败时显示红色的原因，「最近测试」也标�
 	assert.equal(result.querySelector("details").querySelector(".reply"), null, "错误原因直接可见");
 	assert.match(result.querySelector(".reply").textContent, /上游返回 401：密钥无效 <img src=x>/);
 	assert.equal(panel.count("IMG"), 0);
-	assert.match(panel.heroValue("最近测试"), /^失败 · .* · 上游返回 401/);
-	assert.ok(panel.hero().querySelector(".last-test").querySelector(".value").hasClass("bad"));
+	assert.equal(panel.hasHeroRow("最近测试"), false);
 	assert.equal(panel.hero().querySelector(".badge"), null);
-	assert.deepEqual(panel.pill(), { text: "测试失败", tone: "bad" });
+	assert.deepEqual(panel.pill(), { text: "已接管", tone: "good" });
 
 	panel.choose(panel.select("模型供应商", "供应商"), "claude");
 	panel.cardButton("模型供应商", "测试连接").click();
@@ -811,7 +817,7 @@ test("测试连接：只补密钥时也要保存才生效，更改草稿会清�
 	panel.type(panel.input("模型供应商", "密钥"), "test-key");
 	panel.cardButton("模型供应商", "测试连接").click();
 	await panel.settle();
-	assert.match(panel.hero().querySelector(".meta").textContent, /测试通过，保存后生效/);
+	assert.match(panel.section("模型供应商").querySelector(".meta").textContent, /测试通过，保存后生效/);
 	assert.equal(panel.hero().querySelector(".badge"), null);
 	assert.equal(panel.hasHeroRow("最近测试"), false);
 	assert.equal(panel.pill().text, "未配置");
@@ -821,9 +827,9 @@ test("测试连接：只补密钥时也要保存才生效，更改草稿会清�
 	panel.button("保存").click();
 	await panel.settle();
 	assert.equal(panel.hero().querySelector(".result"), null);
-	assert.match(panel.heroValue("最近测试"), /^成功/);
+	assert.equal(panel.hasHeroRow("最近测试"), false);
 	assert.equal(panel.pill().text, "已接管");
-	assert.equal(panel.hero().querySelector(".hero").children[0].querySelector(".badge").textContent, "测试通过");
+	assert.equal(panel.hero().querySelector(".hero").children[0].querySelector(".badge"), null);
 	assert.equal(up.requests.length, 1);
 	panel.type(panel.input("模型供应商", "密钥"), "another-key");
 	panel.button("保存").click();
@@ -1029,7 +1035,7 @@ test("测试绘图：只在点击查看时打开本次图片，关闭再看不�
 	assert.ok(panel.row("任务分配", "绘图").querySelector(".spin"));
 	assert.equal(panel.layer.querySelector(".check-status").textContent, "正在检测实际绘图");
 	await panel.settle();
-	assert.deepEqual(panel.calls[before].body, { values: { RelayKey: "sk-draft" } });
+	assert.deepEqual(panel.calls[before].body, { values: { RelayKey: "sk-draft" }, temporary: true });
 	assert.match(up.requests[0].body.prompt, /penguin/);
 	assert.equal(up.requests[0].headers.authorization, "Bearer sk-draft");
 	assert.equal(up.requests[0].body.model, "img-1", "保留原来指定的绘图模型");

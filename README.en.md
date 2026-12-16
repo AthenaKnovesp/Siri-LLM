@@ -93,7 +93,7 @@ To find image models for an existing API key or relay, select its profile under 
 
 To use `gpt-image-2`, add a separate GPT profile, select the model, and tap **测试绘图** (Test image generation). **This generates a real image and may incur charges.** After it passes, tap **完成** (Done), select the profile under **任务分配 → 绘图** (Task assignments → Image generation), and save. Keep a text model with tool support assigned to chat.
 
-**Test connection** requires a visible answer that finishes normally. Empty replies, reasoning alone, truncated replies, and interrupted streams fail the test. Renaming a profile preserves its test result. Changing the key, endpoint, model, reasoning effort, or speed requires a new test.
+**Test connection** requires a visible answer that finishes normally. Empty replies, reasoning alone, truncated replies, and interrupted streams fail the test. Renaming a profile preserves its test result. Changing the key, endpoint, model, reasoning effort, or speed requires a new test. Only provider profiles retain their test status. Refreshing the page clears test results in Overview and Task assignments.
 
 The image generation selector shows the model that will generate the image. Overview tracks chat and image tests separately, even when they share a profile. In Task assignments, tap **测试** (Test) beside a task to check it individually. The chat test checks image tool calls and conversation history in sequence without generating an image. When chat is off, both **Overview → Test connection** and **一键测试** (Run all tests) skip chat and image generation. **When chat is on and an image model is assigned, testing image generation individually or as part of a batch generates a real image and may incur extra charges.**
 

@@ -216,7 +216,7 @@ test("填好模型和密钥并测试后再分配任务，概览显示名字和�
 	assert.equal(panel.hero().querySelector(".eyebrow").textContent, "OpenRouter");
 	assert.equal(panel.hero().querySelector(".big").textContent, "openai/gpt-5");
 	assert.doesNotMatch(panel.hero().textContent, /sk-o|密钥来源|恢复服务商/);
-	assert.equal(panel.hero().querySelector(".hero").children[0].querySelector(".badge").textContent, "测试通过");
+	assert.equal(panel.hero().querySelector(".hero").children[0].querySelector(".badge"), null);
 	assert.deepEqual(panel.pill(), { text: "已接管", tone: "good" });
 	assert.equal(panel.app.querySelector(".sub").textContent, panel.page());
 	for (const name of panel.tabNames()) {
@@ -745,7 +745,7 @@ test("新分配绘图时，中转和 OpenAI 兼容的自定义服务商自动使
 	assert.equal(field(savedId(), "ImageModel"), PROVIDERS.openai.image.model);
 });
 
-test("对话和绘图共用 GPT 配置时各自显示实际模型，保存后仍单独显示测试状态", async t => {
+test("对话和绘图共用 GPT 配置时各自显示实际模型，保存后只保留供应商测试状态", async t => {
 	const panel = await openPanel({ args: { Provider: "openai", OpenAIModel: "gpt-6-luna", OpenAIKey: "test-key" } });
 	const requests = stubProvider(t);
 	openConfig(panel, "openai");
@@ -761,7 +761,8 @@ test("对话和绘图共用 GPT 配置时各自显示实际模型，保存后仍
 	assert.equal(JSON.parse(requests.at(-1).body).model, "gpt-image-2.6-flare");
 	panel.button("保存").click();
 	await panel.settle();
-	for (const task of ["对话", "绘图"]) assert.equal(panel.row("任务模型", task).querySelector(".badge").textContent, "测试通过");
+	assert.equal(providerRows(panel)[0].querySelector(".badge").textContent, "对话通过");
+	for (const task of ["对话", "绘图"]) assert.equal(panel.row("任务模型", task).querySelector(".badge"), null);
 	assert.equal(panel.row("任务模型", "绘图").querySelector(".view-image"), null);
 });
 
@@ -1105,7 +1106,7 @@ test("概览：选用自定义服务商后，顶部显示它的名字，允许�
 	assert.equal(panel.hero().querySelector(".eyebrow").textContent, "Ollama");
 	assert.equal(panel.hero().querySelector(".big").textContent, "llama3.2");
 	assert.equal(panel.hasHeroRow("密钥"), false);
-	assert.equal(panel.hero().querySelector(".badge").textContent, "测试通过");
+	assert.equal(panel.hero().querySelector(".badge"), null);
 	assert.equal(panel.hero().findAll(element => element.hasClass("value") && element.hasClass("bad")).length, 0);
 });
 

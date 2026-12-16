@@ -14,28 +14,35 @@ import { draftArgs } from "./save.mjs";
 
 const DRAW_PROMPT = "a baby penguin on an ice floe, flat illustration";
 
+// 概览和任务分配的测试不能改变供应商的连接资格。
+function checkTemporary(temporary) {
+	if (typeof temporary !== "boolean") throw new ApiError("临时测试参数必须是布尔值。");
+}
+
 /**
  * 用草稿里的设置问模型一句话，并记下结果（Surge 里的面板也会显示）。
- * @param {{values?:object,prompt?:string,capability?:string,editingProvider?:string}} body values 是草稿；prompt 是要问的话，不填就问 pong
+ * @param {{values?:object,prompt?:string,capability?:string,editingProvider?:string,temporary?:boolean}} body values 是草稿；prompt 是要问的话，不填就问 pong
  * @returns {Promise<object>} { ok, label, model, ms, metrics, reply | error }
  */
-export async function test({ values, prompt, capability, editingProvider }) {
+export async function test({ values, prompt, capability, editingProvider, temporary = false }) {
+	checkTemporary(temporary);
 	if (capability !== undefined && !["vision", "compose", "context", "tools"].includes(capability)) throw new ApiError("未知的检测项目。");
 	const cfg = resolveConfig(editorArgs(draftArgs(values), editingProvider, !capability), capability);
 	if (!cfg.ok) return { ok: false, error: plain(cfg.error) };
 	if (capability) return testCapability(cfg, capability, Math.min(cfg.timeout, WAIT.test));
 	const text = typeof prompt === "string" ? prompt.trim().slice(0, 2000) : "";
 	const { reply, ...result } = await testModel(cfg, { ...(text && { text }), timeout: Math.min(cfg.timeout, WAIT.test) });
-	recordTest(result);
+	if (!temporary) recordTest(result);
 	return { ok: result.ok, label: cfg.label, model: result.model, ms: result.ms, metrics: result.metrics, ...(result.ok ? { reply } : { error: result.error }) };
 }
 
 /**
  * 用草稿里的设置画一张图（测试绘图）。
- * @param {{values?:object,prompt?:string,editingProvider?:string}} body 编辑器传入纯绘图配置 ID 时单独测试，不改变任务分配
+ * @param {{values?:object,prompt?:string,editingProvider?:string,temporary?:boolean}} body 编辑器传入纯绘图配置 ID 时单独测试，不改变任务分配
  * @returns {Promise<object>} { ok, label, model, ms, mime, width, height, size, b64 | error }
  */
-export async function draw({ values, prompt, editingProvider }) {
+export async function draw({ values, prompt, editingProvider, temporary = false }) {
+	checkTemporary(temporary);
 	const args = draftArgs(values);
 	if (editingProvider !== undefined) {
 		const cfg = resolveConfig(editorArgs(args, editingProvider));
@@ -57,7 +64,7 @@ export async function draw({ values, prompt, editingProvider }) {
 		result = { ok: false, error: failureText(error, ...requestSecrets(image)) };
 	}
 	const ms = Date.now() - started;
-	recordImageTest(imageConnectionId(image, args.Policy), result.ok, editingProvider);
+	if (!temporary) recordImageTest(imageConnectionId(image, args.Policy), result.ok, editingProvider);
 	return { ...result, label: image.label, model: image.model, ms };
 }
 

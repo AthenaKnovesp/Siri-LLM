@@ -371,13 +371,13 @@ export function client(boot) {
 		const note = [p.brand, p.label !== p.brand && p.label, ...[mode?.effort, mode?.speed].filter(Boolean).map(modeLabel)];
 		const result = !changes() && ui.checks[id];
 		const issue = result?.error || info.conflict || info.warning;
-		const passed = result?.ok ?? (image ? info.testOk : undefined);
 		let status;
 		if (ui.checking === id && !changes()) status = badge("检测中");
-		else if (passed === false) status = badge("未通过", "bad");
-		else if (!info.conflict && (passed || id === "chat" && view.status.testedTasks.includes("chat"))) status = badge("测试通过", "good");
+		else if (result?.ok === false) status = badge("未通过", "bad");
+		else if (result?.ok && !info.conflict) status = badge("测试通过", "good");
 		return row(label(title), brandChip(p), grow(paragraph("big", info.model),
-			paragraph("eyebrow", note.filter(Boolean).join(SEP)), issue && paragraph("err", issue)), status, image && result?.ok && viewImage(result), control);
+			div("provider-meta", paragraph("eyebrow", note.filter(Boolean).join(SEP)), status),
+			issue && paragraph("err", issue)), image && result?.ok && viewImage(result), control);
 	};
 
 	const heroCard = () => {
@@ -398,9 +398,9 @@ export function client(boot) {
 			}
 		}
 		const tasks = testTasks();
-		const latest = ui.checks.summary || status;
+		const latest = ui.checks.summary;
 		const lastTest = div("last-test",
-			latest.test && label("最近测试"), latest.test && paragraph("value " + (latest.testOk ? "good" : "bad"), latest.test),
+			latest && [label("最近测试"), h("span", { class: "value " + (latest.testOk ? "good" : "bad") }, latest.test)],
 			tasks.includes("Image") && paragraph("hint", "含实际绘图，可能收费"));
 		const test = button({ text: "测试连接", primary: true, glyph: "play", busy: !!ui.checking, disabled: ui.testBusy || !tasks.length,
 			onclick: () => runCheck(tasks.map(taskId), true) });
@@ -411,7 +411,6 @@ export function client(boot) {
 			config.ok ? null : div("banner bad", icon("alert", 18), h("span", {}, item?.missing ? hint : hint + "请在「模型设置」中修改并保存。")),
 			rows.length > 0 && list(rows),
 			row(test, lastTest),
-			testReply(provider()),
 		);
 	};
 
@@ -802,7 +801,7 @@ export function client(boot) {
 		return list(rows);
 	};
 
-	const testReply = (item, draw = imageOnly(item)) => {
+	const testReply = (item, draw) => {
 		if (ui.testBusy) return wait(draw ? "正在生成测试图片，最多 55 秒。" : "正在等待模型回答，最多 50 秒。");
 		if (ui.testResult?.id !== item.id) return null;
 		return draw ? checkFeedback("draw", ui.testResult) : testResultRow(ui.testResult);
@@ -975,7 +974,7 @@ export function client(boot) {
 	const statusPill = () => {
 		const off = view.features.filter(item => !item.enabled).length;
 		if (!view.config.ok) return { text: "未配置", tone: "bad" };
-		if (!off) return view.status.testOk === false ? { text: "测试失败", tone: "bad" } : { text: "已接管", tone: "good" };
+		if (!off) return { text: "已接管", tone: "good" };
 		return { text: off === view.features.length ? "已全部关闭" : "部分已关闭", tone: "warn" };
 	};
 
@@ -1243,10 +1242,6 @@ export function client(boot) {
 		const draw = imageOnly(item);
 		ui.testBusy = true;
 		ui.testResult = null;
-		if (!draw || id === val("ImageProvider")) {
-			delete ui.checks[draw ? "draw" : "chat"];
-			delete ui.checks.summary;
-		}
 		renderTests();
 		const start = revision;
 		const result = await api(draw ? "draw" : "test", { values: draft, editingProvider: id });
@@ -1270,10 +1265,11 @@ export function client(boot) {
 			ui.checking = id;
 			checkStatus.textContent = "正在检测" + CHECKS[id];
 			renderTests();
-			const result = id === "draw" ? await api("draw", { values: draft }) : await api("test", { values: draft, capability: id === "chat" ? undefined : id });
+			const result = id === "draw" ? await api("draw", { values: draft, temporary: true })
+				: await api("test", { values: draft, temporary: true, capability: id === "chat" ? undefined : id });
 			if (!view || start !== revision) break;
 			ui.checks[id] = result;
-			if (id === "chat" || id === "draw" || result.metrics?.mode) refresh = true;
+			if (result.metrics?.mode) refresh = true;
 		}
 		ui.checking = "";
 		if (!view) return;
@@ -1286,7 +1282,7 @@ export function client(boot) {
 			const pad = n => String(n).padStart(2, "0");
 			const when = pad(now.getMonth() + 1) + "-" + pad(now.getDate()) + " " + pad(now.getHours()) + ":" + pad(now.getMinutes());
 			const text = (changes() ? "草稿 " : "") + count + "/" + ids.length + " 通过";
-			ui.checks.summary = { test: [text, when, seconds(now - began)].join(SEP), testOk: count === ids.length };
+			ui.checks.summary = { test: text + "\n" + when + SEP + seconds(now - began).replace(" ", "\u00a0"), testOk: count === ids.length };
 		}
 		renderTests();
 		if (refresh) {

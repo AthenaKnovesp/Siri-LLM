@@ -141,12 +141,12 @@ test("模型搜索和筛选并排，能力图标靠右排列", () => {
 
 test("模型名独占一行，账号可换行，连接状态与参数同组", () => {
 	assert.match(STYLE, /\.provider \.l1,\.provider p\.l2:not\(\.provider-account\),\.pick>\.grow,\.hero \.big\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
-	assert.match(STYLE, /\.provider \.provider-meta\{display:flex;align-items:center;flex-wrap:wrap/);
+	assert.match(STYLE, /\.provider-meta\{display:flex;align-items:center;flex-wrap:wrap/);
 	assert.match(STYLE, /\.provider-meta \.badge\{margin-left:auto/);
 	assert.match(STYLE, /\.provider-modes\{display:flex;flex-wrap:wrap/);
 	assert.match(STYLE, /:is\(\.row\.provider,\.hero\) \.chip\{[^}]*var\(--thin\)/);
 	assert.match(STYLE, /\.hero \.row\{[^}]*overflow-wrap:anywhere/);
-	assert.match(STYLE, /\.hero \.badge\{margin-left:auto\}/);
+	assert.match(STYLE, /\.hero \.badge\{[^}]*margin-left:0/);
 	assert.doesNotMatch(STYLE, /\.connection\b/);
 });
 

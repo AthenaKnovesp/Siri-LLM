@@ -69,7 +69,7 @@ button.row{border:0;background:none;text-align:left}
 .delete-provider:is(:hover,:active){background:var(--thin)}
 .row.provider .l1{font-size:15px}
 .provider .l1,.provider p.l2:not(.provider-account),.pick>.grow,.hero .big{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.provider .provider-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:4px}
+.provider-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:4px}
 .provider-meta .badge{margin-left:auto;padding-inline:8px}
 .provider-modes{display:flex;flex-wrap:wrap;gap:2px 10px}
 .provider-modes span{white-space:nowrap}
@@ -209,18 +209,14 @@ overflow:auto;overscroll-behavior:contain;padding:6px;border:1px solid var(--lin
 .badge.accent{border-color:transparent;background:var(--soft);color:var(--link)}
 .chip{display:grid;flex:none;place-items:center;width:38px;height:38px;border-radius:13px;background:var(--soft);color:var(--link)}
 
-.hero .row{gap:10px;overflow-wrap:anywhere}
-.hero .row>.label{flex-basis:2.5em}
+.hero .row{gap:8px;padding-block:9px;overflow-wrap:anywhere}
+.hero .row>.label{flex-basis:2em}
+.hero .chip{width:34px;height:34px}
 .hero .big{font-weight:600}
-.hero .eyebrow{margin-top:2px;font-size:13px;color:var(--muted)}
-.hero .badge{margin-left:auto}
-@media (max-width:480px){
-.hero .row:has(.big):has(.badge){display:grid;grid-template-columns:2.5em auto minmax(0,1fr) auto;row-gap:4px}
-.hero .row:has(.big) :is(.feature,.view-image){grid-area:1/4/3/5}
-.hero .row:has(.big) .badge{grid-column:3;justify-self:start;margin-left:0}
-}
+.hero .provider-meta{margin-top:2px;font-size:12.5px;color:var(--muted)}
+.hero .badge{height:20px;padding-inline:6px;margin-left:0}
 .last-test{flex:1;min-width:0;text-align:right;font-size:13px}
-.last-test .label{font-size:12px;color:var(--muted)}
+.last-test .label{margin-right:6px;font-size:12px;color:var(--muted)}
 @media (max-width:380px){.row:has(>.last-test)>.btn{padding-inline:12px}.last-test{font-size:12px}}
 .banner{display:flex;align-items:flex-start;gap:10px;padding:12px 18px;font-size:14px}
 .banner.bad{background:var(--bad-bg);color:var(--bad)}

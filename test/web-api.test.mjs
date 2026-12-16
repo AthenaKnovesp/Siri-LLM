@@ -228,6 +228,12 @@ test("state：绘图配置的问题单独说明，不受对话配置是否完整
 	assert.equal((await api("state")).config.image, null);
 });
 
+test("临时测试标记只接受布尔值，错误输入不会发送请求", async () => {
+	fresh({ Provider: "openai", OpenAIKey: "test", ImageProvider: "openai" });
+	for (const action of ["test", "draw"]) await rejects(api(action, { temporary: "false" }), 400, /布尔值/);
+	assert.equal(surge.calls.length, 0);
+});
+
 test("state：只显示与生效配置匹配的最近测试，和 Surge 面板用同一套写法", async () => {
 	fresh({ Provider: "relay", RelayURL: "http://127.0.0.1:1/v1", RelayModel: "m" });
 	const T = new Date("2026-11-05T03:12:00").getTime();
@@ -764,6 +770,8 @@ test("纯绘图配置：GPT 副本独立测试和分配使用同一绘图模型�
 	}
 	assert.equal(posts.length, 3);
 	failed = true;
+	assert.match((await api("draw", { temporary: true })).error, /404/);
+	assert.deepEqual(buildView().testedProviders, ["openai", editingProvider], "任务绘图失败不撤销供应商资格");
 	assert.match((await api("draw", { editingProvider })).error, /404/);
 	assert.deepEqual(buildView().testedProviders, ["openai"]);
 	assert.deepEqual(readState().test, previous);

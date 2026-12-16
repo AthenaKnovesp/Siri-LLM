@@ -167,6 +167,49 @@ test("QX GPT 副本按订阅顺序显示模型名称，传递 slug 和 Fast，�
 	assert.equal(readSettings()[`Custom_${provider.slice(7)}_AccountId`], account.id);
 });
 
+test("QX 刷新后仅供应商保留测试状态，概览与任务分配清空且不覆盖供应商结果", async t => {
+	qx.reset();
+	saveAccounts(account);
+	unrefTimers(t);
+	saveSettings({ set: {
+		...settings, OpenAIModel: "gpt-6-luna", OpenAIEffort: "none", OpenAIAccountSpeed: "fast",
+		CustomIds: "terra", Custom_terra_Builtin: "openai", Custom_terra_Model: "gpt-6.1-terra",
+		Custom_terra_AuthType: "chatgpt", Custom_terra_AccountId: account.id, Custom_terra_AccountSpeed: "fast",
+		ComposeProvider: "custom:terra", VisionProvider: "custom:terra",
+	} });
+	let fail = false;
+	const mock = t.mock.method($task, "fetch", async ({ body }) => {
+		if (fail) return { statusCode: 400, headers: {}, body: '{"error":{"message":"test failed"}}' };
+		const text = body.includes("input_image") ? "红色" : body.includes("周末问候") ? "周末快乐\n@@@\n一\n二\n三" : "pong";
+		const response = { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text }] }] };
+		return { statusCode: 200, headers: {}, body: "data: " + JSON.stringify({ type: "response.completed", response }) + "\n\n" };
+	});
+	const open = () => openPanel({ app: "Quantumult X" });
+	const statuses = page => page.hero().querySelector(".hero").children.map(row => row.querySelector(".badge")?.textContent);
+	const panel = await open();
+	panel.button("测试连接").click();
+	await panel.settle();
+	assert.deepEqual(statuses(panel), ["测试通过", undefined, "测试通过", "测试通过"]);
+	assert.deepEqual(mock.mock.calls.map(call => JSON.parse(call.arguments[0].body).model), ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-terra"]);
+	const fresh = await open();
+	assert.deepEqual(statuses(fresh), Array(4).fill(undefined));
+	assert.equal(fresh.hasHeroRow("最近测试"), false);
+	assert.doesNotMatch(fresh.section(CARD).textContent, /对话通过/);
+	fresh.cardButton(CARD, "测试连接").click();
+	await fresh.settle();
+	fresh.button("完成").click();
+	fail = true;
+	fresh.go("概览");
+	fresh.button("测试连接").click();
+	await fresh.settle();
+	assert.equal(statuses(fresh)[0], "未通过");
+	const restored = await open();
+	assert.deepEqual(statuses(restored), Array(4).fill(undefined));
+	assert.equal(restored.hasHeroRow("最近测试"), false);
+	assert.match(restored.section(CARD).textContent, /对话通过/);
+	assert.equal(restored.section("任务分配").querySelector(".check-feedback"), null);
+});
+
 test("QX 多个 ChatGPT 配置只显示一个不可用的自动绘图选项，默认不画图", async () => {
 	qx.reset();
 	saveAccounts(account);
