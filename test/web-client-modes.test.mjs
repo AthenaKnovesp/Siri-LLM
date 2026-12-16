@@ -273,18 +273,18 @@ test("中转切换账号和模型后自动识别规格，晚到的上一个账�
 	assert.deepEqual(readSettings(), { RelayKey: "another-key", RelayModel: "deepseek-flash" });
 });
 
-test("绘图工具与思考设置冲突时，检测明确说明未发送，不显示为已发送参数", async t => {
+test("对话测试不附带绘图工具，DeepSeek 可以按所选思考强度发起多轮对话", async t => {
 	const panel = await openPanel({ args: { ...args, RelayProfile: "deepseek" } });
 	const requests = stubHttp(t, "post", (_, done) => done(null, { status: 400 }, "{}"));
 	choose(panel, "思考强度", "high");
 	panel.expand("任务分配");
 	panel.row("任务分配", "对话").querySelector("button").click();
 	await panel.settle();
-	const [tools, context] = panel.row("任务分配", "对话").findAll(el => el.hasClass("check-feedback"));
-	assert.match(tools.querySelector(".check-error").textContent, /DeepSeek/);
-	assert.equal(tools.querySelector("details").querySelector(".check-error"), null);
-	assert.match(tools.querySelector(".check-body").textContent, /未发送模型请求/);
-	assert.doesNotMatch(tools.textContent, /发送 High/);
+	const feedback = panel.row("任务分配", "对话").findAll(el => el.hasClass("check-feedback"));
+	assert.equal(feedback.length, 1);
+	const [context] = feedback;
+	assert.equal(context.querySelector("details").querySelector(".check-error"), null);
+	assert.equal(JSON.parse(requests[0].body).tools, undefined);
 	assert.match(context.textContent, /多轮对话[\s\S]*发送 High/);
 	assert.equal(requests.length, 1);
 });
@@ -292,7 +292,7 @@ test("绘图工具与思考设置冲突时，检测明确说明未发送，不�
 test("连接测试和能力检测的验证结果能同步给正在查看的供应商", async t => {
 	const panel = await openPanel({ args: { ...args, Speed: "fast" } });
 	const requests = stubHttp(t, "post", (_, done, n) => {
-		if (n === 3) return done(null, { status: 400 }, '{"error":{"param":"service_tier","message":"unsupported value"}}');
+		if (n === 2) return done(null, { status: 400 }, '{"error":{"param":"service_tier","message":"unsupported value"}}');
 		done(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"}}],"service_tier":"priority"}');
 	});
 	await panel.settle();
@@ -302,11 +302,11 @@ test("连接测试和能力检测的验证结果能同步给正在查看的供�
 	panel.expand("任务分配");
 	panel.row("任务分配", "对话").querySelector("button").click();
 	await panel.settle();
-	const context = panel.row("任务分配", "对话").findAll(el => el.hasClass("check-feedback"))[1];
+	const context = panel.row("任务分配", "对话").querySelector(".check-feedback");
 	assert.match(context.textContent, /多轮对话[\s\S]*调用 1 次.*模型 \d+ ms/);
 	assert.equal(option(panel, "响应速度", "fast").disabled, true);
 	assert.match(chatRow(panel).textContent, /拒绝/);
-	assert.equal(requests.length, 3);
+	assert.equal(requests.length, 2);
 });
 
 test("连接测试和最近请求分别展示指定、发送和回报档位，未知和零值区分显示", async t => {

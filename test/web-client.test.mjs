@@ -977,8 +977,10 @@ test("任务分配：检测与对应配置同组，折叠后重新展开保留�
 	panel.section(title).querySelector(".card-head").click();
 	assert.equal(panel.hasButton("一键测试"), false);
 	panel.expand(title);
-	assert.deepEqual(panel.row(title, "对话").findAll(el => el.hasClass("badge")).map(el => el.textContent), ["未通过", "通过"]);
-	assert.equal(post.length, 2);
+	assert.deepEqual(panel.row(title, "对话").findAll(el => el.hasClass("badge")).map(el => el.textContent), ["通过"]);
+	assert.doesNotMatch(panel.row(title, "对话").textContent, /绘图工具调用/);
+	assert.equal(post.length, 1);
+	assert.equal(JSON.parse(post[0].body).tools, undefined);
 });
 
 test("绘图任务只选择已测试且支持绘图的供应商，启用后才能测试绘图", async t => {

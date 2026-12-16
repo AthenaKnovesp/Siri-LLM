@@ -342,7 +342,7 @@ export function client(boot) {
 	// 绘图单独选模型，接管开关与对话共用。
 	const taskEnabled = prefix => featureOn(prefix === "Image" ? "chat" : taskId(prefix));
 	const testTasks = () => Object.keys(TASKS).filter(t => taskEnabled(t) && (t !== "Image" || val("ImageProvider")));
-	const taskChecks = prefix => prefix ? [taskId(prefix)] : ["tools", "context"];
+	const taskCheck = prefix => prefix ? taskId(prefix) : "context";
 	const featureSwitch = id => {
 		const item = featureById(id);
 		return h("button", {
@@ -722,7 +722,7 @@ export function client(boot) {
 		if (!open) return h("section", { class: "card" }, head);
 		const rows = [];
 		const tasks = testTasks();
-		const checks = tasks.flatMap(taskChecks);
+		const checks = tasks.map(taskCheck);
 		const draw = tasks.includes("Image");
 		const items = configs();
 		const available = items.filter(p => tested.includes(p.id));
@@ -757,14 +757,14 @@ export function client(boot) {
 			};
 			const select = selectRow({ title, name, options, display, inline: true, intercept: id => !options.some(entry => !entry.disabled && entry.value === id) || change(id) });
 			const legacy = oldFields(prefix).map(key => val(key) === "original" ? "默认" : val(key));
-			const ids = tasks.includes(prefix) ? taskChecks(prefix) : [];
+			const id = tasks.includes(prefix) && taskCheck(prefix);
 			const drawer = image && (current ? selected : choices.length === 1 && choices[0]);
 			const discover = drawer?.image && !imageOnly(drawer) && detectImage(drawer, !selected);
 			rows.push(assignment(
 				select,
-				ids.length > 0 && taskTestButton(title, ids),
+				id && taskTestButton(title, id),
 				discover && selected ? actionRow(discover) : discover,
-				ids.map(id => ui.checks[id] && checkFeedback(id, ui.checks[id])),
+				id && ui.checks[id] && checkFeedback(id, ui.checks[id]),
 				!image && legacy.length > 0 && row(grow("旧版设置" + SEP + legacy.join(SEP)), linkButton("使用供应商设置", () => change(current))),
 			));
 		}
@@ -817,12 +817,12 @@ export function client(boot) {
 		]);
 	};
 
-	const CHECKS = { chat: "对话", tools: "绘图工具调用", context: "多轮对话", compose: "写作格式", vision: "图片识别", draw: "实际绘图" };
-	const taskTestButton = (title, ids) => {
-		const busy = ids.includes(ui.checking);
+	const CHECKS = { chat: "对话", context: "多轮对话", compose: "写作格式", vision: "图片识别", draw: "实际绘图" };
+	const taskTestButton = (title, id) => {
+		const busy = id === ui.checking;
 		return h("button", {
 			class: "link check-action", "aria-label": "测试" + title,
-			"aria-busy": String(busy), disabled: !!ui.checking || ui.testBusy, onclick: () => runCheck(ids),
+			"aria-busy": String(busy), disabled: !!ui.checking || ui.testBusy, onclick: () => runCheck([id]),
 		}, busy ? h("span", { class: "spin" }) : "测试");
 	};
 	const checkFeedback = (id, result) => {

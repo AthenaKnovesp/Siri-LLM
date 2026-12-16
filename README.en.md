@@ -95,11 +95,10 @@ To use `gpt-image-2`, add a separate GPT profile, select the model, and tap **�
 
 **Test connection** requires a visible answer that finishes normally. Empty replies, reasoning alone, truncated replies, and interrupted streams fail the test. Renaming a profile preserves its test result. Changing the key, endpoint, model, reasoning effort, or speed requires a new test. Only provider profiles retain their test status. Refreshing the page clears test results in Overview and Task assignments.
 
-The image generation selector shows the model that will generate the image. Overview tracks chat and image tests separately, even when they share a profile. In Task assignments, tap **测试** (Test) beside a task to check it individually. The chat test checks image tool calls and conversation history in sequence without generating an image. When chat is off, both **Overview → Test connection** and **一键测试** (Run all tests) skip chat and image generation. **When chat is on and an image model is assigned, testing image generation individually or as part of a batch generates a real image and may incur extra charges.**
+The image generation selector shows the model that will generate the image. Overview tracks chat and image tests separately, even when they share a profile. In Task assignments, tap **测试** (Test) beside a task to check it individually. The chat test checks only whether the model recalls earlier turns. When chat is off, both **Overview → Test connection** and **一键测试** (Run all tests) skip chat and image generation. **When chat is on and an image model is assigned, testing image generation individually or as part of a batch generates a real image and may incur extra charges.**
 
 | Test | Model | Passing result |
 | --- | --- | --- |
-| Image tool call | Chat | Returns a tool call with a valid image prompt |
 | Conversation history | Chat | Recalls a specific number from a sample conversation |
 | Writing format | Writing | Returns the main text and three revision suggestions |
 | Image recognition | Vision | Identifies the color of a built-in test swatch |
