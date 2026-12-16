@@ -99,7 +99,7 @@ test("ChatGPT 目录仅保留可见 slug、名称与服务端顺序，轮换不�
 	save();
 	const config = cfg();
 	const models = [
-		{ slug: "gpt-z", visibility: "list", display_name: "GPT Z", supported_reasoning_levels: [{ effort: "low" }] },
+		{ slug: "gpt-z", visibility: "list", display_name: "GPT Z", supported_reasoning_levels: [{ effort: "low" }], service_tiers: [{ id: "fast" }] },
 		{ slug: "hidden", visibility: "hide" }, { slug: "bad id", visibility: "list" }, null,
 		{ slug: account.accessToken, visibility: "list" }, { slug: "gpt-a", visibility: "list", display_name: account.accessToken },
 	];
@@ -108,7 +108,8 @@ test("ChatGPT 目录仅保留可见 slug、名称与服务端顺序，轮换不�
 	assert.deepEqual(catalog.ids, ["gpt-z", "gpt-a"]);
 	assert.deepEqual(catalog.labels, { "gpt-z": "GPT Z" });
 	assert.deepEqual(catalog.capabilities["gpt-z"].effort, ["low"]);
-	assert.deepEqual(catalog.capabilities["gpt-z"].speed, []);
+	assert.deepEqual(catalog.capabilities["gpt-z"].speed, ["fast"]);
+	assert.equal(catalog.capabilities["gpt-a"]?.speed, undefined);
 	assert.equal(cachedCatalog({ ...config, authType: "apikey", key: config.accountScope }), undefined);
 	const [sent] = fetch.mock.calls[0].arguments;
 	assert.equal(sent.url, "https://api.openai.com/v1/models");
@@ -145,7 +146,7 @@ test("账号请求拒绝改写接口或自定义参数，拦截令牌回显", as
 	save();
 	const config = cfg();
 	const fetch = t.mock.method($task, "fetch", async () => ok(answer(account.accessToken)));
-	for (const patch of [{ baseURL: "https://elsewhere.invalid/v1" }, { format: "openai" }, { headers: { Host: "forged" } }, { body: { stream: false } }, { key: "api-key" }]) {
+	for (const patch of [{ baseURL: "https://elsewhere.invalid/v1" }, { format: "openai" }, { headers: { Host: "forged" } }, { body: { stream: false } }, { key: "api-key" }, { speed: "ultrafast" }]) {
 		await assert.rejects(callModel({ ...config, ...patch }, []), /账号配置/);
 		await assert.rejects(getCatalog({ ...config, ...patch }), /账号配置/);
 	}

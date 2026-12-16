@@ -1,6 +1,7 @@
 import { requestSecrets } from "../security/redact.mjs";
 import { resolveConfig, resolveImageConfig } from "../config/config.mjs";
 import { customName, parseProviderId } from "../config/custom.mjs";
+import { isGeminiURL } from "../config/urls.mjs";
 import { failureText } from "../llm/index.mjs";
 import { cacheSummary, modeView } from "../models/mode-view.mjs";
 import { latestModels } from "../models/model-family.mjs";
@@ -64,7 +65,10 @@ function catalogHints(id) {
 	return known ? { vision: model !== "deepseek-v4-pro", thinking: !/^(?:gpt-4|chat-latest)/.test(model), tools: true, fast } : {};
 }
 
-function modelFeatures(catalog, chatgpt) {
+// 中转常见的绘图型号只用于筛选绘图目录，不因此改变对话配置的测试方式。
+const IMAGE_SERIES = /(?:^|\/)(?:chatgpt-image|imagen|flux|stable-diffusion|sdxl|seedream|nano-banana)(?:[-.][\w.-]+)?$/i;
+
+function modelFeatures(catalog, chatgpt, drawing) {
 	const features = {};
 	for (const id of catalog.ids) {
 		const caps = catalog.capabilities[id] ?? {};
@@ -73,17 +77,34 @@ function modelFeatures(catalog, chatgpt) {
 		if (caps.vision ?? hints.vision) names.push("vision");
 		if (caps.thinking ?? caps.effort?.some(level => level !== "none") ?? hints.thinking) names.push("thinking");
 		if (caps.tools ?? hints.tools) names.push("tools");
-		if (!chatgpt && (caps.speed?.some(level => level === "fast" || level === "ultrafast") ?? (!caps.unsupportedSpeed && hints.fast))) names.push("fast");
-		if (caps.image ?? isImageOnlyModel(id)) names.push("image");
+		const fast = chatgpt ? caps.speed?.includes("fast") : caps.speed?.some(level => level === "fast" || level === "ultrafast") ?? (!caps.unsupportedSpeed && hints.fast);
+		if (fast) names.push("fast");
+		const image = caps.image ?? (isImageOnlyModel(id) || drawing && IMAGE_SERIES.test(id));
+		if (!chatgpt && image) names.push("image");
 		if (names.length) features[id] = names;
 	}
 	return features;
 }
 
+// 仅给绘图候选排序，保留原始 ID 和所有可手选的旧版本。GPT Image 同版优先标准版或 Sunburst。
+function imageModels(catalog, features, baseURL) {
+	const gemini = isGeminiURL(baseURL);
+	const ids = catalog.ids.filter(id => features[id]?.includes("image") && !(gemini && /^imagen/i.test(id)));
+	const newest = new Set(latestModels(ids, catalog.capabilities));
+	const ranked = ids.map(id => {
+		const model = id.split("/").pop();
+		const [, major = 0, minor = 0] = /^gpt-image-(\d+)(?:\.(\d+))?(?:-|$)/i.exec(model) ?? [];
+		const variant = !major || /-mini\b/i.test(model) ? 0 : /-flare\b/i.test(model) ? 1 : 2;
+		return { id, major, minor, variant };
+	});
+	ranked.sort((a, b) => b.major - a.major || b.minor - a.minor || b.variant - a.variant || newest.has(b.id) - newest.has(a.id));
+	return ranked.map(item => item.id);
+}
+
 /**
  * 向服务商要模型列表，让面板里可以直接选。
  * @param {{values?:object,target?:"chat"|"image"|"compose"|"vision",force?:boolean,editingProvider?:string}} body values 是草稿，target 指定任务，force 表示手动刷新
- * @returns {Promise<object>} { ok, models, hidden, latest?, features?, cache, warning? } 或 { ok: false, error }。对话列表默认隐藏嵌入、语音等模型，绘图列表展示所有模型。
+ * @returns {Promise<object>} { ok, models, hidden, latest?, features?, imageModels?, cache, warning? } 或 { ok: false, error }。绘图目录另附按推荐顺序排列的候选。
  */
 export async function models({ values, target = "chat", force = false, editingProvider }) {
 	if (!["chat", "image", "compose", "vision"].includes(target)) throw new ApiError("未知的模型类型。");
@@ -104,13 +125,14 @@ export async function models({ values, target = "chat", force = false, editingPr
 	try {
 		const catalog = await getCatalog(source, { force, timeout: WAIT.models });
 		const all = catalog.ids;
-		const features = modelFeatures(catalog, source.authType);
+		const features = modelFeatures(catalog, source.authType, target === "image");
 		const latest = latestModels(all, catalog.capabilities);
 		return {
 			ok: true,
 			...(catalog.labels && { labels: catalog.labels }),
 			models: target === "image" || source.authType ? all : all.filter(isChatModel),
 			hidden: target === "image" || source.authType ? [] : all.filter(id => !isChatModel(id)),
+			...(target === "image" && { imageModels: imageModels(catalog, features, source.baseURL) }),
 			...(latest.length < all.length && { latest }),
 			...(Object.keys(features).length && { features }),
 			cache: cacheSummary(catalog),

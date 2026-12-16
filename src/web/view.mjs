@@ -155,6 +155,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache) {
 		describeValue("OpenAIModel");
 		describeValue("OpenAIAuthType", "apikey");
 		describeValue("OpenAIAccountId");
+		describeValue("OpenAIAccountSpeed");
 	}
 	values.OpenAIFormat = args.OpenAIFormat || "openai";
 	for (const task of Object.values(TASKS)) {
@@ -202,7 +203,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache) {
 		testedProviders: testedProviders(args, state, connections, draws),
 		builtin: { plain: defaultSystemPrompt(false), draw: defaultSystemPrompt(true), compose: DEFAULT_COMPOSE_PROMPT, vision: DEFAULT_VISION_PROMPT },
 		limits: { timeout: TIMEOUT, custom: MAX_CUSTOM },
-		defaults: { userAgent: USER_AGENT },
+		defaults: { userAgent: USER_AGENT, accountText: ARGUMENT_DEFAULTS.AccountText },
 		formats: FORMATS,
 		modeOptions: { effort: EFFORTS, speed: SPEEDS },
 		modes: taskPreviews(args, configs, cache),

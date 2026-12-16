@@ -371,7 +371,7 @@ for (const [platform, create, argument] of [
 	["Loon", createLoon, defaults],
 	["Stash", createStash, stashArgument(defaults)],
 ]) {
-	test(`${platform}：账号响应禁止缓存，面板保存 GPT 后，账号名和 Siri 对话都使用新模型`, async t => {
+	test(`${platform}：账号响应禁止缓存，保存 GPT 后账号名按平台默认模板生成，Siri 使用新模型`, async t => {
 		const up = await startFakeProvider({ chat: () => ({ body: openaiReply("pong") }) });
 		t.after(() => up.close());
 		const env = create();
@@ -397,7 +397,7 @@ for (const [platform, create, argument] of [
 		const previous = (await post("state", {})).status.lastAccount;
 		assert.equal(previous?.name, "Grok · 缺少密钥");
 		const saved = await post("save", { set: values });
-		assert.equal(saved.status.accountName, "gpt-6-luna");
+		assert.equal(saved.status.accountName, platform === "Quantumult X" ? "GPT" : "gpt-6-luna");
 		assert.deepEqual(saved.status.lastAccount, previous, "保存只更新预览，不改写上次账号响应");
 		const check = response(await run(env, "SiriLLM.account.js", { argument, method: "GET", url: `${origin}/gateway/oauth2/me?check=1` }));
 		assert.deepEqual(JSON.parse(check.body), { id: "0", name: saved.status.accountName });
@@ -421,7 +421,7 @@ for (const [platform, create, argument] of [
 		assert.equal(up.requests[1].body.model, "gpt-6-luna");
 		const latest = (await post("state", {})).history[0];
 		assert.equal(latest.ok, true);
-		assert.equal(latest.model, saved.status.accountName);
+		assert.equal(latest.model, "gpt-6-luna");
 		assert.equal((await post("clear-stats", {})).status.lastAccount, null);
 	});
 }
@@ -539,6 +539,35 @@ const chatAccount = {
 const chatSettings = { Provider: "openai", OpenAIAuthType: "chatgpt", OpenAIAccountId: chatAccount.id, OpenAIModel: "gpt-example" };
 const login = (qx, patch = {}) => qx.store.set("SiriLLMOAuthAccounts", JSON.stringify([{ ...chatAccount, expiresAt: Date.now() + 3600000, ...patch }]));
 
+test("Quantumult X：千问账户和面板预览只显示对话任务绑定的供应商与脱敏邮箱", async () => {
+	const qx = createQuantumultX();
+	const post = await openQxPanel(qx);
+	const expiresAt = Date.now() + 3600000;
+	const other = { ...chatAccount, expiresAt, id: "c".repeat(32), label: "z***@outlook.com · cccccc", sub: "other", clientId: "oaiapp_other" };
+	qx.store.set("SiriLLMOAuthAccounts", JSON.stringify([{ ...chatAccount, expiresAt }, other]));
+	const set = {
+		...chatSettings, Provider: "custom:two", CustomIds: "two", Custom_two_Builtin: "openai", Custom_two_Name: "工作",
+		Custom_two_AuthType: "chatgpt", Custom_two_AccountId: other.id, Custom_two_Model: "gpt-6-luna",
+		ComposeProvider: "openai", VisionProvider: "grok", ImageProvider: "grok", GrokKey: "test-key",
+	};
+	const check = async (view, name) => {
+		assert.equal(view.status.accountName, name);
+		const response = await run(qx, "SiriLLM.account.js", { method: "GET", url: `https://${OAUTH_HOST}/gateway/oauth2/me` });
+		assert.deepEqual(JSON.parse(response.body), { id: "0", name });
+		assert.equal((await post("state")).status.lastAccount.name, name);
+	};
+	await check(await post("save", { set }), "ChatGPT · z...@outlook.com");
+	await check(await post("save", { set: { Provider: "openai" } }), "ChatGPT · a...@example.org");
+	await check(await post("save", { set: { AccountText: "{account} · {model}" } }), "a...@example.org · gpt-example");
+	login(qx, { label: "ChatGPT · aaaaaa" });
+	await check(await post("save", { set: { AccountText: "" } }), "ChatGPT");
+	login(qx, { label: "private@example.org · aaaaaa" });
+	await check(await post("state"), "ChatGPT");
+	login(qx, { accessToken: "" });
+	await check(await post("state"), "GPT · 未登录");
+	assert.equal(qx.calls.length, 0);
+});
+
 test("Quantumult X：模型服务忙时退出账号，不能用旧令牌重发用户请求", async () => {
 	const qx = createQuantumultX();
 	login(qx);
@@ -593,6 +622,8 @@ test("Quantumult X：管理入口只接受面板票据，账号绑定限定 GPT�
 	for (const set of [
 		{ ...chatSettings, OpenAIAccountId: "abc" }, { ...chatSettings, OpenAIAccountId: "d".repeat(32) },
 		{ ...chatSettings, OpenAIAuthType: "other" }, { ...chatSettings, ImageProvider: "openai" },
+		{ ...chatSettings, OpenAIAccountSpeed: "ultrafast" },
+		{ CustomIds: "gpt", Custom_gpt_Builtin: "grok", Custom_gpt_AccountSpeed: "fast" },
 		{ CustomIds: "gpt", Custom_gpt_Builtin: "grok", Custom_gpt_AuthType: "chatgpt" },
 		{ CustomIds: "gpt", Custom_gpt_URL: "https://example.org", Custom_gpt_AccountId: chatAccount.id },
 	]) assert.equal((await post("save", { set })).ok, false);
@@ -601,7 +632,80 @@ test("Quantumult X：管理入口只接受面板票据，账号绑定限定 GPT�
 	assert.equal((await post("save", { set: { ...values, ImageProvider: "custom:one" } })).ok, false);
 	assert.equal((await post("save", { set: values })).ok, true);
 	assert.equal((await post("draw", { values: { ImageProvider: "custom:one" } })).ok, false);
+	assert.equal((await post("models", { target: "image", values: { ImageProvider: "custom:one" } })).ok, false);
 	assert.equal(qx.calls.length, 0);
+});
+
+test("Quantumult X：ChatGPT 判断绘图意图，只有绘图请求才使用中转密钥和推荐型号", async () => {
+	const qx = createQuantumultX();
+	const post = await openQxPanel(qx);
+	login(qx);
+	const calls = [];
+	const relay = "https://relay.example.org/v1";
+	const values = { ...chatSettings, ImageProvider: "relay", RelayURL: relay, RelayKey: "drawing-secret" };
+	let draw = false;
+	qx.globals.$task.fetch = async request => {
+		calls.push(request);
+		const ok = body => ({ statusCode: 200, headers: {}, body });
+		if (request.url === relay + "/models") return ok(JSON.stringify({ data: ["gpt-image-1", "gpt-image-2", "chat"] }));
+		if (request.url === relay + "/images/generations") return ok(JSON.stringify({ data: [{ b64_json: bytesToBase64(fakePng(48, 48)) }] }));
+		const output = [draw
+			? { type: "function_call", namespace: "siri", name: "generate_image", status: "completed", arguments: JSON.stringify({ prompt: "a penguin", caption: "一只企鹅" }) }
+			: { type: "message", content: [{ type: "output_text", text: "你好" }] }];
+		return ok("data: " + JSON.stringify({ type: "response.completed", response: { status: "completed", output } }) + "\n\n");
+	};
+	const catalog = await post("models", { target: "image", values });
+	assert.equal(catalog.imageModels[0], "gpt-image-2");
+	const saved = await post("save", { set: { ...values, RelayImageModel: catalog.imageModels[0] } });
+	assert.equal(saved.status.accountName, "ChatGPT · a...@example.org");
+	assert.equal(joinDeltas(parseFrames((await run(qx, "SiriLLM.request.js", { body: ask })).body)).json.content, "你好");
+	draw = true;
+	const body = JSON.stringify(siriBody([{ type: "text", text: "画一只企鹅" }]));
+	const frames = parseFrames((await run(qx, "SiriLLM.request.js", { body })).body);
+	assert.equal(joinDeltas(frames).json.content, "一只企鹅");
+	assert.ok(frames.some(frame => frame.event.endsWith("images[].added")));
+	const chat = "https://api.openai.com/v1/responses";
+	assert.deepEqual(calls.map(r => r.url), [relay + "/models", chat, chat, relay + "/images/generations"]);
+	for (const request of calls) {
+		assert.equal(request.headers.Authorization, request.url === chat ? "Bearer mock-access" : "Bearer drawing-secret");
+		assert.doesNotMatch(JSON.stringify(request), request.url === chat ? /drawing-secret/ : /mock-access/);
+	}
+	assert.equal(JSON.parse(calls[2].body).tools[0].tools[0].name, "generate_image");
+	assert.deepEqual(JSON.parse(calls[3].body), { model: "gpt-image-2", prompt: "a penguin" });
+});
+
+test("Quantumult X：账号 Fast 单独启用，记录降档，尊重目录限制和明确拒绝", async () => {
+	const qx = createQuantumultX();
+	const post = await openQxPanel(qx);
+	login(qx);
+	let tiers = ["fast"];
+	let reject = false;
+	const speeds = [];
+	qx.globals.$task.fetch = async request => {
+		if (request.method === "GET") return { statusCode: 200, headers: {}, body: JSON.stringify({ models: [
+			{ slug: "gpt-example", visibility: "list", additional_speed_tiers: tiers, capabilities: { image_generation: true } },
+		] }) };
+		speeds.push(JSON.parse(request.body).service_tier);
+		if (reject) return { statusCode: 400, headers: {}, body: JSON.stringify({ error: { code: "unsupported_parameter", param: "service_tier" } }) };
+		const output = [{ type: "message", content: [{ type: "output_text", text: "收到" }] }];
+		const response = { status: "completed", service_tier: "default", output };
+		return { statusCode: 200, headers: {}, body: "data: " + JSON.stringify({ type: "response.completed", response }) + "\n\n" };
+	};
+	const values = { ...chatSettings, OpenAISpeed: "fast", ChatSpeed: "fast" };
+	assert.deepEqual((await post("models", { values })).features["gpt-example"], ["fast"]);
+	assert.equal((await post("test", { values })).ok, true);
+	values.OpenAIAccountSpeed = "fast";
+	assert.equal((await post("save", { set: values })).values.OpenAIAccountSpeed, "fast");
+	const answer = await run(qx, "SiriLLM.request.js", { body: ask });
+	assert.equal(joinDeltas(parseFrames(answer.body)).json.content, "收到");
+	assert.equal((await post("state")).modes.chat.verification.reportedSpeed, "standard");
+	reject = true;
+	assert.equal((await post("test")).metrics.mode.accepted, false);
+	assert.equal((await post("test")).metrics.calls, 0);
+	tiers = [];
+	assert.match((await post("model-capabilities", { force: true })).conflict, /不支持速度 fast/);
+	assert.equal((await post("test")).metrics.calls, 0);
+	assert.deepEqual(speeds, [undefined, "fast", "fast"]);
 });
 
 test("Quantumult X：从选模型到 Siri 追问，账号续期保留测试记录和会话，退出不使用保存的 API Key", async () => {

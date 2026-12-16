@@ -7,7 +7,7 @@ export async function authorizeChatgpt(cfg, request, secrets, started, timeout) 
 	const base = "https://api.openai.com/v1";
 	if ((cfg.builtin ?? cfg.provider) !== "openai" || cfg.format !== "responses" || cfg.baseURL !== base ||
 		request.url !== base + (request.body ? "/responses" : "/models") || !cfg.accountScope ||
-		cfg.key || cfg.headers || cfg.body || cfg.userAgent || cfg.speed) throw new UpstreamError("ChatGPT 账号配置有误。");
+		cfg.key || cfg.headers || cfg.body || cfg.userAgent || (cfg.speed !== undefined && cfg.speed !== "fast")) throw new UpstreamError("ChatGPT 账号配置有误。");
 	const token = await chatgptAccess(cfg, timeout);
 	const left = secondsLeft(started, timeout);
 	if (left <= 0) throw new UpstreamError("ChatGPT 授权超时。");

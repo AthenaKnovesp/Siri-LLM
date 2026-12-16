@@ -90,6 +90,7 @@ const choice = (label, options) => raw => {
 const RULES = {
 	OpenAIAuthType: choice("认证方式", ["apikey", "chatgpt"]),
 	OpenAIAccountId: raw => !raw || validAccountId(raw) ? ok(raw) : fail("ChatGPT 账号无效。"),
+	OpenAIAccountSpeed: choice("账号响应速度", ["original", "fast"]),
 	OpenAIFormat: choice("GPT 接口", ["openai", "responses"]),
 	RelayProfile: choice("模型规格", PROFILES),
 	ReasoningEffort: choice("思考强度", EFFORTS),
@@ -183,6 +184,7 @@ for (const { arg, label, image } of Object.values(PROVIDERS)) {
 const CUSTOM_RULES = {
 	AuthType: RULES.OpenAIAuthType,
 	AccountId: RULES.OpenAIAccountId,
+	AccountSpeed: RULES.OpenAIAccountSpeed,
 	Profile: RULES.RelayProfile,
 	Name: providerName,
 	Builtin: choice("内置服务商", DUPLICABLE_PROVIDERS),

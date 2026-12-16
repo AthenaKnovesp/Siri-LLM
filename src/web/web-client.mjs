@@ -471,8 +471,9 @@ export function client(boot) {
 	const configured = p => p.custom || p.oauth || val(p.arg + "Name") || val(p.arg + "URL") || val(keyName(p)) ||
 		(!Object.hasOwn(draft, keyName(p)) && view.secrets[keyName(p)]) || val(modelName(p)) && val(modelName(p)) !== p.model || val(p.arg + "Effort") || val(p.arg + "Speed");
 	const modelTitle = p => [p.oauth ? "ChatGPT" : p.brand, val(modelName(p)) || !p.oauth && p.model].filter(Boolean).join(SEP);
+	const speedField = p => p.oauth ? "AccountSpeed" : "Speed";
 	const autoName = p => {
-		const modes = imageOnly(p) ? [] : (p.oauth ? ["Effort"] : ["Effort", "Speed"]).map(k => val(p.arg + k)).filter(v => v && v !== "original").map(modeLabel);
+		const modes = imageOnly(p) ? [] : ["Effort", speedField(p)].map(k => val(p.arg + k)).filter(v => v && v !== "original").map(modeLabel);
 		return [modelTitle(p), ...modes].join(SEP);
 	};
 	const configs = () => {
@@ -520,8 +521,10 @@ export function client(boot) {
 
 	const compareNames = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 	const byLabel = (a, b) => compareNames(a.label, b.label);
-	const selectedMode = (item, suffix, global) =>
-		val(item.arg + suffix) || (item.id === (val("Provider") || view.providers[0].id) && val("Chat" + suffix)) || val(global) || "original";
+	const selectedMode = (item, suffix, global) => {
+		if (suffix === "AccountSpeed") return val(item.arg + suffix) || "original";
+		return val(item.arg + suffix) || (item.id === (val("Provider") || view.providers[0].id) && val("Chat" + suffix)) || val(global) || "original";
+	};
 	const providerInfo = p => {
 		const model = modelTitle(p);
 		const named = val(p.arg + "Name").trim();
@@ -530,18 +533,19 @@ export function client(boot) {
 			const value = selectedMode(p, key, global);
 			return value === "original" ? "默认" : modeLabel(value);
 		};
+		const modes = imageOnly(p) ? "仅绘图" : div("provider-modes",
+			h("span", {}, "思考 " + level("Effort", "ReasoningEffort")),
+			h("span", {}, "速度 " + level(speedField(p), "Speed")));
 		return grow(paragraph("l1", title), named && paragraph("l2", model),
-			imageOnly(p) ? paragraph("l2", "仅绘图") : div("l2 provider-modes",
-				h("span", {}, "思考 " + level("Effort", "ReasoningEffort")),
-				h("span", {}, p.oauth ? p.account?.active ? p.account.label : "未登录" : "速度 " + level("Speed", "Speed"))));
+			p.oauth && paragraph("l2 provider-account", p.account?.active ? p.account.label : "未登录"),
+			div("l2 provider-meta", modes, tested.includes(p.id) ? passedBadge(p) : badge("未测试")));
 	};
 	const passedBadge = item => badge(imageOnly(item) ? "绘图通过" : "对话通过", "good");
 	const modelCard = () => {
 		const items = configs().sort(byLabel);
 		const rows = items.map(p => div("provider-item",
 			h("button", { class: "row provider", "data-id": p.id, "aria-current": p.id === editingId ? "true" : null, onclick: () => switchEditor(p.id) },
-				brandChip(p), providerInfo(p),
-				tested.includes(p.id) ? passedBadge(p) : badge("未测试"), icon("chevron", 16)),
+				brandChip(p), providerInfo(p), icon("chevron", 16)),
 			h("button", { class: "delete-provider", "aria-label": "删除" + p.label, title: "删除", onclick: () => deleteProvider(p) }, icon("trash", 18))));
 		return card({ title: "模型供应商", action: linkButton("添加服务商", openTemplates) },
 			items.length ? list(rows) : paragraph("empty", "暂无供应商配置"), ui.before && editorDialog());
@@ -652,7 +656,7 @@ export function client(boot) {
 				intercept: id => change(account, id),
 			}),
 			actionRow(linkButton(view.accounts.length ? "管理账号" : "Continue with ChatGPT", manageAccounts), linkButton("刷新账号", refreshAccounts)),
-			foot("使用 ChatGPT 套餐额度，回答长度上限不生效。"),
+			foot("回答长度上限不生效。Fast 可能消耗更多套餐额度，实际档位见测试详情。"),
 		];
 	}
 
@@ -679,7 +683,7 @@ export function client(boot) {
 		return fields.filter(key => key && val(key));
 	};
 	const defaultImageModel = () => view.providers.find(p => p.id === "openai").image.model;
-	// 旧版全局型号只归当前配置。改选中转或自定义配置时，预览与 assign 写入的默认值一致。
+	// 旧版全局型号只归当前配置。
 	const imageLabel = p => {
 		const current = p.id === val("ImageProvider");
 		const model = imageOnly(p) ? val(modelName(p)).trim() : val(p.arg + "ImageModel") ||
@@ -702,6 +706,10 @@ export function client(boot) {
 		}
 	}
 
+	const detectImage = (item, short) => h("button", {
+		class: "link", "aria-label": "识别绘图模型", onclick: () => pickModel(item),
+	}, short ? "识别" : "识别绘图模型");
+
 	const taskCard = () => {
 		const open = ui.open.tasks;
 		const head = disclosure("card-head click", open, () => {
@@ -720,19 +728,22 @@ export function client(boot) {
 		const drawName = p => p.label !== p.imageLabel && images.some(other => other !== p && other.imageLabel === p.imageLabel)
 			? p.imageLabel + "（配置 " + p.label + "）" : p.imageLabel;
 		for (const [prefix, title] of Object.entries(TASKS)) {
-			const assignment = (...content) => h("div", { class: "row assignment" + (prefix === "Image" ? " image-task" : ""), role: "group", "aria-label": title },
-				h("span", { class: "task-name" }, icon(prefix === "Image" ? "image" : FEATURE_ICON[taskId(prefix)], 18), label(title)),
+			const image = prefix === "Image";
+			const assignment = (...content) => h("div", { class: "row assignment" + (image ? " image-task" : ""), role: "group", "aria-label": title },
+				h("span", { class: "task-name" }, icon(image ? "image" : FEATURE_ICON[taskId(prefix)], 18), label(title)),
 				...content,
 			);
 			const name = prefix + "Provider";
-			const selected = items.find(p => p.id === val(name));
-			if (!taskEnabled(prefix) && !(prefix === "Image" && selected?.oauth)) {
+			const current = val(name);
+			const selected = items.find(p => p.id === current);
+			if (!taskEnabled(prefix) && !(image && selected?.oauth)) {
 				rows.push(assignment(h("span", { class: "task-off" }, "接管已关闭")));
 				continue;
 			}
-			const first = prefix ? [{ value: "", label: prefix === "Image" ? "不画图" : "跟随对话" }] : [];
-			const taskLabel = p => prefix === "Image" && p.oauth ? "请选择独立绘图配置" : prefix === "Image" && p.image ? drawName(p) : p.label;
-			const options = [...first, ...available.filter(p => prefix === "Image" ? p.image : !imageOnly(p)).map(p => ({ value: p.id, label: taskLabel(p) }))];
+			const first = prefix ? [{ value: "", label: image ? "不画图" : "跟随对话" }] : [];
+			const taskLabel = p => image && p.oauth ? "请选择独立绘图配置" : image && p.image ? drawName(p) : p.label;
+			const choices = available.filter(p => image ? p.image : !imageOnly(p));
+			const options = [...first, ...choices.map(p => ({ value: p.id, label: taskLabel(p) }))];
 			const display = selected ? taskLabel(selected) : pickProvider(val, name)?.missing ? "已删除的服务商" : first[0]?.label || "请选择";
 			const change = id => {
 				assign(prefix, id);
@@ -743,11 +754,17 @@ export function client(boot) {
 			const select = selectRow({ title, name, options, display, inline: true, intercept: id => !options.some(entry => entry.value === id) || change(id) });
 			const legacy = oldFields(prefix).map(key => val(key) === "original" ? "默认" : val(key));
 			const ids = tasks.includes(prefix) ? taskChecks(prefix) : [];
+			const addImage = image && !current && !choices.length && items.some(p => p.oauth);
+			const drawer = image && (current ? selected : choices.length === 1 && choices[0]);
+			const discover = drawer?.image && !imageOnly(drawer) && detectImage(drawer, !selected);
 			rows.push(assignment(
 				select,
+				addImage && h("button", { class: "link add-image", "aria-label": "添加独立绘图配置", onclick: () => addCustom({ builtin: "openai" }, defaultImageModel()) }, "添加"),
+				addImage && paragraph("hint", "绘图需另配 API Key，测试出图可能收费。"),
 				ids.length > 0 && taskTestButton(title, ids),
+				discover && selected ? actionRow(discover) : discover,
 				ids.map(id => ui.checks[id] && checkFeedback(id, ui.checks[id])),
-				prefix !== "Image" && legacy.length > 0 && row(grow("旧版设置" + SEP + legacy.join(SEP)), linkButton("使用供应商设置", () => change(val(name)))),
+				!image && legacy.length > 0 && row(grow("旧版设置" + SEP + legacy.join(SEP)), linkButton("使用供应商设置", () => change(current))),
 			));
 		}
 		return h("section", { class: "card open" }, head,
@@ -766,14 +783,14 @@ export function client(boot) {
 	const MODE_STATUS = { declared: "上游声明", tested: "实测通过", unsupported: "不支持" };
 	const modeCard = () => {
 		const item = editor();
-		if (imageOnly(item)) return foot("仅限绘图。测试会生成图片，可能收费。");
+		if (imageOnly(item)) return row(grow(paragraph("hint", "仅限绘图。测试会生成图片，可能收费。")), detectImage(item));
 		const rows = [];
-		for (const [field, title, global, suffix] of [["effort", "思考强度", "ReasoningEffort", "Effort"], ["speed", "响应速度", "Speed", "Speed"]]) {
-			if (item.oauth && field === "speed") continue;
+		for (const [field, title, global, suffix] of [["effort", "思考强度", "ReasoningEffort", "Effort"], ["speed", "响应速度", "Speed", speedField(item)]]) {
 			const name = item.arg + suffix;
 			const preset = modeInfo?.defaults?.[field];
 			const options = [{ value: "original", label: preset ? "默认（" + modeLabel(preset) + "）" : "默认" }];
 			for (const { value, status } of modeInfo?.[field] || view.modeOptions[field].map(value => ({ value }))) {
+				if (suffix === "AccountSpeed" && value !== "fast") continue;
 				options.push({ value, label: [modeLabel(value), MODE_STATUS[status]].filter(Boolean).join(SEP), disabled: status === "unsupported" });
 			}
 			rows.push(selectRow({ title, name, options, fallback: selectedMode(item, suffix, global) }));
@@ -815,13 +832,13 @@ export function client(boot) {
 			const meta = [status, ...[elapsed, model, size].filter(Boolean).map(text => SEP + text)];
 			return resultRow({ ok: result.ok, meta, body: result.error, action: result.ok && viewImage(result) });
 		}
+		const heading = [status, h("span", {}, CHECKS[id]), elapsed && h("span", { class: "check-time" }, elapsed)];
 		return div("check-feedback",
-			status, h("span", {}, CHECKS[id]), elapsed && h("span", {}, elapsed),
+			result.metrics ? h("details", {},
+				h("summary", { class: "check-head" }, heading, h("span", { class: "check-more" }, "详情", icon("chevron", 14))),
+				div("hint check-body", model && h("p", {}, model), modeDiagnostics(result.metrics)),
+			) : div("check-head", heading, model && h("span", { class: "hint" }, model)),
 			result.error && paragraph("check-error", result.error),
-			result.metrics ? h("details", { class: "hint" },
-				h("summary", {}, "详情", icon("chevron", 14)),
-				model && h("p", {}, model), modeDiagnostics(result.metrics),
-			) : model && h("span", { class: "hint" }, model),
 		);
 	};
 
@@ -889,13 +906,15 @@ export function client(boot) {
 			textRow({ title: "最多等待（秒）", name: "Timeout", placeholder: String(view.limits.timeout.default), numeric: true }),
 			textRow({ title: "回答长度上限", name: "MaxTokens", placeholder: "不限制", numeric: true }),
 			textRow({ title: "请求策略", name: "Policy", placeholder: "自动" }),
-			textRow({ title: "账号名", name: "AccountText", disabled: !featureOn("account"), placeholder: featureOn("account") ? "{model} · {balance}" : "账号名接管已关闭" }),
+			textRow({ title: "账号名", name: "AccountText", disabled: !featureOn("account"), placeholder: featureOn("account") ? view.defaults.accountText : "账号名接管已关闭" }),
 			selectRow({ title: "日志等级", name: "LogLevel", options: levels, fallback: "WARN" }),
 		];
 		const help = [
 			"最多等待：要等模型写完才会显示，范围 " + view.limits.timeout.min + " 到 " + view.limits.timeout.max + "。",
 			"请求策略：连不上时，填你的代理策略组名称。",
-			"账号名：在概览开启「设置页账号名」后可编辑。保存后，iOS 下次请求账号信息时生效。可用 {provider} 服务商、{model} 模型名、{balance} 余额、{status} 状态、{latency} 最近成功耗时、{count} 累计请求数。用「 · 」分段，缺少数据的段会自动隐藏。",
+			"在概览开启「设置页账号名」，iOS 下次查询时生效。可用 {provider} 对话服务商、" +
+				(view.accounts ? "{account} ChatGPT 脱敏邮箱、" : "") +
+				"{model} 模型、{balance} 余额、{status} 状态、{latency} 最近成功耗时、{count} 累计请求数。用「 · 」分段，空段自动隐藏。",
 		].join("\n");
 		return card({ title: "通用" }, list(rows), foot(help));
 	};
@@ -991,6 +1010,7 @@ export function client(boot) {
 
 	function renderPage() {
 		slots.clear();
+		chrome.page.setAttribute("data-page", ui.page);
 		chrome.page.replaceChildren(...PAGES.find(item => item.id === ui.page).cards.map(slot));
 	}
 
@@ -1368,61 +1388,69 @@ export function client(boot) {
 		return body;
 	}
 
-	async function pickModel(force = false) {
+	async function pickModel(image, force) {
 		if (waitCatalog()) return;
 		const start = revision;
-		const name = modelName(editor());
-		const sheet = ui.sheet = { target: "chat" };
-		const body = openSheet("选择模型");
+		const dedicated = image && imageOnly(image);
+		const task = image && !dedicated;
+		const name = task ? image.arg + "ImageModel" : modelName(image || editor());
+		const body = openSheet(image ? "选择绘图模型" : "选择模型");
+		ui.sheet = body;
 		body.append(wait("正在向服务商获取模型列表……"));
-		const result = await updateCatalog(api("models", { values: draft, editingProvider: editor().id, target: "chat", ...(force && { force: true }) }));
-		if (ui.sheet !== sheet) return;
+		const query = image ? { values: { ...draft, ImageProvider: image.id } } : { values: draft, editingProvider: editor().id };
+		const result = await updateCatalog(api("models", { ...query, target: image ? "image" : "chat", force }));
+		if (ui.sheet !== body) return;
 		if (revision !== start) return closeSheet();
 		if (!result.ok) return body.replaceChildren(paragraph("sheet-note bad", result.error));
 
-		const { models, hidden = [], features = {}, latest } = result;
+		const { models, hidden = [], features = {}, latest, imageModels, labels } = result;
 		const keys = { vision: ["eye", "视觉"], thinking: ["thinking", "思考"], tools: ["tools", "工具"], fast: ["bolt", "加速"], image: ["image", "绘图"] };
 		const mark = (key, legend) => {
 			const [glyph, title] = keys[key];
 			return h("span", { class: "cap " + key, title, role: "img", "aria-label": title }, icon(glyph, 16), legend && title);
 		};
-		const used = new Set(Object.values(features).flat());
+		const used = new Set(image ? [] : Object.values(features).flat());
 		const columns = Object.keys(keys).filter(key => used.has(key));
-		const oauth = editor().oauth;
-		const all = oauth ? models : [...models, ...hidden].sort();
-		const display = id => result.labels && Object.hasOwn(result.labels, id) ? result.labels[id] : id;
+		const oauth = !image && editor().oauth;
+		// 专用配置的主型号必须能触发绘图测试。
+		const candidates = dedicated ? imageModels.filter(id => imageOnlyPattern.test(id)) : imageModels;
+		const all = image || oauth ? models : [...models, ...hidden].sort();
+		const display = id => labels && Object.hasOwn(labels, id) ? labels[id] : id;
 		const newest = new Set(latest ?? all);
 		const items = div("list boxed");
-		let mode = oauth && !latest ? "all" : "latest";
+		let mode = image ? "image" : oauth && !latest ? "all" : "latest";
 		const legend = paragraph("hint", "虚线标出每个系列的最新型号");
 		const search = h("input", { type: "search", class: "search", placeholder: "搜索模型", "aria-label": "搜索模型", autocapitalize: "off", autocomplete: "off", spellcheck: "false", oninput: () => fill() });
-		const filter = segmented(choicesOf({ all: "全部", latest: "每系最新" }), mode, value => {
+		const filter = segmented(choicesOf(image ? { image: "绘图", all: "全部" } : { all: "全部", latest: "每系最新" }), mode, value => {
 			mode = value;
 			for (const tab of filter.children) tab.setAttribute("aria-pressed", String(tab.value === mode));
 			fill();
 		});
 		const choose = id => {
+			if (task && val("ImageProvider") !== image.id) assign("Image", image.id);
 			edit(name, id);
 			closeSheet();
-			renderOne("model");
+			renderOne(task ? "tasks" : "model");
 			loadModes();
 		};
 		function fill(limit = 200) {
 			const query = search.value.trim().toLowerCase();
-			const shown = query ? all.filter(id => id.toLowerCase().includes(query) || display(id).toLowerCase().includes(query)) : all;
+			const ids = mode === "image" ? candidates : all;
+			const shown = query ? ids.filter(id => id.toLowerCase().includes(query) || display(id).toLowerCase().includes(query)) : ids;
 			legend.hidden = mode !== "latest" || !shown.length;
 			const rows = shown.slice(0, limit).map(id => {
 				const highlight = mode === "latest" && newest.has(id);
 				return h("button", { class: highlight ? "row pick latest" : "row pick", "aria-description": highlight && "每系最新", onclick: () => choose(id) },
-					h("span", { class: "grow", title: id }, display(id)), Object.hasOwn(features, id) && h("span", { class: "caps" },
+					h("span", { class: "grow", title: id }, display(id)), !image && Object.hasOwn(features, id) && h("span", { class: "caps" },
 						columns.filter(key => features[id].includes(key)).map(key => mark(key))));
 			});
-			if (!rows.length) rows.push(div("row wait", all.length ? "没有匹配的模型" : "服务商没有返回任何模型"));
+			if (!rows.length) rows.push(div("row wait", ids.length ? "没有匹配的模型" : image ? "未识别到绘图模型" : "服务商没有返回任何模型"));
 			if (shown.length > limit) rows.push(h("button", { class: "row link-row", onclick: () => fill(limit + 200) }, "显示更多"));
 			items.replaceChildren(...rows);
 		}
-		const tools = row(grow(paragraph("hint", cacheSummary(result.cache)), legend, result.warning && paragraph("err", result.warning)), linkButton("刷新模型", () => pickModel(true)));
-		body.replaceChildren(div("model-filter", search, (!oauth || latest) && filter), tools);
+		const tools = row(grow(paragraph("hint", cacheSummary(result.cache)), legend, result.warning && paragraph("err", result.warning)), linkButton("刷新模型", () => pickModel(image, true)));
+		body.replaceChildren(div("model-filter", search, !dedicated && (!oauth || latest) && filter), tools);
+		if (candidates?.length) body.append(row(grow(paragraph("big", candidates[0]), paragraph("hint", image.label + SEP + "未测试出图")), linkButton("使用推荐", () => choose(candidates[0]))));
 		if (columns.length) body.append(div("caps legend", columns.map(key => mark(key, true))));
 		body.append(items);
 		fill();
@@ -1451,7 +1479,7 @@ export function client(boot) {
 		}
 	}
 	/** 先保留打开弹窗前的草稿，取消时一并撤销本次新增。 */
-	function addCustom(template) {
+	function addCustom(template, model) {
 		const ids = idsOf(val);
 		closeSheet();
 		if (ids.length >= view.limits.custom) return toast("最多添加 " + view.limits.custom + " 个自定义服务商。", "bad");
@@ -1462,6 +1490,7 @@ export function client(boot) {
 		if (template.id) edit(fieldName(id, "Template"), template.id);
 		if (template.builtin) edit(fieldName(id, "Builtin"), template.builtin);
 		else edit(fieldName(id, "Format"), template.format);
+		if (model) edit(fieldName(id, "Model"), model);
 		if (val("ReasoningEffort")) edit(fieldName(id, "Effort"), "original");
 		if (val("Speed")) edit(fieldName(id, "Speed"), "original");
 		if (template.url) edit(fieldName(id, "URL"), template.url);

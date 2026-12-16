@@ -281,7 +281,9 @@ test("绘图工具与思考设置冲突时，检测明确说明未发送，不�
 	panel.row("任务分配", "对话").querySelector("button").click();
 	await panel.settle();
 	const [tools, context] = panel.row("任务分配", "对话").findAll(el => el.hasClass("check-feedback"));
-	assert.match(tools.textContent, /DeepSeek.*未发送模型请求/);
+	assert.match(tools.querySelector(".check-error").textContent, /DeepSeek/);
+	assert.equal(tools.querySelector("details").querySelector(".check-error"), null);
+	assert.match(tools.querySelector(".check-body").textContent, /未发送模型请求/);
 	assert.doesNotMatch(tools.textContent, /发送 High/);
 	assert.match(context.textContent, /多轮对话[\s\S]*发送 High/);
 	assert.equal(requests.length, 1);

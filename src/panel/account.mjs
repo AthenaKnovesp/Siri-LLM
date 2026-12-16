@@ -6,6 +6,7 @@ import { configId } from "../llm/index.mjs";
 import { complete, log, setLogLevel } from "../core/log.mjs";
 import { loadArgs } from "../config/settings.mjs";
 import { readState, recordAccount } from "../core/state.mjs";
+import { maskedAccountEmail } from "../security/chatgpt.mjs";
 
 /** 读不出账号 ID 时用的占位值 */
 const FALLBACK_ID = "0";
@@ -32,7 +33,7 @@ export function accountId(headers) {
 /**
  * 按模板生成账号名。模板用「 · 」分成几段，哪一段里有内容为空的占位符，这一段就整段不显示。
  * @param {string} template 如 "{model} · {balance}"
- * @param {{provider?:string,model?:string,balance?:string,status?:string,latency?:string,count?:string}} values 各占位符的值
+ * @param {{provider?:string,account?:string,model?:string,balance?:string,status?:string,latency?:string,count?:string}} values 各占位符的值
  * @returns {string} 生成的账号名；全部为空时返回空字符串
  */
 export function renderAccountName(template, values) {
@@ -74,10 +75,12 @@ function requestDetails(cfg, args, state) {
  */
 export function describeAccount(cfg, balance, { args = {}, state = {} } = {}) {
 	if (!cfg.ok) return cfg.issue ? `${cfg.label}${SEPARATOR}${cfg.issue}` : "请检查模型设置";
-	const values = { provider: cfg.label, model: cfg.model, balance };
+	const chatgpt = cfg.authType === "chatgpt";
+	const values = { provider: chatgpt ? "ChatGPT" : cfg.label, model: cfg.model, balance };
+	if (chatgpt && cfg.accountText.includes("{account}")) values.account = maskedAccountEmail(cfg.accountId);
 	if (USES_HISTORY.test(cfg.accountText)) Object.assign(values, requestDetails(cfg, args, state));
 	if (cfg.accountText.includes("{count}")) values.count = String((state.ok ?? 0) + (state.fail ?? 0));
-	return renderAccountName(cfg.accountText, values) || cfg.label;
+	return renderAccountName(cfg.accountText, values) || values.provider;
 }
 
 /**

@@ -29,10 +29,10 @@ export function draftArgs(values) {
 // 品牌副本沿用官方接口，只有 GPT 支持手动换格式。普通自定义服务商仍可独立选择格式。
 function validateProviders(args) {
 	if (args[BLOCKED]) throw new ApiError(ORIGIN_ERROR, 400, args[BLOCKED].values().next().value);
-	if (!isQX && (args.OpenAIAuthType === "chatgpt" || args.OpenAIAccountId)) throw new ApiError("ChatGPT 账号仅支持 Quantumult X。");
+	if (!isQX && (args.OpenAIAuthType === "chatgpt" || args.OpenAIAccountId || args.OpenAIAccountSpeed)) throw new ApiError("ChatGPT 账号仅支持 Quantumult X。");
 	for (const id of parseIds(args.CustomIds)) {
 		const builtin = args[customName(id, "Builtin")];
-		if ((args[customName(id, "AuthType")] || args[customName(id, "AccountId")]) && (!isQX || builtin !== "openai")) {
+		if (["AuthType", "AccountId", "AccountSpeed"].some(field => args[customName(id, field)]) && (!isQX || builtin !== "openai")) {
 			throw new ApiError("仅 QX 的 GPT 配置可绑定账号。", 400, customProviderId(id));
 		}
 		if (!builtin) continue;
@@ -55,7 +55,7 @@ function validateModes(args, previous, changed, cache) {
 	}
 	const edited = new Map();
 	const track = (id, prefix) => {
-		if (["AuthType", "AccountId", "Builtin", "Model", "Profile", "Format", "Key", "URL", "UserAgent", "Headers", "Body", "Effort", "Speed"].some(field => changed.has(prefix + field))) edited.set(id, prefix);
+		if (["AuthType", "AccountId", "AccountSpeed", "Builtin", "Model", "Profile", "Format", "Key", "URL", "UserAgent", "Headers", "Body", "Effort", "Speed"].some(field => changed.has(prefix + field))) edited.set(id, prefix);
 	};
 	for (const [id, { arg }] of Object.entries(PROVIDERS)) track(id, arg);
 	for (const id of parseIds(args.CustomIds)) track(customProviderId(id), customName(id, ""));
@@ -92,7 +92,7 @@ function validateModes(args, previous, changed, cache) {
 		if (conflict) throw new ApiError(`${name}：${conflict}`, 400, cfg.provider, task);
 	}
 	for (const [id, prefix] of edited) {
-		if (active.has(id) || (!args[prefix + "Effort"] && !args[prefix + "Speed"])) continue;
+		if (active.has(id) || (!args[prefix + "Effort"] && !args[prefix + "Speed"] && !args[prefix + "AccountSpeed"])) continue;
 		const cfg = providerConfig(args, id);
 		if (!cfg.ok || (!cfg.effort && !cfg.speed)) continue;
 		const { conflict } = modeView(cfg, "test", undefined, cache);

@@ -765,6 +765,70 @@ test("对话和绘图共用 GPT 配置时各自显示实际模型，保存后仍
 	assert.equal(panel.row("任务模型", "绘图").querySelector(".view-image"), null);
 });
 
+test("中转绘图按目录推荐或手选，取消不改变配置，测试和保存只使用选中的图片型号", async t => {
+	const panel = await openPanel({ args: { ...GROK, RelayURL: "https://relay.test/v1", RelayModel: "chat", RelayKey: "key-1234" } });
+	const requests = stubProvider(t);
+	const gets = stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify({ data: [
+		{ id: "vision", input_modalities: ["image"] }, { id: "gpt-image-2" }, { id: "gpt-image-2.5" },
+		{ id: "paint-alias", output_modalities: ["image"] },
+	] })));
+	openConfig(panel, "relay");
+	await verifyConnection(panel);
+	finish(panel);
+	panel.expand(TASKS);
+	panel.cardButton(TASKS, "识别").click();
+	await panel.settle();
+	assert.equal(panel.sheetItems()[0], "gpt-image-2.5");
+	assert.ok(panel.sheetItems().includes("paint-alias"));
+	assert.ok(!panel.sheetItems().includes("vision"));
+	panel.button("取消").click();
+	assert.equal(panel.value(TASKS, "绘图"), "不画图");
+	panel.cardButton(TASKS, "识别").click();
+	await panel.settle();
+	panel.button("使用推荐").click();
+	assert.equal(panel.value(TASKS, "绘图"), "中转 · gpt-image-2.5");
+	panel.cardButton(TASKS, "识别绘图模型").click();
+	await panel.settle();
+	panel.button("paint-alias").click();
+	assert.equal(panel.value(TASKS, "绘图"), "中转 · paint-alias");
+	assert.equal(gets.length, 1);
+	assert.equal(gets[0].headers.Authorization, "Bearer key-1234");
+	assert.equal(requests.length, 1, "识别不会发送实际绘图请求");
+	await draw(panel);
+	assert.equal(JSON.parse(requests.at(-1).body).model, "paint-alias");
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(readSettings().RelayImageModel, "paint-alias");
+	assert.equal(readSettings().ImageProvider, "relay");
+	assert.equal(panel.value(TASKS, "对话"), GROK_NAME);
+});
+
+test("绘图目录没有可识别的型号时保留原选择，允许刷新和手动指定中转别名", async t => {
+	const panel = await openPanel({ args: {
+		...GROK, ImageProvider: "relay", RelayURL: "https://relay.test/v1", RelayModel: "chat", ImageModel: "existing",
+	} });
+	const data = ["chat", "draw-alias"];
+	const gets = stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify({ data })));
+	panel.expand(TASKS);
+	panel.cardButton(TASKS, "识别绘图模型").click();
+	await panel.settle();
+	assert.match(panel.sheet().textContent, /未识别到绘图模型/);
+	assert.ok(!panel.hasButton("使用推荐"));
+	assert.equal(panel.value(TASKS, "绘图"), "中转 · existing");
+	data.push("gpt-image-1");
+	panel.button("刷新模型").click();
+	await panel.settle();
+	assert.equal(gets.length, 2);
+	assert.deepEqual(panel.sheetItems(), ["gpt-image-1"]);
+	panel.button("全部").click();
+	panel.button("draw-alias").click();
+	assert.equal(panel.value(TASKS, "绘图"), "中转 · draw-alias");
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(readSettings().RelayImageModel, "draw-alias");
+	assert.equal(readSettings().ImageModel, "");
+});
+
 test("同品牌两份配置共用默认绘图型号时，按配置名区分并保留各自密钥", async t => {
 	const panel = await openPanel({ args: {
 		...GROK, OpenAIKey: "daily-key", CustomIds: "second", Custom_second_Builtin: "openai",

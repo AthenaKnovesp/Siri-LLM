@@ -1,4 +1,4 @@
-import { accountScope } from "../security/chatgpt.mjs";
+import { accountScope, isQX } from "../security/chatgpt.mjs";
 import { BLOCKED, ORIGIN_ERROR } from "../security/credentials.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "../features/compose.mjs";
 import { customName, customProviderId, parseIds, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
@@ -26,8 +26,8 @@ const PROMPT_IMAGE_NOTICE = "如果用户消息里出现「[图片：…]」这�
  */
 export const defaultSystemPrompt = canDraw => [...PROMPT_BASE, PROMPT_TRIGGER, PROMPT_TIME, canDraw ? PROMPT_DRAW : PROMPT_NO_DRAW, PROMPT_VIDEO, PROMPT_IMAGE_NOTICE].join("\n");
 
-/** 账号名默认显示什么：模型名和余额（没有余额的服务商只显示模型名） */
-export const DEFAULT_ACCOUNT_TEXT = "{model} · {balance}";
+/** QX 默认显示对话服务商和脱敏邮箱，其余平台沿用模型名。余额可用时追加。 */
+export const DEFAULT_ACCOUNT_TEXT = isQX ? "{provider} · {account} · {balance}" : "{model} · {balance}";
 
 /** 等待模型的时间（秒）：默认值与允许范围。上限要小于模块里脚本自身的超时（120 秒） */
 export const TIMEOUT = { default: 60, min: 10, max: 110 };
@@ -268,7 +268,8 @@ export function resolveConfig(args, feature = "chat", { catalog = false } = {}) 
 		profile: modelProfile(base, text(account.prefix + "Profile")),
 		...taskModes(args, task || TASKS.chat, account.prefix),
 		maxTokens: !base.authType && maxTokens > 0 ? maxTokens : undefined,
-		...(base.authType && { speed: undefined }),
+		// 套餐加速须单独选择，不继承 API Key、旧任务或全局速度。
+		...(base.authType && { speed: text(account.prefix + "AccountSpeed") === "fast" ? "fast" : undefined }),
 		timeout: Math.min(TIMEOUT.max, Math.max(TIMEOUT.min, Number.parseInt(text("Timeout"), 10) || TIMEOUT.default)),
 		policy: text("Policy") || undefined,
 		system: text("SystemPrompt") || defaultSystemPrompt(image?.ok === true),

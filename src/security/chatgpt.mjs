@@ -20,6 +20,14 @@ export function accountScope(id) {
 	if (activeAccount(a)) return scope(a);
 }
 
+// 千问账户只显示已脱敏的邮箱，去掉管理页用来区分账号的短编号。
+export function maskedAccountEmail(id) {
+	const a = find(id);
+	if (!activeAccount(a)) return;
+	const mail = /^([^@\s\x00-\x1f\x7f])\*{3}@([\w.-]+)(?: \u00b7 [a-f0-9]{6})?$/.exec(a.label);
+	if (mail) return mail[1] + "...@" + mail[2];
+}
+
 const SIGN_IN = "请重新登录 ChatGPT 账号。";
 
 // 模型目录和推理共享同一登录。只向本机后端提交续期请求，轮换后的凭据仍由脚本从本地读。

@@ -63,7 +63,10 @@ Surge、Loon、Quantumult X、Stash 通用：把 Siri 的通用问答和画图�
 https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/dist/SiriLLM.oauth.js, tag=Siri-LLM OAuth, path=^/siri-llm/oauth/, enabled=true
 ```
 
-**可用范围**取决于[套餐、工作空间授权与可用模型](https://developers.openai.com/siwc/token-sharing-open-source)。连接测试也会消耗用量。账号模式固定走 Responses，支持对话、追问、写作和模型允许的识图。[接口限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)下，回答长度上限和速度设置不生效。绘图需另选支持图片生成的 API 配置，可能额外计费。已有 GPT 配置同时用于绘图时请先调整绘图分配。
+**可用范围**取决于[套餐、工作空间授权与可用模型](https://developers.openai.com/siwc/token-sharing-open-source)。连接测试也会消耗用量。账号模式固定走 Responses，支持对话、追问、写作和模型允许的识图。回答长度上限不生效。
+
+- **响应速度**默认由上游决定，账号和 API Key 的速度设置分开保存。选择 Fast 会请求[加速处理](https://developers.openai.com/api/docs/guides/fast-mode)，可能消耗更多额度。目录明确不支持时会禁用该选项。未声明时可手动测试，在「测试连接 → 详情」查看实际回报的速度。若上游拒绝，请改回「默认」。
+- **绘图**由 ChatGPT 判断是否需要画图。受[账号接口限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)，实际出图用单独的 API Key 或中转配置。已有配置可直接[识别绘图模型](#画图)。仅有账号配置时，在「任务分配 → 绘图」点「添加」，填写 GPT API Key，点「识别绘图模型」或手填专用型号，再点「测试绘图」。**测试会实际出图，可能收费。** 通过后点「完成」，在绘图下拉框中选中该配置并保存。
 
 **故障排查**
 
@@ -162,7 +165,7 @@ https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/dist/SiriLLM.oauth
 | 视觉智能（相机识图） | `VisualIntelligence` | `EnableVision` | 用你的模型识图，模型必须能识图 | 原样交给千问 |
 | 写作工具里的「撰写」 | `WritingTools` | `EnableCompose` | 用你的模型来写，并给出三条修改建议 | 原样交给千问 |
 | Siri 对话 | `Siri` | `EnableChat` | 用你的模型回答，还能画图 | 原样交给千问 |
-| 设置页账号名 | 不是模型请求，是千问账号信息的接口 | `EnableAccount` | 按 `AccountText` 显示，默认是「模型名 · 余额」 | 显示千问原来的账号 |
+| 设置页账号名 | 千问账号信息接口 | `EnableAccount` | 按 `AccountText` 显示对话任务的账号信息 | 显示千问原来的账号 |
 
 - 按 User-Agent 的开头认，版本号不管。认不出来时，再看请求体里的 `response_configuration_group_id`（`siri.…`、`compose_…`、`siri.visualIntelligence…`）。两种都认不出，按 Siri 对话处理。
 - 默认全部打开。参数填 `0` 才算关闭，留空或填别的都当成打开。
@@ -173,6 +176,12 @@ https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/dist/SiriLLM.oauth
 - 关闭设置页账号名后，「设置 → 通用」中的账号名格式不可编辑，原格式保留。
 
 ## 画图
+
+**识别绘图模型**。在「任务分配 → 绘图」选择已通过连接测试的 API Key 或中转配置，点「识别绘图模型」。只有一个可用的对话兼绘图配置时，也可以直接点「识别」。独立绘图配置在编辑页识别和更换型号，换完需重新测试。
+
+- 面板只读取所选配置的模型目录，优先使用本地缓存。点「刷新模型」可重新查询。识别不会生成图片，也不会把 ChatGPT 账号令牌发给绘图服务。
+- 面板根据图片输出能力和专用型号筛选，排除明确不支持生图的型号。仅支持图片输入不会被当作生图能力。GPT Image 按版本从新到旧推荐，同版本优先标准版或 Sunburst，其次为 Flare、mini。
+- 点「使用推荐」或手选型号。对话兼绘图配置可切到「全部」选择未标注的中转别名，绘图选项不会覆盖对话模型。目录不保证有出图权限，点「测试」会实际生成图片，可能收费。确认后点「保存」。取消识别会保留原选择。
 
 在「任务分配 → 绘图」选择通过连接测试且支持绘图的配置。官方服务使用各自的图片模型。例如，同一份 GPT 配置的对话可以使用 `gpt-6-luna`，绘图下拉框和概览则显示实际使用的 `gpt-image-2.6-flare`。给中转或 OpenAI 兼容的自定义服务商新分配绘图时，若该配置未指定图片模型，面板会填入 GPT 的默认图片模型。**请确认上游支持该模型。** 切换配置时，旧版 `ImageModel` 会留在原供应商名下。
 
@@ -208,7 +217,8 @@ https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/dist/SiriLLM.oauth
 Siri 的设置页会显示千问账号（原来是手机号）。模块把这个请求拦下，本地生成 `{"id": "...", "name": "..."}`：
 
 - `id` 取自请求头里 JWT 的 `sub`，和真实接口返回的一致。
-- `name` 按 `AccountText` 生成，默认是 `{model} · {balance}`。
+- `name` 按对话任务和 `AccountText` 生成。写作、识图、绘图选用其他服务商时，不影响这里的显示。
+- QX 默认使用 `{provider} · {account} · {balance}`。例如 `ChatGPT · z...@outlook.com`。没有邮箱或余额时省略对应部分。其他平台默认使用 `{model} · {balance}`。已保存的自定义格式继续生效。
 
 从「千问反馈与申诉」打开面板，在「概览 → 任务模型」核对对话模型。缺少密钥时点「模型设置」，填写对应的 API 密钥并保存。默认选中 Grok，填写其他服务商的密钥不会自动切换。使用中转时，还需填写地址和模型名。
 
@@ -221,7 +231,8 @@ Siri 的设置页会显示千问账号（原来是手机号）。模块把这个
 
 | 变量 | 显示内容 |
 | --- | --- |
-| `{provider}` | 服务商名称 |
+| `{provider}` | 对话服务商名称，使用 ChatGPT 账号时显示 ChatGPT |
+| `{account}` | QX 当前对话绑定的 ChatGPT 脱敏邮箱，不含账号短编号 |
 | `{model}` | 模型名 |
 | `{balance}` | DeepSeek 或已配置查询地址的自定义服务商余额 |
 | `{status}` | 上次请求成功、上次请求失败、已配置或已关闭接管 |

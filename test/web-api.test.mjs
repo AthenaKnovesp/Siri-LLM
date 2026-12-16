@@ -653,10 +653,51 @@ test("models：给绘图列模型时用绘图服务商的地址和密钥（OpenA
 	fresh({ Provider: "grok", GrokKey: "xai-abcdefghijkl" });
 	const result = await api("models", { target: "image", values: { ImageProvider: "relay", RelayURL: `${up.url}/v1`, RelayKey: "img-key" } });
 	assert.deepEqual(result.models, ["img-1", "img-2"]);
+	assert.deepEqual(result.imageModels, []);
 	assert.equal(up.requests[0].headers.authorization, "Bearer img-key");
 
 	assert.deepEqual(await api("models", { target: "image" }), { ok: false, error: "还没有选绘图的服务商。" });
 	assert.deepEqual(await api("models", { target: "image", values: { ImageProvider: "openai" } }), { ok: false, error: "GPT 的密钥没填，画图要用它。" });
+});
+
+test("models：绘图只推荐图片输出和专用型号，GPT Image 按数字版本和规格排序，不改变完整目录", async t => {
+	const data = [
+		"openai/gpt-image-2.10-mini", "gpt-image-2.9", "gpt-image-2.10-flare", "gpt-image-2.10-sunburst", "gpt-image-2.10",
+		"black-forest-labs/FLUX.1-dev", "grok-imagine-video", { id: "sdxl", capabilities: { image_generation: false } },
+		{ id: "gpt-image-3", capabilities: { image_generation: false } },
+		{ id: "gpt-image-4", output_modalities: ["text"] },
+		{ id: "eye", input_modalities: ["image", "text"] }, { id: "unknown", capabilities: { image_generation: "true" } },
+		{ id: "artist", output_modalities: ["image"] }, { id: "paint", capabilities: { image_generation: { supported: true } } },
+	];
+	const up = await startUpstream((_, res) => reply(res, { data }));
+	t.after(() => up.close());
+	fresh({ ImageProvider: "relay", RelayURL: up.url + "/v1" });
+	const result = await api("models", { target: "image" });
+	assert.deepEqual(result.imageModels, [
+		"gpt-image-2.10", "gpt-image-2.10-sunburst", "gpt-image-2.10-flare", "openai/gpt-image-2.10-mini", "gpt-image-2.9",
+		"artist", "black-forest-labs/FLUX.1-dev", "paint",
+	]);
+	assert.deepEqual(result.models, data.map(item => item.id ?? item).sort());
+	assert.deepEqual((await api("models", { target: "image" })).imageModels, result.imageModels);
+	assert.deepEqual(up.requests.map(req => req.url), ["/v1/models"]);
+	assert.deepEqual(readSettings(), {});
+});
+
+test("models：原生 Gemini 绘图跳过已下线的 Imagen，优先同系列新版", async t => {
+	fresh({ ImageProvider: "gemini", GeminiKey: "gemini-secret" });
+	stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify({ models: [
+		{ name: "models/imagen-4", output_modalities: ["image"] },
+		{ name: "models/gemini-nano-banana-2" }, { name: "models/gemini-nano-banana-3" },
+	] })));
+	const result = await api("models", { target: "image" });
+	assert.deepEqual(result.imageModels, ["gemini-nano-banana-3", "gemini-nano-banana-2"]);
+	assert.ok(result.models.includes("imagen-4"));
+});
+
+test("models：ChatGPT 账号不能查询绘图目录，保留的 API Key 不会自动发出", async () => {
+	fresh({ Provider: "openai", OpenAIKey: "saved-secret" });
+	await rejects(api("models", { target: "image", values: { ImageProvider: "openai", OpenAIAuthType: "chatgpt" } }), 400, /ChatGPT/);
+	assert.equal(surge.calls.length, 0);
 });
 
 test("models：上游报错时返回原因；策略来自草稿", async t => {

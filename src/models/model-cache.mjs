@@ -16,7 +16,10 @@ function accountId(cfg) {
 	// 与合并实际请求头的规则一致，忽略大小写，同名时只取最后一个值。
 	const headers = new Map();
 	for (const [name, value] of Object.entries(cfg.headers ?? {})) headers.set(name.toLowerCase(), value);
-	return digest(JSON.stringify([cfg.provider, cfg.baseURL, cfg.format, cfg.apiVersion, credentialIdentity(cfg), cfg.userAgent, [...headers].sort()]));
+	// 旧账号目录将所有型号的速度写成空列表，不能继续当作上游声明。
+	const identity = credentialIdentity(cfg);
+	if (cfg.authType === "chatgpt") identity.push("tiers");
+	return digest(JSON.stringify([cfg.provider, cfg.baseURL, cfg.format, cfg.apiVersion, identity, cfg.userAgent, [...headers].sort()]));
 }
 
 function modelId(cfg) {

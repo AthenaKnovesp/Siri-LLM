@@ -179,6 +179,15 @@ test("一键测试按页面顺序完成两项对话检测后出图一次，再�
 	const calls = requests.slice(before);
 	assert.deepEqual(taskResults(panel, "对话"), ["通过", "通过"]);
 	for (const task of ["写作", "识图", "绘图"]) assert.deepEqual(taskResults(panel, task), ["通过"], task);
+	for (const [task, name] of [["写作", "写作格式"], ["识图", "图片识别"]]) {
+		const details = panel.row("任务分配", task).querySelector("details");
+		const summary = details.querySelector("summary");
+		assert.equal(summary.querySelector(".badge").textContent, "通过");
+		assert.ok(summary.textContent.includes(name));
+		assert.match(summary.textContent, /\d+\.\d 秒详情$/);
+		assert.equal(summary.querySelector(".check-body"), null);
+		assert.match(details.querySelector(".check-body").textContent, /调用 1 次/);
+	}
 	assert.deepEqual(calls.map(req => JSON.parse(req.body).model), ["m", "m", "img", "writer", "eye"]);
 	assert.ok(calls.every((req, i) => req.url.endsWith(i === 2 ? "/images/generations" : "/chat/completions")));
 	assert.equal(JSON.parse(calls[1].body).messages.at(-2).role, "assistant");

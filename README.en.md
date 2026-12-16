@@ -41,7 +41,7 @@ This optional integration still needs iPhone testing. Use a release that include
 3. Return to the original panel, refresh the account list if needed, select your account and model, run 测试连接, then tap 完成. Assign tasks and save. Re-test after signing in again or changing accounts.
 4. To disconnect, open 管理账号 and choose 退出登录. This affects all profiles using that login. If revocation cannot be confirmed, disconnect the app in ChatGPT settings.
 
-[Plan usage](https://developers.openai.com/siwc/token-sharing-open-source) depends on your account and workspace. Supported models can handle chat, writing, and images as input. The speed selector and output token limit do not apply. Image generation requires a separate provider and may incur charges. An expired or blocked session will never switch to API billing automatically.
+[Plan usage](https://developers.openai.com/siwc/token-sharing-open-source) depends on your account and workspace. Supported models can handle chat, writing, and images as input. The output token limit does not apply. You can request Fast separately for an account profile. Check the connection test details for the speed the service reports. [Image generation requires a separate profile](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) and may incur charges. An expired or blocked session will never switch to API billing automatically.
 
 ### First-time setup
 
@@ -88,6 +88,8 @@ You can save several named profiles for the same provider. Each profile has its 
 Only profiles that pass the connection test appear in Task assignments. You can assign separate profiles to chat, image generation, writing, and vision. New profiles use provider or template defaults. The panel has no editor for extra request headers or request bodies. Image generation is off by default. Before enabling it, check that your provider supports the [default image model](docs/USAGE.md#画图).
 
 By default, **每系最新** (Latest in each family) marks the latest models with dashed outlines. Older versions remain visible and selectable. Switch to **全部** (All) to hide the outlines. Icons indicate vision, reasoning, tools, faster responses, and image generation. The panel uses provider declarations first and fills gaps with local model information. Icons don’t confirm account access. Tap **刷新模型** (Refresh models) to update the cache for the current account and endpoint.
+
+To find image models for an existing API key or relay, select its profile under **任务分配 → 绘图** and tap **识别绘图模型**. Use the recommendation or pick a model manually. Checking the catalog does not generate an image. ChatGPT can decide when to draw while the selected profile handles image generation.
 
 To use `gpt-image-2`, add a separate GPT profile, select the model, and tap **测试绘图** (Test image generation). **This generates a real image and may incur charges.** After it passes, tap **完成** (Done), select the profile under **任务分配 → 绘图** (Task assignments → Image generation), and save. Keep a text model with tool support assigned to chat.
 
