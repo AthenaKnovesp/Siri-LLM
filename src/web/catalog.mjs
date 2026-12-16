@@ -124,7 +124,7 @@ export async function models({ values, target = "chat", force = false, editingPr
 	}
 	try {
 		const catalog = await getCatalog(source, { force, timeout: WAIT.models });
-		const all = catalog.ids;
+		const all = source.authType ? catalog.ids.filter(id => !isImageOnlyModel(id)) : catalog.ids;
 		const features = modelFeatures(catalog, source.authType, target === "image");
 		const latest = latestModels(all, catalog.capabilities);
 		return {

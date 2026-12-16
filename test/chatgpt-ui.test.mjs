@@ -81,6 +81,29 @@ function unrefTimers(t) {
 	});
 }
 
+test("QX 账号填入绘图专用模型时提示更换，不提供对话或绘图测试，改回对话模型后保留 Fast", async t => {
+	qx.reset();
+	saveAccounts(account);
+	const mock = t.mock.method($task, "fetch", async () => assert.fail("切换模型不应请求上游"));
+	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({
+		set: { ...settings, OpenAIAccountSpeed: "fast" },
+	}) });
+	panel.type(panel.input(CARD, "模型"), "gpt-image-2.6-flare");
+	await panel.settle();
+	assert.match(panel.section(CARD).textContent, /对话模型.*API Key.*中转/);
+	assert.ok(!panel.hasButton("测试连接") && !panel.hasButton("测试绘图"));
+	assert.ok(!panel.hasRow(CARD, "思考强度") && !panel.hasRow(CARD, "响应速度"));
+	panel.button("API Key").click();
+	assert.ok(panel.hasButton("测试绘图"));
+	panel.button("ChatGPT 账号").click();
+	assert.ok(!panel.hasButton("测试绘图") && !panel.hasButton("测试连接"));
+	panel.type(panel.input(CARD, "模型"), "gpt-6-luna");
+	await panel.settle();
+	assert.equal(panel.value(CARD, "响应速度"), "Fast");
+	assert.ok(!panel.cardButton(CARD, "测试连接").disabled);
+	assert.equal(mock.mock.callCount(), 0);
+});
+
 test("QX GPT 副本按订阅顺序显示模型名称，传递 slug 和 Fast，测试后允许对话但不允许分配绘图", async t => {
 	qx.reset();
 	saveAccounts(account);
@@ -89,6 +112,7 @@ test("QX GPT 副本按订阅顺序显示模型名称，传递 slug 和 Fast，�
 		if (url.endsWith("/models")) return {
 			statusCode: 200, headers: {}, body: JSON.stringify({ models: [
 				{ slug: "gpt-z", display_name: "First", visibility: "list", service_tiers: [{ id: "priority" }] },
+				{ slug: "gpt-image-2.6-flare", display_name: "Image", visibility: "list" },
 				{ slug: "gpt-a", display_name: "Second", visibility: "list" },
 			] }),
 		};

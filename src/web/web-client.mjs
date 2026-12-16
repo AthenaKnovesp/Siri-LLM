@@ -126,7 +126,7 @@ export function client(boot) {
 	const editor = () => providers(val).find(item => item.id === editingId) || provider();
 	const keyName = item => item.arg + "Key";
 	const modelName = item => item.arg + "Model";
-	const imageOnly = item => !!item.image && imageOnlyPattern.test(val(modelName(item)).trim());
+	const imageOnly = p => !!(p.image || p.oauth) && imageOnlyPattern.test(val(modelName(p)).trim());
 	const keyOptional = item => item.relay || (item.custom && !item.builtin);
 	const seconds = ms => (ms / 1000).toFixed(1) + " 秒";
 	const featureOn = id => val(featureById(id).arg) !== "0";
@@ -601,7 +601,7 @@ export function client(boot) {
 		return [address, secret, warning];
 	}
 
-	// 管理页在新标签里打开。短期凭证只放在片段中，不传面板令牌或草稿。
+	// 只用 URL 片段传短期票据。
 	async function manageAccounts() {
 		if (!globalThis.crypto?.getRandomValues) return toast("浏览器缺少安全随机数，请使用 Safari。", "bad");
 		const body = openSheet("ChatGPT 账号");
@@ -637,7 +637,7 @@ export function client(boot) {
 	function authRows(item) {
 		const name = item.arg + "AuthType";
 		const change = (key, value) => {
-			// 隐藏密钥框时丢弃未保存的输入，保留删除配置时显式清空密钥的操作。
+			// 丢弃密钥草稿，保留显式清空操作。
 			if (value === "chatgpt" && draft[keyName(item)]) delete draft[keyName(item)];
 			edit(key, value);
 			renderOne("model");
@@ -656,7 +656,7 @@ export function client(boot) {
 				intercept: id => change(account, id),
 			}),
 			actionRow(linkButton(view.accounts.length ? "管理账号" : "Continue with ChatGPT", manageAccounts), linkButton("刷新账号", refreshAccounts)),
-			foot("回答长度上限不生效。Fast 可能消耗更多套餐额度，实际档位见测试详情。"),
+			foot("回答长度上限不生效。Fast 可能消耗更多额度，实际档位见测试详情。"),
 		];
 	}
 
@@ -782,18 +782,18 @@ export function client(boot) {
 	].filter(Boolean).join(SEP) : "尚未缓存";
 	const MODE_STATUS = { declared: "上游声明", tested: "实测通过", unsupported: "不支持" };
 	const modeCard = () => {
-		const item = editor();
-		if (imageOnly(item)) return row(grow(paragraph("hint", "仅限绘图。测试会生成图片，可能收费。")), detectImage(item));
+		const p = editor();
+		if (imageOnly(p)) return p.oauth ? foot("请选择对话模型。绘图需另配 API Key 或中转。")
+			: row(grow(paragraph("hint", "仅限绘图。测试会生成图片，可能收费。")), detectImage(p));
 		const rows = [];
-		for (const [field, title, global, suffix] of [["effort", "思考强度", "ReasoningEffort", "Effort"], ["speed", "响应速度", "Speed", speedField(item)]]) {
-			const name = item.arg + suffix;
+		for (const [field, title, global, suffix] of [["effort", "思考强度", "ReasoningEffort", "Effort"], ["speed", "响应速度", "Speed", speedField(p)]]) {
 			const preset = modeInfo?.defaults?.[field];
 			const options = [{ value: "original", label: preset ? "默认（" + modeLabel(preset) + "）" : "默认" }];
 			for (const { value, status } of modeInfo?.[field] || view.modeOptions[field].map(value => ({ value }))) {
 				if (suffix === "AccountSpeed" && value !== "fast") continue;
 				options.push({ value, label: [modeLabel(value), MODE_STATUS[status]].filter(Boolean).join(SEP), disabled: status === "unsupported" });
 			}
-			rows.push(selectRow({ title, name, options, fallback: selectedMode(item, suffix, global) }));
+			rows.push(selectRow({ title, name: p.arg + suffix, options, fallback: selectedMode(p, suffix, global) }));
 		}
 		const problem = [modeInfo?.conflict, modeInfo?.warning].filter(Boolean).join("\n");
 		if (problem) rows.unshift(row(grow(paragraph("err", problem))));
@@ -808,6 +808,7 @@ export function client(boot) {
 	const testCard = () => {
 		const item = editor();
 		const draw = imageOnly(item);
+		if (draw && item.oauth) return list([]);
 		const test = button({ text: draw ? "测试绘图" : "测试连接", primary: true, busy: ui.testBusy, disabled: !!ui.checking || item.oauth && !item.account?.active, glyph: draw ? "image" : "play", onclick: runTest });
 		return list([
 			actionRow(test, !ui.testBusy && ui.testResult?.id !== editingId && tested.includes(editingId) && passedBadge(item)),
@@ -1412,7 +1413,6 @@ export function client(boot) {
 		const used = new Set(image ? [] : Object.values(features).flat());
 		const columns = Object.keys(keys).filter(key => used.has(key));
 		const oauth = !image && editor().oauth;
-		// 专用配置的主型号必须能触发绘图测试。
 		const candidates = dedicated ? imageModels.filter(id => imageOnlyPattern.test(id)) : imageModels;
 		const all = image || oauth ? models : [...models, ...hidden].sort();
 		const display = id => labels && Object.hasOwn(labels, id) ? labels[id] : id;
