@@ -167,6 +167,19 @@ test("拒绝档位时不可去掉工具重试，普通限流、拒答及密钥�
 	assert.equal(partial.accepted, undefined);
 });
 
+test("未提供 param 时仍可识别 Unsupported service_tier: fast，并区分真实拒绝和本地拦截", async t => {
+	surge.reset();
+	const cfg = resolveConfig({ Provider: "openai", OpenAIModel: "gpt-6.1-terra", OpenAIKey: "test-key", OpenAIFormat: "responses", Speed: "fast" });
+	stubHttp(t, "post", (_, done) => done(null, { status: 400 }, "Unsupported service_tier: fast"));
+	const first = await testModel(cfg);
+	assert.match(first.error, /400.*Unsupported service_tier: fast/);
+	assert.equal(first.metrics.calls, 1);
+	assert.equal(first.metrics.mode.accepted, false);
+	const next = await testModel(cfg);
+	assert.match(next.error, /上游曾拒绝/);
+	assert.equal(next.metrics.calls, 0);
+});
+
 test("只在 param 中指明无效的速度参数时保留字段诊断", async t => {
 	surge.reset();
 	stubHttp(t, "post", (_, callback) => callback(null, { status: 422 }, JSON.stringify({ error: { param: "service_tier", message: "Invalid value" } })));

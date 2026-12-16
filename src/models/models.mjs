@@ -166,7 +166,7 @@ function parseCatalog(status, body, contentType, chatgpt, ...secrets) {
 			const label = item.display_name;
 			if (validLabel(label) && safeError(label, ...longSecrets) === label) labels[id] = label;
 			if (!info.speed && !info.unsupportedSpeed && Array.isArray(item.additional_speed_tiers)) {
-				info.speed = item.additional_speed_tiers.includes("fast") ? ["fast"] : [];
+				info.speed = item.additional_speed_tiers.some(tier => normalizeSpeed(tier) === "fast") ? ["fast"] : [];
 			}
 		}
 		if (Object.keys(info).length) capabilities[id] = info;

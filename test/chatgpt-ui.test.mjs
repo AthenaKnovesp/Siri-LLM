@@ -88,11 +88,11 @@ test("QX GPT 副本按订阅顺序显示模型名称，传递 slug 和 Fast，�
 	const mock = t.mock.method($task, "fetch", async ({ url }) => {
 		if (url.endsWith("/models")) return {
 			statusCode: 200, headers: {}, body: JSON.stringify({ models: [
-				{ slug: "gpt-z", display_name: "First", visibility: "list", service_tiers: [{ id: "fast" }] },
+				{ slug: "gpt-z", display_name: "First", visibility: "list", service_tiers: [{ id: "priority" }] },
 				{ slug: "gpt-a", display_name: "Second", visibility: "list" },
 			] }),
 		};
-		const response = { status: "completed", service_tier: "fast", output: [{ type: "message", content: [{ type: "output_text", text: "pong" }] }] };
+		const response = { status: "completed", service_tier: "priority", output: [{ type: "message", content: [{ type: "output_text", text: "pong" }] }] };
 		return { statusCode: 200, headers: { "Content-Type": "text/event-stream" }, body: "data: " + JSON.stringify({ type: "response.completed", response }) + "\n\n" };
 	});
 	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set: { OpenAIKey: "original-key" } }) });
@@ -115,7 +115,9 @@ test("QX GPT 副本按订阅顺序显示模型名称，传递 slug 和 Fast，�
 	await panel.settle();
 	const sent = JSON.parse(mock.mock.calls.at(-1).arguments[0].body);
 	assert.equal(sent.model, "gpt-z");
-	assert.equal(sent.service_tier, "fast");
+	assert.equal(sent.service_tier, "priority");
+	assert.match(panel.section(CARD).textContent, /面板 Fast.*发送 Fast.*上游 Fast/);
+	assert.doesNotMatch(panel.section(CARD).textContent, /priority|档位不一致|上游降档/);
 	assert.match(panel.value(CARD, "响应速度"), /Fast · 实测通过/);
 	panel.button("完成").click();
 	const entry = panel.section(CARD).findAll(el => el.hasClass("provider") && el.getAttribute("data-id") === provider)[0];

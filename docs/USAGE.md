@@ -65,7 +65,7 @@ https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/dist/SiriLLM.oauth
 
 **可用范围**取决于[套餐、工作空间授权与可用模型](https://developers.openai.com/siwc/token-sharing-open-source)。连接测试也会消耗用量。账号模式固定走 Responses，支持对话、追问、写作和模型允许的识图。回答长度上限不生效。
 
-- **响应速度**默认由上游决定，账号和 API Key 的速度设置分开保存。选择 Fast 会请求[加速处理](https://developers.openai.com/api/docs/guides/fast-mode)，可能消耗更多额度。目录明确不支持时会禁用该选项。未声明时可手动测试，在「测试连接 → 详情」查看实际回报的速度。若上游拒绝，请改回「默认」。
+- **响应速度**默认由上游决定，账号和 API Key 的速度设置分开保存。选择 Fast 会请求[加速处理](https://developers.openai.com/api/docs/guides/fast-mode)，可能消耗更多额度。目录明确不支持时会禁用该选项。在「测试连接 → 详情」中看到「上游 Fast」即可确认加速。若上游拒绝，请改回「默认」。
 - **绘图**由 ChatGPT 判断是否需要画图。受[账号接口限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)，实际出图用单独的 API Key 或中转配置。已有配置可直接[识别绘图模型](#画图)。仅有账号配置时，在「任务分配 → 绘图」点「添加」，填写 GPT API Key，点「识别绘图模型」或手填专用型号，再点「测试绘图」。**测试会实际出图，可能收费。** 通过后点「完成」，在绘图下拉框中选中该配置并保存。
 
 **故障排查**
@@ -73,6 +73,7 @@ https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/dist/SiriLLM.oauth
 - 本机页面打不开时，确认 HTTP Backend 监听 `127.0.0.1:9999`，路径为 `^/siri-llm/oauth/`，远程脚本为上面的 `SiriLLM.oauth.js`。在 HTTP Backend 点「全部更新」，修改监听地址后需重连 VPN。用 Safari 直接打开 `http://127.0.0.1:9999/siri-llm/oauth/` 应显示「本机后端已就绪」。看到 `We got you.` 表示仍在运行 QX 示例脚本。换回项目脚本后，请从设置面板重新打开账号管理。
 - 若出现 `Siri-LLM QX-INIT` 或 `Siri-LLM QX-REQUEST`，分别表示脚本在初始化或处理请求时出错。若只有通用 500 页面，可临时将脚本路径换成[同仓库诊断脚本](https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/dev/qx-backend-check.js)，更新后直接打开上述本机地址。诊断脚本只显示环境检查结果，不读账号存储。记录结果后换回正式脚本再登录。不要分享带有 `#` 票据或授权码的地址。
 - 授权后没有模型或提示权限不足时，检查所选账号、工作空间及套餐使用授权。达到上限时，到 ChatGPT 设置查看用量。程序不会自行切换到 API Key 或其他账号。
+- 提示「上游曾拒绝此组合，本机已拦截」，表示本机沿用了历史拒绝记录。点「模型 → 选择 → 刷新模型」成功更新目录后，重新测试连接。若仍报错，查看第一次实际调用返回的错误，再决定是否改回默认速度。
 - 如果管理页显示「未授权使用套餐」，说明已确认登录身份，但没有取得套餐使用权限。原有推理凭据已停用。点「重新授权」同意使用套餐，或手动切回 API Key。切到账号模式会丢弃密钥框中未保存的输入，已保存的密钥仍保留。
 - 接近到期时，请求脚本通过 QX 本机后端续期。暂时断网时保留凭据。若授权已撤销或续期令牌失效，请重新授权。切回 API Key 时需自行选择认证方式，先前保存的密钥仍可使用。
 

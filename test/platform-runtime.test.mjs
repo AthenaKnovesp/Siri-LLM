@@ -678,7 +678,7 @@ test("Quantumult X：账号 Fast 单独启用，记录降档，尊重目录限�
 	const qx = createQuantumultX();
 	const post = await openQxPanel(qx);
 	login(qx);
-	let tiers = ["fast"];
+	let tiers = ["priority"];
 	let reject = false;
 	const speeds = [];
 	qx.globals.$task.fetch = async request => {
@@ -701,11 +701,17 @@ test("Quantumult X：账号 Fast 单独启用，记录降档，尊重目录限�
 	assert.equal((await post("state")).modes.chat.verification.reportedSpeed, "standard");
 	reject = true;
 	assert.equal((await post("test")).metrics.mode.accepted, false);
-	assert.equal((await post("test")).metrics.calls, 0);
+	const blocked = await post("test");
+	assert.equal(blocked.metrics.calls, 0);
+	assert.match(blocked.error, /本机已拦截.*刷新模型/);
+	reject = false;
+	tiers = ["fast"];
+	assert.equal((await post("models", { force: true })).cache.status, "fresh");
+	assert.equal((await post("test")).ok, true);
 	tiers = [];
 	assert.match((await post("model-capabilities", { force: true })).conflict, /不支持速度 fast/);
 	assert.equal((await post("test")).metrics.calls, 0);
-	assert.deepEqual(speeds, [undefined, "fast", "fast"]);
+	assert.deepEqual(speeds, [undefined, "priority", "priority", "priority"]);
 });
 
 test("Quantumult X：从选模型到 Siri 追问，账号续期保留测试记录和会话，退出不使用保存的 API Key", async () => {

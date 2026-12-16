@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createQuantumultX } from "./platform-env.mjs";
+import { digest } from "../src/security/digest.mjs";
 
 // util 在加载时判断脚本宿主；先注入 QX 全局变量，再加载业务模块。
 const qx = createQuantumultX();
@@ -67,6 +68,31 @@ test("ChatGPT 账号配置只在发送时注入令牌，Responses 使用订阅�
 	assert.equal(sent.opts.redirection, false);
 	assert.doesNotMatch(JSON.stringify([sent.body, config, metrics]), /example\.(access|refresh)\.token/);
 	assert.deepEqual((await callModel(config, messages)).toolCalls, [], "无绘图授权时丢弃工具");
+});
+
+test("ChatGPT Fast 不沿用旧 fast 请求的拒绝记录，priority 回执仍显示 Fast", async t => {
+	qx.reset();
+	save();
+	const config = { ...cfg(), model: "gpt-6.1-terra", effort: undefined, speed: "fast" };
+	const oldAccount = digest(JSON.stringify([config.provider, config.baseURL, config.format, null,
+		["chatgpt", config.accountScope, "tiers"], null, []]));
+	const model = digest(JSON.stringify([config.model, config.profile, null]));
+	qx.store.set("SiriLLMModelChecks", JSON.stringify([{
+		account: oldAccount, model, speed: "fast", tools: false, accepted: false, t: Date.now(),
+	}]));
+	const fetch = t.mock.method($task, "fetch", async request => {
+		const tier = JSON.parse(request.body).service_tier;
+		if (tier === "fast") return { statusCode: 400, headers: {}, body: "Unsupported service_tier: fast" };
+		return ok(data({ type: "response.completed", response: {
+			status: "completed", service_tier: tier,
+			output: [{ type: "message", content: [{ type: "output_text", text: "收到" }] }],
+		} }));
+	});
+	const metrics = {};
+	await callModel(config, [], { metrics });
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.equal(JSON.parse(fetch.mock.calls[0].arguments[0].body).service_tier, "priority");
+	assert.deepEqual([metrics.mode.speed, metrics.mode.reportedSpeed, metrics.mode.accepted], ["fast", "fast", true]);
 });
 
 test("ChatGPT 仅接受完整 SSE 结束事件和正确的工具，失败事件与配额错误优先", () => {

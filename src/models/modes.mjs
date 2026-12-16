@@ -71,6 +71,7 @@ export function applyModes(cfg, body) {
 	}
 	if (speed) {
 		if (format === "anthropic") body.speed = speed;
+		else if (cfg.authType === "chatgpt" && speed === "fast") body.service_tier = "priority";
 		else body.service_tier = speed === "standard" ? "default" : speed;
 	}
 	return body;

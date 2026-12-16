@@ -16,9 +16,9 @@ function accountId(cfg) {
 	// 与合并实际请求头的规则一致，忽略大小写，同名时只取最后一个值。
 	const headers = new Map();
 	for (const [name, value] of Object.entries(cfg.headers ?? {})) headers.set(name.toLowerCase(), value);
-	// 旧账号目录将所有型号的速度写成空列表，不能继续当作上游声明。
+	// 账号 Fast 改用 priority 后，旧目录可能漏报加速，也不能沿用 fast 的拒绝记录。
 	const identity = credentialIdentity(cfg);
-	if (cfg.authType === "chatgpt") identity.push("tiers");
+	if (cfg.authType === "chatgpt") identity.push("priority");
 	return digest(JSON.stringify([cfg.provider, cfg.baseURL, cfg.format, cfg.apiVersion, identity, cfg.userAgent, [...headers].sort()]));
 }
 

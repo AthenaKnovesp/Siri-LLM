@@ -54,7 +54,8 @@ export function modeConflict(cfg, mode, caps = capabilitiesFor(cachedCatalog(cfg
 	const restriction = modeRestriction(cfg, mode);
 	if (restriction) return restriction;
 	const last = matchingVerification(checks, mode);
-	if (last?.accepted === false) return "上游曾拒绝此参数组合，请调整档位或清除模型缓存后重新检测。";
+	if (last?.accepted === false) return "上游曾拒绝此组合，本机已拦截。请调整档位或" +
+		(cfg.authType === "chatgpt" ? "点「选择 → 刷新模型」后重测。" : "清除模型缓存后重测。");
 	if (cfg.effort && levelStatus(cfg, caps, last, "effort", cfg.effort) === "unsupported") return `当前模型不支持思考强度 ${cfg.effort}，请调整或沿用服务商原配置。`;
 	if (cfg.speed && levelStatus(cfg, caps, last, "speed", cfg.speed) === "unsupported") return `当前模型不支持速度 ${cfg.speed}，请调整或沿用服务商原配置。`;
 }
