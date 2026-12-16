@@ -1,4 +1,4 @@
-import { fetch } from "./deps.mjs";
+import { forwardFetch } from "./deps.mjs";
 
 /** 转发时不带的请求头：由 fetch 自己算（地址、长度、连接），或会让对方压缩 */
 const SKIP_REQUEST = /^(?::.*|host|content-length|connection|keep-alive|proxy-connection|accept-encoding)$/i;
@@ -13,7 +13,7 @@ const pick = (headers, skip) => Object.fromEntries(Object.entries(headers ?? {})
 export async function forward() {
 	const { url, method = "GET", headers, body } = globalThis.$request ?? {};
 	try {
-		const response = await fetch({ url, method, headers: pick(headers, SKIP_REQUEST), ...(body && { body }), timeout: TIMEOUT });
+		const response = await forwardFetch({ url, method, headers: pick(headers, SKIP_REQUEST), ...(body && { body }), timeout: TIMEOUT });
 		return { status: response.status, headers: pick(response.headers, SKIP_RESPONSE), body: response.body ?? "" };
 	} catch {
 		return { status: 502, headers: { "Content-Type": "text/plain; charset=utf-8" }, body: "Bad Gateway" };

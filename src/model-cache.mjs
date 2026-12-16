@@ -53,21 +53,27 @@ function validCapabilities(item) {
 		validLevels(item.unsupportedEffort, EFFORTS) && validLevels(item.unsupportedSpeed, SPEEDS);
 }
 
-/** 命中时只调整小索引的顺序，更新时间保持不变。 */
-export function cachedCatalog(cfg) {
-	const id = accountId(cfg);
-	const entries = index();
-	const pos = entries.findIndex(item => item.id === id);
-	if (pos < 0) return;
+function readCatalog(id) {
 	const catalog = Storage.getItem(PREFIX + id);
 	if (!Array.isArray(catalog?.ids) || !catalog.ids.every(validModelId) || !Number.isSafeInteger(catalog.t)) return;
 	const caps = catalog.capabilities;
 	if (!caps || typeof caps !== "object" || Array.isArray(caps) || !Object.values(caps).every(validCapabilities)) return;
+	return { ids: catalog.ids, capabilities: catalog.capabilities, t: catalog.t, status: "cached" };
+}
+
+/** 一次面板请求内复用已校验的目录，命中时仍按实际访问顺序调整小索引。 */
+export function cachedCatalog(cfg, cache = {}) {
+	const id = accountId(cfg);
+	const entries = cache.index ??= index();
+	const pos = entries.findIndex(item => item.id === id);
+	if (pos < 0) return;
+	if (!Object.hasOwn(cache, id)) cache[id] = readCatalog(id);
+	if (!cache[id]) return;
 	if (pos > 0) {
 		entries.unshift(...entries.splice(pos, 1));
 		Storage.setItem(INDEX, entries);
 	}
-	return { ids: catalog.ids, capabilities: catalog.capabilities, t: catalog.t, status: "cached" };
+	return cache[id];
 }
 
 export function saveCatalog(cfg, catalog, force) {
@@ -124,10 +130,11 @@ function verification(mode) {
 	return result;
 }
 
-export function readVerifications(cfg) {
+export function readVerifications(cfg, cache = {}) {
 	const account = accountId(cfg);
 	const model = modelId(cfg);
-	return records(CHECKS)
+	const checks = cache.checks ??= records(CHECKS);
+	return cache[account + model] ??= checks
 		.filter(item => item?.account === account && item.model === model && Number.isSafeInteger(item.t))
 		.map(verification)
 		.filter(Boolean);

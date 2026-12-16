@@ -23,6 +23,56 @@ async function delayed(action) {
 	return { panel, release };
 }
 
+test("保存尚未返回时链接过期，迟到的成功响应不能重新打开面板", async () => {
+	const { panel, release } = await delayed("save");
+	panel.type(panel.input("模型供应商", "密钥"), "secret-draft");
+	panel.button("保存").click();
+	panel.net.expired = true;
+	panel.cardButton("维护", "请求统计").click();
+	panel.answer("清除");
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(panel.app.querySelector("h1").textContent, "链接已过期");
+	release();
+	await panel.settle();
+	assert.equal(panel.app.querySelector("h1").textContent, "链接已过期");
+	assert.equal(panel.barShown(), false);
+	assert.doesNotMatch(panel.dump(), /secret-draft/);
+});
+
+test("清除请求统计后，迟到的概览和能力响应不能恢复历史或连接资格", async t => {
+	let release;
+	const gate = new Promise(resolve => { release = resolve; });
+	let pending = false;
+	const panel = await openPanel({
+		args,
+		seed: () => recordRequest({ ok: true, feature: "chat", model: "m", ms: 200 }),
+		transport: async (action, init) => {
+			const data = await handleApi(action, init.body);
+			if (pending && ["state", "model-capabilities"].includes(action)) {
+				data.testedProviders = ["relay"];
+				await gate;
+			}
+			return { status: 200, json: async () => data };
+		},
+	});
+	stubHttp(t, "get", (_, done) => done(null, { status: 200 }, '{"data":[{"id":"m"}]}'));
+	pending = true;
+	panel.cardButton("模型供应商", "选择").click();
+	await new Promise(resolve => setImmediate(resolve));
+	panel.button("取消").click();
+	assert.ok(panel.calls.some(call => call.action === "model-capabilities"));
+	assert.equal(panel.calls.filter(call => call.action === "state").length, 2);
+	pending = false;
+	panel.cardButton("维护", "请求统计").click();
+	panel.answer("清除");
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(panel.log().length, 0);
+	release();
+	await panel.settle();
+	assert.equal(panel.log().length, 0);
+	assert.equal(panel.select("任务分配", "对话").children.length, 0);
+});
+
 test("保存中编辑同一字段、改回原值和新增字段都保留，下次只提交差异", async () => {
 	const { panel, release } = await delayed("save");
 	const type = (field, text) => panel.type(panel.input("模型供应商", field), text);

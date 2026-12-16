@@ -3,13 +3,38 @@ import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
 import { resolveConfig } from "../src/config.mjs";
 import { IMAGE_TOOL } from "../src/image.mjs";
-import { UpstreamError, buildRequest, callModel, endpoint, failureText, fetchWithRetry, notJsonError, parseResponse, toolsRejected } from "../src/llm.mjs";
+import { UpstreamError, buildRequest, callModel, configId, endpoint, failureText, fetchWithRetry, notJsonError, parseResponse, toolsRejected } from "../src/llm.mjs";
 import { describeNow } from "../src/now.mjs";
 import { reply, startUpstream, stubHttp } from "./helpers.mjs";
 
 const text = t => ({ role: "user", parts: [{ type: "text", text: t }] });
 const image = { type: "image", mime: "image/jpeg", data: "QUJD" };
 const relay = extra => resolveConfig({ Provider: "relay", RelayModel: "m-1", RelayKey: "k-1", ...extra });
+
+test("配置和连接均使用 SHA-256 摘要，连接指纹不受提示词影响", () => {
+	const cfg = relay({ RelayURL: "https://r.test" });
+	for (const connectionOnly of [true, false]) {
+		const id = configId(cfg, { connectionOnly });
+		assert.match(id, /^[a-f0-9]{64}$/);
+		assert.notEqual(configId({ ...cfg, key: "changed" }, { connectionOnly }), id);
+		assert.equal(configId({ ...cfg, system: "changed" }, { connectionOnly }) === id, connectionOnly);
+	}
+});
+
+test("callModel 只返回调用方允许且实际请求中仍声明的工具", async t => {
+	const name = IMAGE_TOOL.name;
+	const response = { output: [{ type: "function_call", name, arguments: "{}" }] };
+	stubHttp(t, "post", (_, done) => done(null, { status: 200 }, JSON.stringify(response)));
+	for (const format of ["openai", "azure", "responses", "anthropic"]) {
+		const cfg = { ...relay({ RelayURL: "https://r.test" }), format };
+		const allowed = [IMAGE_TOOL];
+		const actual = JSON.parse(buildRequest(cfg, "", [], { tools: allowed }).body).tools;
+		for (const [tools, override, count] of [[allowed, actual, 1], [undefined, actual, 0], [allowed, [], 0], [allowed, [{ name: "other" }], 0]]) {
+			const reply = await callModel({ ...cfg, body: { tools: override } }, [], { tools });
+			assert.equal(reply.toolCalls.length, count, format);
+		}
+	}
+});
 
 test("endpoint：补路径、去重复斜杠、已经是完整接口就原样用", () => {
 	assert.equal(endpoint("https://a.com/v1", "/chat/completions"), "https://a.com/v1/chat/completions");

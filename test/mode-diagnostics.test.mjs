@@ -55,6 +55,29 @@ test("Responses：未完成的回答保留文字和回执，不能当作档位�
 	}
 });
 
+test("Responses：未完成或已取消时屏蔽工具，包含已收齐的 SSE 参数", () => {
+	const done = { type: "response.output_item.done", output_index: 0, item: draw };
+	for (const status of ["in_progress", "queued", "cancelled", "failed", "incomplete"]) {
+		const response = { status, output: [{ type: "message", content: "半句" }, draw] };
+		const end = { type: status === "incomplete" ? "response.incomplete" : "response.completed", response };
+		for (const body of [JSON.stringify(response), stream(done, end)]) {
+			const mode = {};
+			assert.deepEqual(parseResponse(200, body, "", [], mode), { text: "半句", toolCalls: [] });
+			assert.equal(mode.accepted, undefined);
+		}
+	}
+	const pending = { ...draw, status: "in_progress" };
+	const end = { type: "response.completed", response: { output: [pending] } };
+	for (const body of [JSON.stringify(end.response), stream(done, end), stream({ ...done, item: pending }), stream(done, { type: "response.cancelled" })]) {
+		assert.deepEqual(parseResponse(200, body).toolCalls, []);
+	}
+	for (const status of ["queued", "in_progress"]) {
+		const start = { type: "response." + status, response: { status } };
+		assert.deepEqual(parseResponse(200, stream(start, done)).toolCalls, []);
+		assert.equal(parseResponse(200, stream(start, done, { type: "response.completed" })).toolCalls.length, 1);
+	}
+});
+
 test("Claude：消息首尾的回执仅使用最终累计值", () => {
 	const usage = { speed: "fast", reasoning_tokens: 14 };
 	compare(

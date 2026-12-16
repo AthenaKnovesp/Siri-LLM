@@ -1,13 +1,53 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { surge } from "./surge-global.mjs";
+import { setInput, surge } from "./surge-global.mjs";
 import { reply, startUpstream, stubHttp } from "./helpers.mjs";
 import { callModel } from "../src/llm.mjs";
+import { resolveConfig } from "../src/config.mjs";
+import { buildView, handleApi } from "../src/web-api.mjs";
+import { modeView } from "../src/mode-view.mjs";
 import { buildModelsRequest, getCatalog, parseModels } from "../src/models.mjs";
-import { cachedCatalog, clearModelCache, readVerifications, saveVerification } from "../src/model-cache.mjs";
+import { cachedCatalog, clearModelCache, readVerifications, saveCatalog, saveVerification } from "../src/model-cache.mjs";
 
 const source = { provider: "relay", format: "openai", model: "alpha", key: "test-key", headers: { "X-Tenant": "tenant-token" } };
 const mode = { effort: "low", speed: "fast", tools: false, accepted: true };
+
+test("面板加载、保存时同源任务只读一次目录、索引、实测记录和状态", async t => {
+	surge.reset();
+	const args = { Provider: "deepseek", DeepSeekKey: "test-key" };
+	setInput({ argument: JSON.stringify(args) });
+	const cfg = resolveConfig(args);
+	saveCatalog(cfg, { ids: [cfg.model], capabilities: {}, t: Date.now() });
+	const read = t.mock.method(globalThis.$persistentStore, "read");
+	const check = view => {
+		for (const task of ["chat", "compose", "vision"]) assert.equal(view.modes[task].cache.count, 1);
+		const keys = read.mock.calls.map(call => call.arguments[0].split("_")[0]);
+		for (const key of ["SiriLLM", "SiriLLMModelIndex", "SiriLLMModels", "SiriLLMModelChecks"]) assert.equal(keys.filter(name => name === key).length, 1, key);
+	};
+	check(buildView());
+	read.mock.resetCalls();
+	check(await handleApi("save", JSON.stringify({ set: { ReasoningEffort: "low" } })));
+});
+
+test("一次任务预览共用目录和实测记录，按账号、模型和工具状态隔离，下次重新读取", async t => {
+	const { cfg } = await setup(t, (_, res) => reply(res, ["alpha", "beta"]));
+	const chat = { ...cfg, ok: true, image: { ok: true } };
+	await getCatalog(chat);
+	saveVerification(chat, { tools: false, accepted: true });
+	saveVerification(chat, { tools: true, accepted: false });
+	const read = t.mock.method(globalThis.$persistentStore, "read");
+	const cache = {};
+	const preview = (task, patch) => modeView({ ...chat, ...patch }, task, undefined, cache);
+	assert.equal(preview("chat").verification.accepted, false);
+	assert.equal(preview("compose").verification.accepted, true);
+	assert.equal(preview("vision", { model: "beta" }).verification, undefined);
+	assert.deepEqual(preview("vision", { key: "another" }).cache, { count: 0, status: "empty" });
+	assert.equal(read.mock.callCount(), 3, "索引、目录、实测各读取一次");
+	clearModelCache();
+	const next = modeView(chat, "chat", undefined, {});
+	assert.equal(next.cache.status, "empty");
+	assert.equal(next.verification, undefined);
+});
 
 async function setup(t, respond) {
 	surge.reset();

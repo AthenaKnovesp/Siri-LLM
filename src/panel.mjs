@@ -1,5 +1,5 @@
 import { getBalanceInfo } from "./balance.mjs";
-import { maskKey, resolveConfig } from "./config.mjs";
+import { resolveConfig } from "./config.mjs";
 import { time } from "./deps.mjs";
 import { complete, log, setLogLevel } from "./log.mjs";
 import { safeError } from "./redact.mjs";
@@ -74,7 +74,7 @@ export function renderPanel(cfg, state, balance) {
 	const test = matchingTest(cfg, state.test);
 	const rows = [row("对话", cfg.label ? `${cfg.label}${SEPARATOR}${cfg.model}` : "还没选好服务商")];
 	if (cfg.ok) {
-		rows.push(row("密钥", cfg.key ? maskKey(cfg.key) : "未填（自己搭的中转可以不填）"));
+		rows.push(row("密钥", cfg.key ? "已填写" : "未填（自己搭的中转可以不填）"));
 		if (balance) rows.push(row("余额", balance));
 		rows.push(row("绘图", imageLine(cfg.image)));
 	} else {

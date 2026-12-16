@@ -211,7 +211,7 @@ test("填好模型和密钥并测试后再分配任务，概览显示名字和�
 	assert.equal(requests.length, 1, "只在点击测试时调用模型");
 	panel.expand(TASKS);
 	assert.deepEqual(taskOptions(panel, "对话"), [name], "保存后仍可分配");
-	assert.equal(panel.input(CARD, "密钥").attrs.placeholder, "已填写 sk-o…cdef");
+	assert.equal(panel.input(CARD, "密钥").attrs.placeholder, "已填写");
 	assert.equal(panel.input(CARD, "密钥").value, "");
 	assert.equal(panel.hero().querySelector(".eyebrow").textContent, "OpenRouter");
 	assert.equal(panel.hero().querySelector(".big").textContent, "openai/gpt-5");
@@ -855,7 +855,8 @@ test("选择模型（自定义服务商）：嵌入和语音默认直接显示�
 	panel.cardButton(CARD, "选择").click();
 	await panel.settle();
 	const request = panel.calls.find(call => call.action === "models").body;
-	assert.match(request.values.Provider, /^custom:[a-z0-9]{6}$/);
+	assert.equal(request.values.Provider, undefined);
+	assert.match(request.editingProvider, /^custom:[a-z0-9]{6}$/);
 	assert.equal(request.target, "chat");
 
 	assert.deepEqual(panel.sheetItems(), ["b-model", "gpt-5", "text-embedding-3-small", "whisper-1"]);

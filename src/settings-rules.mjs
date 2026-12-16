@@ -100,7 +100,7 @@ const RULES = {
 		const line = singleLine(raw, "中转地址", LIMIT.url);
 		if (line.error || !line.value) return line;
 		const url = normalizeRelayURL(line.value);
-		return url && !/\s/.test(url) ? ok(url) : fail("中转地址要以 http:// 或 https:// 开头。");
+		return url && !/\s/.test(url) ? ok(url) : fail("中转地址要以 http:// 或 https:// 开头，不能含账号或认证参数。");
 	},
 	RelayFormat: raw => {
 		const text = raw.trim().toLowerCase();
@@ -192,7 +192,7 @@ const CUSTOM_RULES = {
 	URL: raw => {
 		const line = singleLine(raw, "服务商地址", LIMIT.url);
 		if (line.error || !line.value) return line;
-		return /^https?:\/\/[^/\s]+/i.test(line.value) && !/\s/.test(line.value) ? line : fail("服务商地址要以 http:// 或 https:// 开头。");
+		return normalizeRelayURL(line.value) ? line : fail("服务商地址要以 http:// 或 https:// 开头，不能含账号或认证参数。");
 	},
 	Key: secret("服务商的密钥"),
 	Model: model("模型名称"),

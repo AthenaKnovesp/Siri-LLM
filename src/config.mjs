@@ -1,3 +1,4 @@
+import { BLOCKED, ORIGIN_ERROR } from "./security/credentials.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "./compose.mjs";
 import { customName, customProviderId, parseIds, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
 import { TASKS, modelProfile, taskModes } from "./modes.mjs";
@@ -118,6 +119,7 @@ function resolveImage(args) {
 	const raw = text("ImageProvider");
 	if (!raw) return null;
 	const name = resolveProviderName(raw);
+	if (args[BLOCKED]?.has(name)) return { ok: false, error: ORIGIN_ERROR };
 	const account = name && providerAccount(args, name);
 	if (account?.id) return resolveCustomImage(args, account.id);
 	if (!account?.preset?.image) return { ok: false, error: `ImageProvider 填得不对（${raw}）。可以填：${IMAGE_PROVIDERS.join("、")}，留空表示不画图。` };
@@ -229,6 +231,7 @@ export function resolveConfig(args, feature = "chat") {
 	const name = resolveProviderName(text(provider) || DEFAULT_PROVIDER);
 	if (!name) return { ok: false, error: `${provider} 填得不对（${text(provider)}）。可以填：${Object.keys(PROVIDERS).join("、")}` };
 
+	if (args[BLOCKED]?.has(name)) return { ok: false, provider: name, error: ORIGIN_ERROR };
 	const override = task && text(`${task}Model`);
 	const account = providerAccount(args, name);
 	if (!account) return { ok: false, error: "内置服务商类型不正确，请在设置面板重新选择。" };
@@ -250,13 +253,4 @@ export function resolveConfig(args, feature = "chat") {
 		image,
 		accountText: text("AccountText") || DEFAULT_ACCOUNT_TEXT,
 	};
-}
-
-/**
- * 把密钥遮成 `sk-a…wxyz` 的样子，用于面板和日志。
- * @param {string} key 密钥
- * @returns {string} 遮蔽后的文本；太短时只说「已填写」
- */
-export function maskKey(key) {
-	return key.length > 12 ? `${key.slice(0, 4)}…${key.slice(-4)}` : "已填写";
 }

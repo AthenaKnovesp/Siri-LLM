@@ -1,0 +1,100 @@
+import { resolveConfig, resolveImageConfig } from "../config.mjs";
+import { customName, customProviderId, parseIds, parseProviderId } from "../custom.mjs";
+import { isEnabled } from "../features.mjs";
+import { modeView } from "../mode-view.mjs";
+import { TASKS } from "../modes.mjs";
+import { PROVIDERS } from "../providers.mjs";
+import { persistSettings, settingsSnapshot } from "../settings.mjs";
+import { BLOCKED, ORIGIN_ERROR } from "../security/credentials.mjs";
+import { isSettingName, normalizeValues, validateBalanceSettings } from "../settings-rules.mjs";
+import { modeTarget, providerConfig, ApiError } from "./api-common.mjs";
+import { buildView } from "./view.mjs";
+
+/**
+ * 把面板里还没保存的修改盖在当前设置上，得到「现在保存会是什么样」的参数。
+ * @param {unknown} values 草稿：名称 → 用户填的文字
+ * @returns {Record<string, string>} 参数
+ * @throws {ApiError} 草稿里有不合规矩的值时
+ */
+export function draftArgs(values) {
+	const { values: clean, errors } = normalizeValues(values ?? {});
+	if (errors.length > 0) throw new ApiError(errors.map(item => item.error).join("\n"));
+	const { args } = settingsSnapshot({ set: clean });
+	validateProviders(args);
+	return args;
+}
+
+// 品牌副本沿用官方接口，只有 GPT 支持手动换格式。普通自定义服务商仍可独立选择格式。
+function validateProviders(args) {
+	if (args[BLOCKED]) throw new ApiError(ORIGIN_ERROR, 400, args[BLOCKED].values().next().value);
+	for (const id of parseIds(args.CustomIds)) {
+		const builtin = args[customName(id, "Builtin")];
+		if (!builtin) continue;
+		const format = args[customName(id, "Format")];
+		if (format && !(builtin === "openai" && ["openai", "responses"].includes(format))) {
+			throw new ApiError("该内置服务商不支持所选接口格式，请恢复默认格式。", 400, customProviderId(id));
+		}
+		if (args[customName(id, "ImageModel")] && !PROVIDERS[builtin]?.image) throw new ApiError("该内置服务商不支持绘图。", 400, customProviderId(id));
+	}
+}
+
+/** 已分配的供应商按任务校验，其他供应商按普通连接校验。旧缓存失效不应影响无关的设置。 */
+function validateModes(args, previous, changed, cache) {
+	const imageId = parseProviderId(args.ImageProvider);
+	if (imageId && ["ImageProvider", customName(imageId, "Builtin"), customName(imageId, "Format")].some(key => changed.has(key))) {
+		const builtin = args[customName(imageId, "Builtin")];
+		const format = args[customName(imageId, "Format")] || "openai";
+		const supportsImage = builtin ? PROVIDERS[builtin]?.image : ["openai", "responses"].includes(format);
+		if (!supportsImage) throw new ApiError("所选配置不支持绘图，请在任务分配中更换绘图供应商或选择「不画图」。", 400, args.ImageProvider, "image");
+	}
+	const edited = new Map();
+	const track = (id, prefix) => {
+		if (["Builtin", "Model", "Profile", "Format", "Key", "URL", "UserAgent", "Headers", "Body", "Effort", "Speed"].some(field => changed.has(prefix + field))) edited.set(id, prefix);
+	};
+	for (const [id, { arg }] of Object.entries(PROVIDERS)) track(id, arg);
+	for (const id of parseIds(args.CustomIds)) track(customProviderId(id), customName(id, ""));
+
+	const active = new Set();
+	for (const [task, name] of Object.entries({ chat: "普通对话", compose: "写作", vision: "视觉智能" })) {
+		const cfg = resolveConfig(args, task);
+		active.add(cfg.provider);
+		if (!cfg.ok || (!cfg.effort && !cfg.speed)) continue;
+		const prefix = TASKS[task];
+		const provider = task === "chat" ? "Provider" : prefix + "Provider";
+		const fields = [provider, prefix + "Model", prefix + "Effort", prefix + "Speed", "ReasoningEffort", "Speed"];
+		if (!args[provider]) fields.push("Provider");
+		const target = modeTarget(args, task);
+		const toolsChanged = target === "chat" && !!cfg.image?.ok !== (isEnabled(previous, "chat") && !!resolveImageConfig(previous)?.ok);
+		if (!edited.has(cfg.provider) && !toolsChanged && previous[provider] === args[provider] && !fields.some(field => changed.has(field))) continue;
+		const { conflict } = modeView(cfg, target, undefined, cache);
+		if (conflict) throw new ApiError(`${name}：${conflict}`, 400, cfg.provider, task);
+	}
+	for (const [id, prefix] of edited) {
+		if (active.has(id) || (!args[prefix + "Effort"] && !args[prefix + "Speed"])) continue;
+		const cfg = providerConfig(args, id);
+		if (!cfg.ok || (!cfg.effort && !cfg.speed)) continue;
+		const { conflict } = modeView(cfg, "test", undefined, cache);
+		if (conflict) throw new ApiError(`${cfg.label}：${conflict}`, 400, id);
+	}
+}
+
+/**
+ * 保存设置。
+ * @param {{set?:Record<string,string>,remove?:string[]}} body set 是改过的项；remove 是要删掉的项（删掉后这一项重新用模块参数）
+ * @returns {object} 保存后的面板信息
+ * @throws {ApiError} 有不合规矩的值时（一项都不保存）
+ */
+export function save({ set = {}, remove = [] }) {
+	const { values, errors } = normalizeValues(set);
+	if (errors.length > 0) throw new ApiError(errors.map(item => item.error).join("\n"));
+	if (!Array.isArray(remove) || remove.some(name => typeof name !== "string" || !isSettingName(name))) throw new ApiError("要恢复的设置项不对。");
+	const snapshot = settingsSnapshot({ set: values, remove }, true);
+	const { args, previous } = snapshot;
+	validateProviders(args);
+	const issue = validateBalanceSettings(args);
+	if (issue) throw new ApiError(issue);
+	const cache = {};
+	validateModes(args, previous, new Set([...Object.keys(values), ...remove]), cache);
+	persistSettings(snapshot);
+	return buildView(snapshot, cache);
+}

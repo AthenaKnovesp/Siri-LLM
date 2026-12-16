@@ -186,7 +186,7 @@ export function runPage(script, { document, fetch }) {
 		timer.unref();
 		return timer;
 	};
-	const sandbox = { document, fetch, setTimeout: later, clearTimeout };
+	const sandbox = { document, fetch, URL, setTimeout: later, clearTimeout };
 	vm.createContext(sandbox);
 	vm.runInContext(script, sandbox);
 }

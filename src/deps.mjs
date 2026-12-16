@@ -29,7 +29,9 @@ export class Storage extends BaseStorage {
 
 /** util 的 fetch；Quantumult X 要字节（binary-mode）时它会丢掉 bodyBytes，这里直接调 $task.fetch 取 */
 export function fetch(request) {
-	if ($app !== "Quantumult X" || !request["binary-mode"]) return baseFetch(request);
+	// 服务商请求可能携带自定义认证字段，禁止跟随跳转。图片下载没有认证头。
+	if (!request["binary-mode"]) return baseFetch({ ...request, redirection: false, "auto-redirect": false });
+	if ($app !== "Quantumult X") return baseFetch(request);
 	const { url, method = "GET", headers, policy, timeout = 5 } = request;
 	return Promise.race([
 		globalThis.$task.fetch({ url, method, headers, ...(policy && { opts: { policy } }) }).then(
@@ -39,3 +41,6 @@ export function fetch(request) {
 		new Promise((_, reject) => setTimeout(() => reject(new Error("请求超时")), timeout * 1000)),
 	]);
 }
+
+// 原样放行仍使用宿主原有的重定向行为。
+export { baseFetch as forwardFetch };

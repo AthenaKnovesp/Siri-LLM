@@ -1,9 +1,18 @@
+const SENSITIVE = /auth|key|token|password|secret|cookie|credential/i;
+
+function bodySecrets(value, secrets, sensitive = false) {
+	if (value && typeof value === "object") {
+		for (const [key, item] of Object.entries(value)) bodySecrets(item, secrets, sensitive || SENSITIVE.test(key));
+	} else if (sensitive && typeof value === "string") secrets.push(value.replace(/^(?:Bearer|Basic)\s+/i, ""));
+}
+
 /** 额外请求头也可能用自定义名称传密钥。错误中可能只回显 Bearer 后面的值。 */
 export function requestSecrets(cfg, credentialsOnly = false) {
 	const secrets = [cfg.key];
 	for (const [name, value] of Object.entries(cfg.headers ?? {})) {
-		if (!credentialsOnly || /auth|key|token|password|secret|cookie/i.test(name)) secrets.push(value.replace(/^(?:Bearer|Basic)\s+/i, ""));
+		if (!credentialsOnly || SENSITIVE.test(name)) secrets.push(value.replace(/^(?:Bearer|Basic)\s+/i, ""));
 	}
+	if (cfg.body) bodySecrets(cfg.body, secrets);
 	return secrets;
 }
 

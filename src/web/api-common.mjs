@@ -1,0 +1,53 @@
+import { resolveConfig } from "../config.mjs";
+import { customProviderId, parseIds } from "../custom.mjs";
+import { time } from "../deps.mjs";
+import { isEnabled } from "../features.mjs";
+import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../providers.mjs";
+
+/** 各个操作最多等多少秒。浏览器等不到数据超过一分钟就会放弃，所以都要比 60 小 */
+export const WAIT = { test: 50, models: 15, draw: 55, balance: 8 };
+
+/** 请求有问题（令牌不对、内容不合规矩）。message 直接给用户看，status 是 HTTP 状态码 */
+export class ApiError extends Error {
+	constructor(message, status = 400, providerId, task) {
+		super(message);
+		this.name = "ApiError";
+		this.status = status;
+		this.providerId = providerId;
+		this.task = task;
+	}
+
+	toJSON() {
+		return { ok: false, error: this.message, ...(this.providerId && { providerId: this.providerId }), ...(this.task && { task: this.task }) };
+	}
+}
+
+/**
+ * 配置错误的说明里带着模块参数名，如「Grok 的密钥（GrokKey）没填」。在面板里这个括号没用，去掉。
+ * 括号用 Unicode 转义写，保证打包后的脚本全是 ASCII。
+ * @param {string} text 错误说明
+ * @returns {string} 去掉括号里参数名的说明
+ */
+export const plain = text => text.replace(/\uff08[A-Za-z]+\uff09/g, "");
+
+/** 保留原 balance 字符串，并补充读数来源和最后成功时间。 */
+export const balanceDetails = info => ({ status: info.status, failed: Boolean(info.failed), updatedAt: info.t ?? null, when: info.t ? time("MM-dd HH:mm:ss", info.t) : "" });
+
+// 关闭 Siri 对话后，分配图片模型不再给普通连接附加绘图工具约束。
+export const modeTarget = (args, task) => task === "chat" && !isEnabled(args, "chat") ? "test" : task;
+
+export const providerIds = args => [...Object.keys(PROVIDERS), ...parseIds(args.CustomIds).map(customProviderId)];
+
+/** 未分配给对话的配置独立测试，不带入当前对话的旧档位和绘图工具。 */
+function isolatedArgs(args, id) {
+	if (id === resolveProviderName(args.Provider || DEFAULT_PROVIDER)) return args;
+	return { ...args, Provider: id, ChatEffort: "", ChatSpeed: "", ImageProvider: "" };
+}
+
+export const providerConfig = (args, id) => resolveConfig(isolatedArgs(args, id));
+
+export function editorArgs(args, id, allowed = true) {
+	if (id === undefined) return args;
+	if (!allowed || !providerIds(args).includes(id)) throw new ApiError("要编辑的供应商无效。");
+	return isolatedArgs(args, id);
+}

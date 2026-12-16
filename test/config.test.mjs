@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_ACCOUNT_TEXT, IMAGE_PROVIDERS, TIMEOUT, defaultSystemPrompt, maskKey, normalizeRelayURL, parseArgument, resolveConfig, resolveImageConfig } from "../src/config.mjs";
+import { DEFAULT_ACCOUNT_TEXT, IMAGE_PROVIDERS, TIMEOUT, defaultSystemPrompt, normalizeRelayURL, parseArgument, resolveConfig, resolveImageConfig } from "../src/config.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "../src/compose.mjs";
 import { DEFAULT_VISION_PROMPT } from "../src/vision.mjs";
 import { resolveProviderName } from "../src/providers.mjs";
@@ -245,11 +245,6 @@ test("内置系统提示词：只有画图配好了才会要求模型调用画�
 	}
 	assert.equal(resolveConfig({ GrokKey: "g", ImageProvider: "grok" }).system, canDraw);
 	assert.equal(resolveConfig({ GrokKey: "g", ImageProvider: "openai" }).system, cannot, "画图没配好时按不能画图处理");
-});
-
-test("maskKey：只露出头尾，太短就不露", () => {
-	assert.equal(maskKey("xai-abcdefghijklmnop"), "xai-…mnop");
-	assert.equal(maskKey("short"), "已填写");
 });
 
 test("内置系统提示词说明了「问千问」「让千问」只是唤起方式，不是要模型去问别人", () => {

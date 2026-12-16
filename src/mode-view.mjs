@@ -60,15 +60,16 @@ export function modeConflict(cfg, mode, caps = capabilitiesFor(cachedCatalog(cfg
 }
 
 /** 带工具与不带工具、不同推理和速度组合的实测不能混用。 */
-export function modeView(cfg, target, catalog = cfg.ok ? cachedCatalog(cfg) : undefined) {
+export function modeView(cfg, target, catalog, cache) {
 	if (!cfg.ok) return { ok: false, error: cfg.error, cache: cacheSummary() };
+	catalog ??= cachedCatalog(cfg, cache);
 	const model = cfg.model;
 	const tools = target === "tools" || (target === "chat" && cfg.image?.ok === true);
 	const mode = preview(cfg, tools);
 	// 「默认」沿用预设或高级 JSON。只返回可识别的档位，不暴露请求体。
 	const { effort: defaultEffort, speed: defaultSpeed } = describeMode(cfg, cfg.body || {});
 	const caps = capabilitiesFor(catalog, model);
-	const checks = readVerifications(cfg);
+	const checks = readVerifications(cfg, cache);
 	const status = (field, value) => {
 		const trial = { ...cfg, [field]: value };
 		const sent = preview(trial, tools);

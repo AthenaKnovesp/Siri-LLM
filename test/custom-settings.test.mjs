@@ -256,10 +256,10 @@ test("save + state：保存的自定义服务商出现在 values 里，密钥只
 	assert.equal(view.values.Provider, `custom:${ID}`);
 	assert.equal(view.values.CustomIds, ID);
 	assert.deepEqual(
-		["Name", "Format", "URL", "Model", "Vision", "UserAgent", "Headers", "Body", "TokensField"].map(field => view.values[C(field)]),
-		["我的中转", "openai", "https://r.test/v1", "m1", "no", "UA/1", "X-A: 1", '{"a":1}', "max_completion_tokens"],
+		["Name", "Format", "URL", "Model", "Vision", "UserAgent", "TokensField"].map(field => view.values[C(field)]),
+		["我的中转", "openai", "https://r.test/v1", "m1", "no", "UA/1", "max_completion_tokens"],
 	);
-	assert.deepEqual(view.secrets[C("Key")], { hint: "sk-c…6789" });
+	assert.deepEqual(view.secrets[C("Key")], { hint: "" });
 	assert.ok(!(C("Key") in view.values));
 	assert.ok(!JSON.stringify(view).includes("sk-custom-secret"), "密钥不会出现在响应里");
 	assert.deepEqual([view.config.ok, view.config.label, view.config.model], [true, "我的中转", "m1"]);

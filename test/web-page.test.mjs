@@ -104,7 +104,7 @@ test("样式：不引用任何外部资源，支持深色模式和刘海屏的�
 	assert.ok(STYLE.includes("@media (min-width:900px)"), "宽屏换成侧栏");
 	// 手机上输入框的字号不能小于 16px，否则 iOS 一点输入框就会放大页面；只有电脑（鼠标）才缩小
 	const rule = start => STYLE.slice(STYLE.indexOf(start), STYLE.indexOf("}", STYLE.indexOf(start)));
-	for (const start of [".row input[type=text],.search{", "\ntextarea{", ".row.chevron select{"]) assert.match(rule(start), /font-size:16px/, start);
+	for (const start of [".row input,.search{", "\ntextarea{", ".row.chevron select{"]) assert.match(rule(start), /font-size:16px/, start);
 	assert.ok(STYLE.indexOf("@media (hover:hover) and (pointer:fine){\ninput,textarea") > 0, "只有电脑才把输入框字号缩小");
 	assert.ok(!STYLE.includes("</style"), "样式里不能提前结束 style 标签");
 });

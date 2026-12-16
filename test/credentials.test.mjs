@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { surge } from "./surge-global.mjs";
+import { resolveConfig, resolveImageConfig } from "../src/config.mjs";
+import { loadArgs, readSettings } from "../src/settings.mjs";
+import { handleApi } from "../src/web-api.mjs";
+import { argString, stubHttp } from "./helpers.mjs";
+
+const api = (action, body) => handleApi(action, JSON.stringify(body));
+const save = set => api("save", { set });
+const key = "PrivateMarkerFirst-012345-PrivateMarkerEnd";
+const relay = { Provider: "relay", RelayURL: "https://relay.test/v1", RelayKey: key, RelayModel: "m" };
+const custom = {
+	Provider: "custom:abc", CustomIds: "abc", Custom_abc_URL: "https://a.test/v1", Custom_abc_Model: "m",
+	Custom_abc_Key: key, Custom_abc_Headers: "X-Token: header-private-value", Custom_abc_Body: '{"nested":{"api_key":"body-private-value"}}',
+};
+function fresh(args = {}) {
+	surge.reset();
+	globalThis.$argument = argString(args);
+}
+
+test("凭据按来源独立保存，面板响应不含密钥片段或高级参数，删除配置一并删除凭据", async () => {
+	fresh();
+	for (const view of [await save(custom), await api("state"), await api("clear-stats"), await api("reset")]) {
+		assert.deepEqual(view.secrets.Custom_abc_Key, { hint: "" });
+		assert.doesNotMatch(JSON.stringify(view), /Priv|rEnd|header-private|body-private/);
+		for (const field of ["Key", "Headers", "Body"]) assert.ok(!("Custom_abc_" + field in view.values));
+	}
+	const { credentials, ...values } = JSON.parse(surge.store.get("SiriLLMSettings"));
+	assert.doesNotMatch(JSON.stringify(values), /PrivateMarker|header-private|body-private/);
+	assert.equal(credentials.Custom_abc_Key.origin, "https://a.test:443");
+	assert.equal(readSettings().Custom_abc_Key, key);
+	await save({ CustomIds: "" });
+	assert.doesNotMatch(JSON.stringify([...surge.store]), /PrivateMarker|header-private|body-private/);
+});
+
+test("面板草稿和保存共用来源限制，协议、主机或端口改变时必须重新填写凭据", async () => {
+	fresh(relay);
+	await save({ RelayURL: "https://RELAY.test:443/v2" });
+	for (const url of ["https://b.test/v1", "http://relay.test/v1", "https://relay.test:444/v1"]) {
+		const values = { RelayURL: url };
+		for (const action of ["models", "model-capabilities", "test", "draw", "save"]) {
+			await assert.rejects(api(action, action === "save" ? { set: values } : { values }), e => e.status === 400 && e.providerId === "relay" && /重新填写/.test(e.message));
+		}
+	}
+	assert.equal(surge.calls.length, 0);
+	await save({ RelayURL: "http://other.test/v1", RelayKey: "new-key" });
+	assert.equal(loadArgs().RelayKey, "new-key");
+	await assert.rejects(api("save", { remove: ["RelayKey"] }), /重新填写/);
+	await save({ RelayKey: "" });
+	assert.equal(loadArgs().RelayKey, "");
+});
+
+test("模块更新后不向新地址发送面板保存的密钥，重填后恢复", async () => {
+	fresh({ ...relay, ImageProvider: "relay", ImageModel: "img" });
+	await save({ RelayKey: "stored-secret" });
+	globalThis.$argument = argString({ ...relay, RelayURL: "https://other.test/v1", ImageProvider: "relay", ImageModel: "img" });
+	assert.equal(resolveConfig(loadArgs()).ok, false);
+	assert.equal(resolveImageConfig(loadArgs()).ok, false);
+	await save({ RelayKey: "fresh" });
+	assert.equal(resolveConfig(loadArgs()).key, "fresh");
+});
+
+test("自定义配置换源、改为内置预设时，不能沿用旧请求头或请求体", async () => {
+	fresh();
+	await save(custom);
+	for (const change of [{ Custom_abc_URL: "https://b.test" }, { Custom_abc_Builtin: "openai" }]) {
+		await assert.rejects(save({ ...change, Custom_abc_Key: "replaced" }), /重新填写|新建配置/);
+	}
+	assert.equal(readSettings().Custom_abc_Key, key);
+});
+
+test("宿主拒绝写入或删除时不返回保存成功，宿主错误不得带出凭据", async t => {
+	fresh();
+	await save(relay);
+	const write = t.mock.method($persistentStore, "write", () => false);
+	await assert.rejects(save({ RelayKey: "changed" }), /保存失败/);
+	await assert.rejects(api("reset"), /保存失败/);
+	write.mock.mockImplementation(() => { throw new Error(key); });
+	await assert.rejects(save({ RelayKey: "changed" }), error => /保存失败/.test(error.message) && !error.message.includes(key));
+	assert.equal(readSettings().RelayKey, key);
+});
+
+test("认证请求禁止自动跳转，嵌套请求体凭据不进入模型回答、错误和历史", async t => {
+	fresh();
+	await save(custom);
+	const requests = stubHttp(t, "post", (_, done, n) => done(null, { status: n === 1 ? 200 : 401 }, JSON.stringify(n === 1
+		? { choices: [{ message: { content: "body-private-value" } }] }
+		: { error: { message: "rejected body-private-value" } })));
+	for (let i = 0; i < 2; i++) {
+		const result = await api("test");
+		assert.equal(result.ok, false);
+		assert.doesNotMatch(JSON.stringify([result, surge.store.get("SiriLLM")]), /body-private-value/);
+	}
+	assert.equal(requests[0]["auto-redirect"], false);
+	assert.equal(requests[0].headers["X-Token"], "header-private-value");
+});
+
+test("编辑供应商只影响本次连接和模型查询，非法编辑对象在发请求前被拒绝", async t => {
+	fresh({ ...relay, GrokKey: "grok-key", ChatEffort: "high" });
+	const get = stubHttp(t, "get", (_, done) => done(null, { status: 200 }, '{"data":[{"id":"m"}]}'));
+	const post = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"}}]}'));
+	for (const action of ["models", "test"]) {
+		for (const editingProvider of [null, [], "missing", "custom:abc"]) await assert.rejects(api(action, { editingProvider }), /供应商无效/);
+		assert.ok((await api(action, { editingProvider: "grok" })).ok);
+	}
+	await assert.rejects(api("models", { target: "image", editingProvider: "grok" }), /供应商无效/);
+	await assert.rejects(api("test", { capability: "vision", editingProvider: "grok" }), /供应商无效/);
+	assert.equal(get.length, 1);
+	assert.equal(post.length, 1);
+	for (const req of [...get, ...post]) {
+		assert.equal(req.headers.Authorization, "Bearer grok-key");
+		assert.equal(req["auto-redirect"], false);
+	}
+	assert.equal(JSON.parse(post[0].body).reasoning_effort, "low");
+	assert.equal(loadArgs().Provider, "relay");
+});
+
+test("接口地址不能包含用户名、口令或认证查询参数，拒绝时不回显原值", async () => {
+	fresh();
+	for (const url of ["https://user:private-value@relay.test", "https://relay.test:65536", "https://relay.test/v1?api_key=private-value", "http://example.test/v1?access_token=private-value"]) {
+		for (const field of ["RelayURL", "Custom_abc_URL"]) {
+			await assert.rejects(save({ [field]: url }), error => error.status === 400 && !error.message.includes("private-value"));
+		}
+	}
+	assert.deepEqual(readSettings(), {});
+});
+
+test("面板保存后宿主重读时，模块密钥不能跟随面板改到另一个来源", async () => {
+	fresh(relay);
+	await save({ RelayURL: "https://relay.test/v2" });
+	globalThis.$argument = argString({ ...relay, RelayURL: "https://next.test", RelayKey: "new-credential" });
+	const args = loadArgs();
+	assert.equal(args.RelayKey, undefined);
+	assert.equal(resolveConfig(args).ok, false);
+	assert.equal((await api("reset")).config.ok, true);
+	assert.equal(loadArgs().RelayKey, "new-credential");
+});

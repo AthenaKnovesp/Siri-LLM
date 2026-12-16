@@ -17,13 +17,6 @@ export const KEEP_HISTORY = 20;
 /** 6 家内置服务商加上最多 20 份自定义配置。 */
 const KEEP_CONNECTIONS = 26;
 
-/** 余额和请求记录用的本地指纹，只用于区分配置，不用于鉴权。 */
-export function fingerprint(text) {
-	let hash = 5381;
-	for (let i = 0; i < text.length; i++) hash = ((hash << 5) + hash + text.charCodeAt(i)) | 0;
-	return (hash >>> 0).toString(16);
-}
-
 /**
  * 读取已保存的状态。
  * @returns {{last?:object,lastAccount?:{name:string,t:number},test?:object,connections?:object[],balance?:object,images?:{id:string,n:number}[],history?:object[],ok?:number,fail?:number,passed?:number}} 没有数据时是空对象
@@ -36,9 +29,10 @@ export function readState() {
 /**
  * 合并写入状态。
  * @param {object} patch 要更新的字段
+ * @param {object} [state] 当前同步操作已读取的状态
  */
-function patchState(patch) {
-	Storage.setItem(KEY, { ...readState(), ...patch });
+function patchState(patch, state = readState()) {
+	Storage.setItem(KEY, { ...state, ...patch });
 }
 
 /**
@@ -61,7 +55,7 @@ export function recordRequest(result) {
 		fail: (state.fail ?? 0) + (result.ok ? 0 : 1),
 		last: entry,
 		history: pushHistory(state.history, entry),
-	});
+	}, state);
 }
 
 /**
@@ -70,7 +64,7 @@ export function recordRequest(result) {
  */
 export function recordPass(feature) {
 	const state = readState();
-	patchState({ passed: (state.passed ?? 0) + 1, history: pushHistory(state.history, { pass: true, feature, t: Date.now() }) });
+	patchState({ passed: (state.passed ?? 0) + 1, history: pushHistory(state.history, { pass: true, feature, t: Date.now() }) }, state);
 }
 
 /** 各配置通过的连接指纹。旧版只保存了一次测试，需用当时的完整配置指纹匹配。 */
@@ -86,14 +80,15 @@ export function passedConnections({ connections, test }) {
  */
 export function recordTest({ ok, ms, provider, model, configId, connectionId, error }) {
 	const test = { ok, ms, provider, model, configId, t: Date.now(), error: error?.slice(0, 200) };
-	const connections = passedConnections(readState()).filter(entry => {
+	const state = readState();
+	const connections = passedConnections(state).filter(entry => {
 		if (entry.provider !== provider) return true;
 		// 新的成功替换旧记录。失败只撤销本次测试的连接，避免错误草稿影响已保存的配置。
 		return !ok && entry.id !== (entry.legacy ? configId : connectionId);
 	});
 	if (ok && provider && connectionId) connections.unshift({ provider, id: connectionId });
 	else if (ok && provider && configId) connections.unshift({ provider, id: configId, legacy: true });
-	patchState({ test, connections: connections.slice(0, KEEP_CONNECTIONS) });
+	patchState({ test, connections: connections.slice(0, KEEP_CONNECTIONS) }, state);
 }
 
 /** 只留上次账号响应的显示名和时间，不记录身份信息，也不计入模型请求。 */
@@ -133,14 +128,15 @@ export function saveImage({ id, mime, b64 }) {
 		for (const key of written) Storage.removeItem(key);
 		throw error;
 	}
-	const kept = [...(readState().images ?? []).map(entry => (typeof entry === "string" ? { id: entry, n: 1 } : entry)), { id, n: parts }];
+	const state = readState();
+	const kept = [...(state.images ?? []).map(entry => (typeof entry === "string" ? { id: entry, n: 1 } : entry)), { id, n: parts }];
 	let chunks = kept.reduce((sum, entry) => sum + entry.n, 0);
 	while (kept.length > 1 && (kept.length > KEEP_IMAGES || chunks > KEEP_CHUNKS)) {
 		const old = kept.shift();
 		chunks -= old.n;
 		for (let index = 0; index < old.n; index++) Storage.removeItem(chunkKey(old.id, index));
 	}
-	patchState({ images: kept });
+	patchState({ images: kept }, state);
 }
 
 /** 读回之前存的图片（把各块拼起来）；找不到、缺块或内容坏了返回 null */

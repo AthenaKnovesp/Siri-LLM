@@ -228,7 +228,7 @@ test("设置面板（打包后）：入口直接跳到面板页；页面脚本�
 	assert.deepEqual(panel.tabNames(), ["概览", "模型", "提示词", "设置"]);
 	assert.deepEqual(panel.titles(), ["任务模型", "统计数据", "最近请求"]);
 	assert.ok(panel.calls.every(call => call.headers["X-Siri-Token"] === token), "页面脚本用的是入口跳转地址里的令牌");
-	assert.equal(panel.input("模型供应商", "密钥").attrs.placeholder, "已填写 bund…-key");
+	assert.equal(panel.input("模型供应商", "密钥").attrs.placeholder, "已填写");
 
 	panel.button("选择").click();
 	await panel.settle();
@@ -246,6 +246,16 @@ test("设置面板（打包后）：入口直接跳到面板页；页面脚本�
 	assert.equal(up.requests.find(request => request.url.endsWith("/chat/completions")).body.model, "bundle-model-b", "测试用的是还没保存的草稿");
 	assert.equal(surge.store.has("SiriLLMSettings"), false);
 
+	const storage = surge.globals.$persistentStore;
+	const write = storage.write;
+	storage.write = (data, name) => name === "SiriLLMSettings" ? false : write(data, name);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.match(panel.toast().textContent, /保存失败/);
+	assert.equal(panel.barShown(), true);
+	assert.equal(panel.input("模型供应商", "模型").value, "bundle-model-b");
+	assert.equal(surge.store.has("SiriLLMSettings"), false);
+	storage.write = write;
 	panel.button("保存").click();
 	await panel.settle();
 	assert.equal(panel.toast().textContent, "已保存");

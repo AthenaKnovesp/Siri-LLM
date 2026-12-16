@@ -46,6 +46,7 @@ export function client(boot) {
 	/** 字符串只作为文本节点插入。LIVE 中的属性直接写到 DOM 对象。 */
 	const h = (tag, props, ...kids) => {
 		const node = document.createElement(tag);
+		if (tag === "button") node.setAttribute("type", "button");
 		for (const [name, value] of Object.entries(props || {})) {
 			if (value === undefined || value === null || value === false) continue;
 			if (name === "class") node.className = value;
@@ -119,11 +120,6 @@ export function client(boot) {
 	const pickProvider = (read, name) => providers(read).find(item => item.id === read(name)) || (read(name).startsWith("custom:") ? missingItem(read(name)) : null);
 	const provider = () => pickProvider(val, "Provider") || view.providers[0];
 	const editor = () => providers(val).find(item => item.id === editingId) || provider();
-	// 未分配给对话的配置单独预览，避免带入旧版对话档位和绘图工具。
-	const editorValues = () => {
-		const { id } = editor();
-		return id === provider().id ? draft : { ...draft, Provider: id, ChatEffort: "", ChatSpeed: "", ImageProvider: "" };
-	};
 	const keyName = item => item.arg + "Key";
 	const modelName = item => item.arg + "Model";
 	const keyOptional = item => item.relay || (item.custom && !item.builtin);
@@ -171,32 +167,33 @@ export function client(boot) {
 
 	// ---------- 通用小部件 ----------
 
+	const div = (cls, ...kids) => h("div", { class: cls }, ...kids);
+	const paragraph = (cls, text) => h("p", { class: cls }, text);
 	const label = text => h("span", { class: "label" }, text);
-	const grow = (...kids) => h("div", { class: "grow" }, ...kids);
-	const foot = text => h("p", { class: "foot" }, text);
-	const row = (...kids) => h("div", { class: "row" }, ...kids);
-	const list = rows => h("div", { class: "list" }, rows.filter(Boolean));
+	const grow = (...kids) => div("grow", ...kids);
+	const foot = text => paragraph("foot", text);
+	const row = (...kids) => div("row", ...kids);
+	const list = rows => div("list", rows.filter(Boolean));
 	const staticRow = (title, value, tone) => row(label(title), h("span", { class: "value " + (tone || "") }, value));
-	const wait = text => h("div", { class: "row wait" }, h("span", { class: "spin" }), text);
+	const wait = text => div("row wait", h("span", { class: "spin" }), text);
 	const badge = (text, tone) => h("span", { class: "badge " + (tone || "") }, text);
 	const chip = (name, tone) => h("span", { class: "chip " + (tone || "") }, icon(name, 20));
-	const linkButton = (text, onclick) => h("button", { type: "button", class: "link", onclick }, text);
+	const linkButton = (text, onclick) => h("button", { class: "link", onclick }, text);
 
 	const button = ({ text, onclick, primary, danger, disabled, busy, glyph }) =>
 		h("button", {
-			type: "button", class: "btn" + (primary ? " primary" : "") + (danger ? " danger" : ""),
+			class: "btn" + (primary ? " primary" : "") + (danger ? " danger" : ""),
 			disabled: Boolean(disabled || busy), onclick,
 		}, busy ? h("span", { class: "spin" }) : glyph ? icon(glyph, 16) : null, text);
 
-	const actionRow = (...buttons) => h("div", { class: "row actions" }, ...buttons);
+	const actionRow = (...buttons) => div("row actions", ...buttons);
 
-	const card = ({ title, hint, action }, ...body) => h("section", { class: "card" }, title ? h("div", { class: "card-head" }, grow(h("h2", {}, title), hint ? h("p", { class: "hint" }, hint) : null), action || null) : null, ...body);
+	const card = ({ title, hint, action }, ...body) => h("section", { class: "card" }, title ? div("card-head", grow(h("h2", {}, title), hint ? paragraph("hint", hint) : null), action || null) : null, ...body);
 
 	const textRow = ({ title, name, value = val(name), placeholder, numeric, after, onedit, disabled }) => {
 		const input = h("input", {
-			type: "text",
+			type: isSecret(name) ? "password" : "text",
 			disabled,
-			class: isSecret(name) && "secret",
 			value,
 			placeholder,
 			autocomplete: "off",
@@ -213,16 +210,6 @@ export function client(boot) {
 			},
 		});
 		return row(h("span", { class: "label", onclick: () => input.focus() }, title), input, after);
-	};
-
-	/** 已存密钥只显示脱敏占位符。 */
-	const secretRow = (title, item) => {
-		const name = keyName(item);
-		const info = view.secrets[name];
-		let hint = keyOptional(item) ? "没有可以留空" : "必填";
-		if (info) hint = "已填写" + (info.hint ? " " + info.hint : "");
-		if (draft[name] === "") hint = "保存后会清除";
-		return textRow({ title, name, value: draft[name] || "", placeholder: hint });
 	};
 
 	const choicesOf = labels => Object.entries(labels).map(([value, label]) => ({ value, label }));
@@ -258,14 +245,14 @@ export function client(boot) {
 		h(
 			"div",
 			{ class: "segmented", role: "group" },
-			options.map(option => h("button", { type: "button", value: option.value, "aria-pressed": String(option.value === current), onclick: () => onpick(option.value) }, option.label)),
+			options.map(option => h("button", { value: option.value, "aria-pressed": String(option.value === current), onclick: () => onpick(option.value) }, option.label)),
 		);
 
 	const areaRow = ({ value, readonly, rows, oninput }) =>
-		h("div", { class: "row block" }, h("textarea", { value, rows, readonly, spellcheck: "false", autocapitalize: "off", autocorrect: "off", oninput }));
+		div("row block", h("textarea", { value, rows, readonly, spellcheck: "false", autocapitalize: "off", autocorrect: "off", oninput }));
 
 	const viewImage = result => h("button", {
-		type: "button", class: "link view-image", "aria-label": "查看图片", title: "查看图片", "aria-haspopup": "dialog",
+		class: "link view-image", "aria-label": "查看图片", title: "查看图片", "aria-haspopup": "dialog",
 		onclick: event => {
 			const body = openSheet("绘图预览", event.currentTarget);
 			body.append(h("img", { class: "preview-image", src: "data:" + result.mime + ";base64," + result.b64, alt: "测试画出的图片" }));
@@ -274,10 +261,10 @@ export function client(boot) {
 
 	const resultRow = ({ ok, meta, body, action, details }) => {
 		const title = h("span", { class: "meta" }, meta);
-		const heading = action ? h("div", { class: "result-head" }, title, action) : title;
-		return h("div", { class: "row block result " + (ok ? "good" : "bad") },
+		const heading = action ? div("result-head", title, action) : title;
+		return div("row block result " + (ok ? "good" : "bad"),
 			details ? h("details", {}, h("summary", {}, heading, h("span", {}, "详情"), icon("chevron", 16)), details) : heading,
-			body && h("div", { class: "reply" }, body));
+			body && div("reply", body));
 	};
 
 	const ask = (title, message, options) =>
@@ -295,7 +282,7 @@ export function client(boot) {
 						if (event.target === mask) finish(false);
 					},
 				},
-				h("div", { class: "dialog", role: "alertdialog", "aria-label": title }, h("h3", {}, title), h("p", {}, message), h("div", { class: "actions" }, button({ text: "取消", onclick: () => finish(false) }), button({ text: confirm, primary: !danger, danger, onclick: () => finish(true) }))),
+				h("div", { class: "dialog", role: "alertdialog", "aria-label": title }, h("h3", {}, title), h("p", {}, message), div("actions", button({ text: "取消", onclick: () => finish(false) }), button({ text: confirm, primary: !danger, danger, onclick: () => finish(true) }))),
 			);
 			layer.append(mask);
 		});
@@ -337,9 +324,9 @@ export function client(boot) {
 		const meta = result.ms === undefined ? title : title + SEP + seconds(result.ms);
 		const model = [result.label, result.model].filter(Boolean).join(SEP);
 		const details = (model || result.metrics || result.reply) && [
-			model && h("p", { class: "hint" }, model),
-			result.ok && result.reply && h("div", { class: "reply" }, result.reply),
-			result.metrics && h("p", { class: "hint" }, modeDiagnostics(result.metrics)),
+			model && paragraph("hint", model),
+			result.ok && result.reply && div("reply", result.reply),
+			result.metrics && paragraph("hint", modeDiagnostics(result.metrics)),
 		];
 		return resultRow({ ok: result.ok, meta, body: result.error, details });
 	};
@@ -354,7 +341,7 @@ export function client(boot) {
 	const featureSwitch = id => {
 		const item = featureById(id);
 		return h("button", {
-			type: "button", role: "switch", class: "feature feature-" + id, "aria-label": item.name,
+			role: "switch", class: "feature feature-" + id, "aria-label": item.name,
 			"aria-checked": String(featureOn(id)),
 			onclick: () => {
 				edit(item.arg, featureOn(id) ? "0" : "1");
@@ -383,8 +370,8 @@ export function client(boot) {
 		if (ui.checking === id && !changes()) status = badge("检测中");
 		else if (result && !result.ok) status = badge("未通过", "bad");
 		else if (!info.conflict && (result?.ok || id === "chat" && view.status.testedTasks.includes("chat"))) status = badge("测试通过", "good");
-		return row(label(title), brandChip(p), grow(h("p", { class: "big" }, info.model),
-			h("p", { class: "eyebrow" }, note.filter(Boolean).join(SEP)), issue && h("p", { class: "err" }, issue)), status, image && result?.ok && viewImage(result), control);
+		return row(label(title), brandChip(p), grow(paragraph("big", info.model),
+			paragraph("eyebrow", note.filter(Boolean).join(SEP)), issue && paragraph("err", issue)), status, image && result?.ok && viewImage(result), control);
 	};
 
 	const heroCard = () => {
@@ -406,23 +393,23 @@ export function client(boot) {
 		}
 		const tasks = testTasks();
 		const latest = ui.checks.summary || status;
-		const lastTest = h("div", { class: "last-test" },
-			latest.test && label("最近测试"), latest.test && h("p", { class: "value " + (latest.testOk ? "good" : "bad") }, latest.test),
-			tasks.includes("Image") && h("p", { class: "hint" }, "含实际绘图，可能收费"));
+		const lastTest = div("last-test",
+			latest.test && label("最近测试"), latest.test && paragraph("value " + (latest.testOk ? "good" : "bad"), latest.test),
+			tasks.includes("Image") && paragraph("hint", "含实际绘图，可能收费"));
 		const test = button({ text: "测试连接", primary: true, glyph: "play", busy: !!ui.checking, disabled: ui.testBusy || !tasks.length,
 			onclick: () => runCheck(tasks.map(taskId), true) });
 		return card(
 			{ title: "任务模型", action: linkButton("模型设置", () => go("models")) },
-			h("div", { class: "list hero" }, Object.entries(TASKS).map(taskRow)),
+			div("list hero", Object.entries(TASKS).map(taskRow)),
 			row(label("设置页账号名"), h("span", { class: "value" }, featureOn("account") ? "自定义格式" : "显示千问原账号"), featureSwitch("account")),
-			config.ok ? null : h("div", { class: "banner bad" }, icon("alert", 18), h("span", {}, item?.missing ? hint : hint + "请在「模型设置」中修改并保存。")),
+			config.ok ? null : div("banner bad", icon("alert", 18), h("span", {}, item?.missing ? hint : hint + "请在「模型设置」中修改并保存。")),
 			rows.length > 0 && list(rows),
 			row(test, lastTest),
 			testReply(provider()),
 		);
 	};
 
-	const tile = (name, value, note, extra) => h("div", { class: "tile" }, h("p", { class: "k" }, name), h("p", { class: "v" }, value), extra || null, h("p", { class: "s" }, note));
+	const tile = (name, value, note, extra) => div("tile", paragraph("k", name), paragraph("v", value), extra || null, paragraph("s", note));
 
 	const statsCard = () => {
 		const { stats, status } = view;
@@ -448,7 +435,7 @@ export function client(boot) {
 			"div",
 			{ class: "row log" },
 			chip(FEATURE_ICON[entry.feature] || "message", tone),
-			grow(h("p", { class: "l1" }, name), h("p", { class: "l2 hint" }, [detail.filter(Boolean).join(SEP), modeDiagnostics(entry.metrics, entry.kind === "image")].filter(Boolean).join("\n")), entry.error ? h("p", { class: "err" }, entry.error) : null),
+			grow(paragraph("l1", name), paragraph("l2 hint", [detail.filter(Boolean).join(SEP), modeDiagnostics(entry.metrics, entry.kind === "image")].filter(Boolean).join("\n")), entry.error ? paragraph("err", entry.error) : null),
 			badge(entry.pass ? "放行" : entry.ok ? "成功" : "失败", tone),
 		);
 	};
@@ -457,7 +444,7 @@ export function client(boot) {
 		const items = view.history.slice(0, 8);
 		return card(
 			{ title: "最近请求", hint: items.length ? "最近 " + items.length + " 条" : "", action: items.length ? linkButton("清除", clearStats) : null },
-			items.length ? list(items.map(logRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
+			items.length ? list(items.map(logRow)) : div("empty", paragraph("t", "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};
 
@@ -521,14 +508,14 @@ export function client(boot) {
 	const byLabel = (a, b) => compareNames(a.label, b.label);
 	const modelCard = () => {
 		const items = configs().sort(byLabel);
-		const rows = items.map(p => h("div", { class: "provider-item" },
-			h("button", { type: "button", class: "row provider", "data-id": p.id, "aria-current": p.id === editingId ? "true" : null, onclick: () => switchEditor(p.id) },
-				brandChip(p), grow(h("p", { class: "l1" }, p.label),
-					val(p.arg + "Name") && h("p", { class: "l2" }, autoName(p))),
+		const rows = items.map(p => div("provider-item",
+			h("button", { class: "row provider", "data-id": p.id, "aria-current": p.id === editingId ? "true" : null, onclick: () => switchEditor(p.id) },
+				brandChip(p), grow(paragraph("l1", p.label),
+					val(p.arg + "Name") && paragraph("l2", autoName(p))),
 				tested.includes(p.id) ? badge("已通过", "good") : badge("未测试"), icon("chevron", 16)),
-			h("button", { type: "button", class: "delete-provider", "aria-label": "删除" + p.label, title: "删除", onclick: () => deleteProvider(p) }, icon("trash", 18))));
+			h("button", { class: "delete-provider", "aria-label": "删除" + p.label, title: "删除", onclick: () => deleteProvider(p) }, icon("trash", 18))));
 		return card({ title: "模型供应商", action: linkButton("添加服务商", openTemplates) },
-			items.length ? list(rows) : h("p", { class: "empty" }, "暂无供应商配置"), ui.before && editorDialog());
+			items.length ? list(rows) : paragraph("empty", "暂无供应商配置"), ui.before && editorDialog());
 	};
 
 	const picker = () => selectRow({
@@ -541,21 +528,60 @@ export function client(boot) {
 		},
 	});
 
+	// 地址正在输入时可能还不完整。已存凭据的来源由后端再次核对。
+	const origin = url => {
+		try {
+			return new URL(url).origin;
+		} catch {
+			return "";
+		}
+	};
+
+	function credentialRows(item, placeholder) {
+		const key = keyName(item);
+		const url = item.arg + "URL";
+		const stored = view.secrets[key];
+		const hint = stored ? "已填写" : keyOptional(item) ? "没有可以留空" : "必填";
+		let bound = keyOptional(item) && origin(val(url));
+		const secret = textRow({
+			title: "密钥", name: key, value: draft[key] || "",
+			placeholder: draft[key] === "" ? "保存后会清除" : hint,
+			onedit: () => { bound = keyOptional(item) && origin(val(url)); },
+		});
+		if (!keyOptional(item)) return [secret];
+
+		const input = secret.querySelector("input");
+		const warning = h("p", { class: "err row", role: "status" });
+		const update = value => {
+			const next = origin(value);
+			if (bound && bound !== next && draft[key]) {
+				input.value = "";
+				edit(key, "");
+			}
+			if (stored && draft[key] !== "") input.setAttribute("placeholder", next === origin(saved(url)) ? hint : "地址已变更，请重新填写");
+			warning.textContent = /^http:\/\//i.test(value.trim()) ? "HTTP 明文传输可能泄露密钥和对话，建议使用 HTTPS。" : "";
+		};
+		const address = textRow({ title: "地址", name: url, placeholder, onedit: update });
+		// 新配置可能先填密钥，首次完整填写地址后再绑定来源。
+		address.querySelector("input").addEventListener("change", () => { bound = origin(val(url)); });
+		update(val(url));
+		return [address, secret, warning];
+	}
+
 	const editorDialog = () => {
 		const item = editor();
 		const custom = item.custom && !item.builtin;
 		const info = formatInfo(item.format);
 		const main = [
 			slot("picker"),
-			(custom || item.relay) && textRow({ title: "地址", name: item.arg + "URL", placeholder: custom ? info.urlPlaceholder : "https://example.com/v1" }),
-			secretRow("密钥", item),
+			...credentialRows(item, custom ? info.urlPlaceholder : "https://example.com/v1"),
 			textRow({ title: custom ? info.modelTitle : "模型", name: modelName(item), placeholder: item.model || "必填", after: item.format !== "azure" && linkButton("选择", () => pickModel()) }),
 		];
 		const title = "配置供应商";
-		return h("div", { class: "mask bottom editor-mask" }, h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
-			h("div", { class: "sheet-head" }, h("strong", {}, title),
-				h("div", { class: "editor-buttons" }, linkButton("取消", () => finishEditor(true)), linkButton("完成", () => finishEditor(false)))),
-			h("div", { class: "sheet-body" }, list(main), slot("modes"), slot("name"), slot("test"))));
+		return div("mask bottom editor-mask", h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
+			div("sheet-head", h("strong", {}, title),
+				div("editor-buttons", linkButton("取消", () => finishEditor(true)), linkButton("完成", () => finishEditor(false)))),
+			div("sheet-body", list(main), slot("modes"), slot("name"), slot("test"))));
 	};
 
 	const oldFields = prefix => {
@@ -622,10 +648,10 @@ export function client(boot) {
 			));
 		}
 		return h("section", { class: "card open" }, head,
-			h("div", { class: "list assignments" }, rows),
+			div("list assignments", rows),
 			checks.length > 0 && !available.length && foot("请先测试供应商连接。"),
 			row(button({ text: "一键测试", primary: true, glyph: "play", disabled: !checks.length || !!ui.checking || ui.testBusy, onclick: () => runCheck(checks) }),
-				grow(h("p", { class: "hint" }, !checks.length ? "请先在概览开启接管。" : draw ? "含实际绘图，可能收费。图片要小于 9 MB。" : "检测可能产生费用。"))),
+				grow(paragraph("hint", !checks.length ? "请先在概览开启接管。" : draw ? "含实际绘图，可能收费。图片要小于 9 MB。" : "检测可能产生费用。"))),
 		);
 	};
 
@@ -649,7 +675,7 @@ export function client(boot) {
 			rows.push(selectRow({ title, name, options, fallback: legacy || "original" }));
 		}
 		const problem = [modeInfo?.conflict, modeInfo?.warning].filter(Boolean).join("\n");
-		if (problem) rows.unshift(row(grow(h("p", { class: "err" }, problem))));
+		if (problem) rows.unshift(row(grow(paragraph("err", problem))));
 		return list(rows);
 	};
 
@@ -664,7 +690,7 @@ export function client(boot) {
 	const taskTestButton = (title, ids) => {
 		const busy = ids.includes(ui.checking);
 		return h("button", {
-			type: "button", class: "link check-action", "aria-label": "测试" + title,
+			class: "link check-action", "aria-label": "测试" + title,
 			"aria-busy": String(busy), disabled: !!ui.checking || ui.testBusy, onclick: () => runCheck(ids),
 		}, busy ? h("span", { class: "spin" }) : "测试");
 	};
@@ -677,9 +703,9 @@ export function client(boot) {
 			const meta = [status, ...[elapsed, model, size].filter(Boolean).map(text => SEP + text)];
 			return resultRow({ ok: result.ok, meta, body: result.error, action: result.ok && viewImage(result) });
 		}
-		return h("div", { class: "check-feedback" },
+		return div("check-feedback",
 			status, h("span", {}, CHECKS[id]), elapsed && h("span", {}, elapsed),
-			result.error && h("p", { class: "check-error" }, result.error),
+			result.error && paragraph("check-error", result.error),
 			result.metrics ? h("details", { class: "hint" },
 				h("summary", {}, "详情", icon("chevron", 14)),
 				model && h("p", {}, model), modeDiagnostics(result.metrics),
@@ -708,7 +734,7 @@ export function client(boot) {
 			renderOne("prompt:" + name);
 		};
 		const head = disclosure("card-head click", open, toggleOpen,
-			grow(h("h2", {}, def.title), h("p", { class: "hint" }, mode === "custom" ? "自定义" + SEP + Array.from(val(name) || builtin).length + " 字" : "使用内置")),
+			grow(h("h2", {}, def.title), paragraph("hint", mode === "custom" ? "自定义" + SEP + Array.from(val(name) || builtin).length + " 字" : "使用内置")),
 			badge(mode === "custom" ? "自定义" : "内置", mode === "custom" ? "accent" : ""),
 		);
 		const body = open
@@ -767,30 +793,30 @@ export function client(boot) {
 		const customs = idsOf(saved).length;
 		const status = count ? "已保存 " + count + " 项设置" : "当前使用" + source.name;
 		const cleanupRow = (name, onclick) => h("button", {
-			type: "button", class: "row cleanup-item", "aria-label": "清除" + name, onclick,
+			class: "row cleanup-item", "aria-label": "清除" + name, onclick,
 		}, label(name), icon("trash", 18));
 		return card(
 			{
 				title: "维护",
 				hint: customs ? status + SEP + customs + " 个自定义服务商" : status,
-				action: h("button", { type: "button", class: "link cleanup", onclick: () => clearWithCache(true) }, "一键清除"),
+				action: h("button", { class: "link cleanup", onclick: () => clearWithCache(true) }, "一键清除"),
 			},
 			list([
 				cleanupRow("对话记录", clearConversations),
 				cleanupRow("请求统计", clearStats),
 				cleanupRow("模型缓存", () => clearWithCache(false)),
 			]),
-			count > 0 && h("button", { type: "button", class: "row reset", onclick: resetAll }, "恢复为" + source.name),
+			count > 0 && h("button", { class: "row reset", onclick: resetAll }, "恢复为" + source.name),
 		);
 	};
 
 	const aboutCard = () => card(
 		{ title: "关于" },
 		list([staticRow("版本", view.version || "开发版"), staticRow("运行位置", "你的手机（" + tool + " 本地）")]),
-		h("div", { class: "foot" },
+		div("foot",
 			h("strong", {}, "版权声明"),
 			h("p", {}, "本项目免费分享，仅供学习交流。严禁冒名倒卖或谎称获得官方授权。第三方销售由卖方自行负责，与项目作者及维护者无关。"),
-			h("p", { class: "hint" }, "Copyright (c) 2026 baby (Yu9191) · MIT License"),
+			paragraph("hint", "Copyright (c) 2026 baby (Yu9191) · MIT License"),
 		),
 	);
 
@@ -823,15 +849,15 @@ export function client(boot) {
 		const pill = statusPill();
 		const page = PAGES.find(item => item.id === ui.page);
 		return [
-			h("div", { class: "brand" }, logo(), h("div", { class: "brand-text" }, h("p", { class: "app-name" }, "Siri 大模型"), h("p", { class: "sub" }, page.label))),
+			div("brand", logo(), div("brand-text", paragraph("app-name", "Siri 大模型"), paragraph("sub", page.label))),
 			h("h1", { class: "page-title" }, page.label),
 			h("span", { class: "pill " + pill.tone }, pill.text),
 		];
 	};
 
 	const navKids = () => [
-		h("div", { class: "side-brand" }, logo(), h("span", {}, "Siri 大模型")),
-		...PAGES.map(item => h("button", { type: "button", class: "tab", "aria-current": item.id === ui.page ? "page" : null, onclick: () => go(item.id) }, h("span", { class: "ico" }, icon(item.glyph, 22)), h("span", { class: "tab-label" }, item.label))),
+		div("side-brand", logo(), h("span", {}, "Siri 大模型")),
+		...PAGES.map(item => h("button", { class: "tab", "aria-current": item.id === ui.page ? "page" : null, onclick: () => go(item.id) }, h("span", { class: "ico" }, icon(item.glyph, 22)), h("span", { class: "tab-label" }, item.label))),
 	];
 
 	const chrome = {};
@@ -840,8 +866,8 @@ export function client(boot) {
 	function renderAll() {
 		chrome.header = h("header", { class: "appbar" });
 		chrome.nav = h("nav", { class: "tabs", "aria-label": "页面" });
-		chrome.page = h("div", { class: "page" });
-		app.replaceChildren(h("div", { class: "shell" }, chrome.nav, h("main", { class: "main" }, chrome.header, chrome.page)));
+		chrome.page = div("page");
+		app.replaceChildren(div("shell", chrome.nav, h("main", { class: "main" }, chrome.header, chrome.page)));
 		renderChrome();
 		renderPage();
 	}
@@ -857,7 +883,7 @@ export function client(boot) {
 	}
 
 	function slot(id) {
-		const node = h("div", { class: "slot" }, build(id));
+		const node = div("slot", build(id));
 		slots.set(id, node);
 		return node;
 	}
@@ -879,8 +905,8 @@ export function client(boot) {
 	// ---------- 保存栏、提示、过期 ----------
 
 	const countEl = h("span", { class: "count" });
-	const saveButton = h("button", { type: "button", class: "btn primary small", onclick: () => save() }, "保存");
-	const discardButton = h("button", { type: "button", class: "btn small", onclick: discard }, "放弃");
+	const saveButton = h("button", { class: "btn primary small", onclick: () => save() }, "保存");
+	const discardButton = h("button", { class: "btn small", onclick: discard }, "放弃");
 	const bar = h("div", { class: "savebar", role: "region", "aria-label": "未保存的修改" }, countEl, discardButton, saveButton);
 	const toastEl = h("div", { class: "toast", role: "status" });
 	const checkStatus = h("span", { class: "check-status", role: "status", "aria-atomic": "true" });
@@ -913,7 +939,13 @@ export function client(boot) {
 
 	function expire() {
 		view = null;
-		closeSheet();
+		boot.token = "";
+		draft = {};
+		ui.before = ui.sheet = ui.testResult = modeRequest = null;
+		ui.checks = {};
+		slots.clear();
+		chrome.page?.replaceChildren();
+		layer.replaceChildren(bar);
 		syncBar();
 		notice("链接已过期", "回到 iOS 设置，点千问的「反馈与申诉」。\n会重新打开设置面板。");
 	}
@@ -939,15 +971,17 @@ export function client(boot) {
 	}
 
 	async function save() {
-		if (saving) return;
+		if (!view || saving) return;
+		const current = view;
 		const submitted = { ...draft };
 		const start = revision;
 		saving = true;
 		syncBar();
 		const result = await api("save", { set: submitted });
 		saving = false;
+		if (current !== view) return;
 		if (!result.ok) {
-			if (view && result.providerId && start === revision) {
+			if (result.providerId && start === revision) {
 				ui.open.tasks = !!result.task;
 				go("models");
 				switchEditor(result.providerId);
@@ -984,7 +1018,7 @@ export function client(boot) {
 		if (ui.page === "models" || !modeInfo) loadModes();
 	}
 
-	// ---------- 操作 ----------
+	// ---------- 模型目录和档位 ----------
 
 	// 目录由多个任务共用。切换任务时仍可读取本地预览。
 	function waitCatalog() {
@@ -1023,30 +1057,7 @@ export function client(boot) {
 		renderOne("modes");
 	}
 
-	async function clearWithCache(all) {
-		if (waitCatalog()) return;
-		const message = all
-			? "清除所有对话记录（含追问照片）、请求统计、测试结果和模型缓存？设置和已生成的图片会保留。"
-			: "清除本机所有服务商的模型列表、能力和验证结果？已保存的设置和对话记录会保留。";
-		if (!(await ask(all ? "一键清除" : "清除模型缓存", message, { confirm: "清除", danger: true }))) return;
-		const current = view;
-		const result = await updateCatalog(all ? api("clear-all") : api("clear-model-cache"));
-		if (!view || !result.ok) return toast(result.error, "bad");
-		statusRevision++;
-		if (all) clearTestResults();
-		if (view !== current) {
-			reloadStatus();
-			return loadModes();
-		}
-		if (all) applyRuntime(result);
-		else view.modes = result.modes;
-		modeRequest = null;
-		modeInfo = savedModes();
-		if (!all) renderOne("hero");
-		if (!modeInfo) loadModes();
-		else renderOne("modes");
-		toast(all ? "已清除三项数据" : "已清除模型缓存");
-	}
+	// ---------- 运行状态与余额 ----------
 
 	/** 只更新已保存的运行信息，保留草稿。 */
 	function applyRuntime(result) {
@@ -1083,6 +1094,8 @@ export function client(boot) {
 		renderOne("stats");
 	}
 
+	// ---------- 连接与任务检测 ----------
+
 	function renderTests() {
 		for (const id of ["hero", "test", "tasks"]) renderOne(id);
 	}
@@ -1096,7 +1109,7 @@ export function client(boot) {
 		renderTests();
 		const start = revision;
 		const id = editor().id;
-		const result = await api("test", { values: editorValues() });
+		const result = await api("test", { values: draft, editingProvider: id });
 		ui.testBusy = false;
 		if (!view) return;
 		// 等回复时用户可能已经修改、保存或放弃了草稿。
@@ -1142,33 +1155,63 @@ export function client(boot) {
 		}
 	}
 
+	// ---------- 维护 ----------
+
 	async function clearConversations() {
 		if (!(await ask("清除对话记录", "清除本地追问用的文字和照片？保留设置、统计和生成的图片。", { confirm: "清除", danger: true }))) return;
 		const result = await api("clear-conversations");
 		toast(result.ok ? "已清除对话记录" : result.error, result.ok ? "" : "bad");
 	}
 
-	function clearTestResults() {
-		// 丢弃清除前发出、仍在等待返回的检测结果。
-		revision++;
-		ui.testResult = null;
-		ui.checks = {};
-		tested = view.testedProviders = [];
-	}
-
 	async function clearStats() {
 		if (!(await ask("清除统计", "清除累计次数、请求记录、上次账号响应和测试结果？", { confirm: "清除", danger: true }))) return;
-		const result = await api("clear-stats");
-		if (!result.ok) return toast(result.error, "bad");
-		clearTestResults();
-		applyRuntime(result);
-		toast("已清除");
+		await applyClear(api("clear-stats"), true, "已清除");
+	}
+
+	async function clearWithCache(all) {
+		if (waitCatalog()) return;
+		const message = all
+			? "清除所有对话记录（含追问照片）、请求统计、测试结果和模型缓存？设置和已生成的图片会保留。"
+			: "清除本机所有服务商的模型列表、能力和验证结果？已保存的设置和对话记录会保留。";
+		if (!(await ask(all ? "一键清除" : "清除模型缓存", message, { confirm: "清除", danger: true }))) return;
+		const request = updateCatalog(all ? api("clear-all") : api("clear-model-cache"));
+		await applyClear(request, all, all ? "已清除三项数据" : "已清除模型缓存");
+	}
+
+	async function applyClear(request, stats, message) {
+		const current = view;
+		const result = await request;
+		if (!view || !result.ok) return toast(result.error, "bad");
+		// 清除前发出的状态、能力和测试请求即使迟到，也不能恢复旧记录。
+		statusRevision++;
+		modeRequest = null;
+		if (stats) {
+			revision++;
+			ui.testResult = null;
+			ui.checks = {};
+			tested = view.testedProviders = [];
+		}
+		if (view !== current) {
+			reloadStatus();
+			return loadModes();
+		}
+		if (stats) applyRuntime(result);
+		else {
+			view.modes = result.modes;
+			renderOne("hero");
+		}
+		modeInfo = savedModes();
+		if (!modeInfo) loadModes();
+		else renderOne("modes");
+		toast(message);
 	}
 
 	async function resetAll() {
 		if (saving) return toast("请等待当前保存完成。");
 		if (!(await ask("恢复为" + source.name, "清掉面板里保存的设置，" + source.reset + "？\n自定义服务商会保留。", { confirm: "恢复", danger: true }))) return;
+		const current = view;
 		const result = await api("reset");
+		if (current !== view) return;
 		if (!result.ok) return toast(result.error, "bad");
 		showSettings(result);
 		toast("已恢复");
@@ -1182,7 +1225,7 @@ export function client(boot) {
 	}
 
 	function openSheet(title, previewTrigger) {
-		const body = h("div", { class: "sheet-body" });
+		const body = div("sheet-body");
 		const dismiss = () => {
 			closeSheet();
 			previewTrigger?.focus({ preventScroll: true });
@@ -1200,7 +1243,7 @@ export function client(boot) {
 					if (previewTrigger && event.key === "Tab") event.preventDefault();
 				},
 			},
-			h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title }, h("div", { class: "sheet-head" }, h("strong", {}, title), close), body),
+			h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title }, div("sheet-head", h("strong", {}, title), close), body),
 		);
 		layer.querySelector(".sheet-mask")?.remove();
 		layer.append(mask);
@@ -1215,10 +1258,10 @@ export function client(boot) {
 		const sheet = ui.sheet = { target: "chat" };
 		const body = openSheet("选择模型");
 		body.append(wait("正在向服务商获取模型列表……"));
-		const result = await updateCatalog(api("models", { values: editorValues(), target: "chat", ...(force && { force: true }) }));
+		const result = await updateCatalog(api("models", { values: draft, editingProvider: editor().id, target: "chat", ...(force && { force: true }) }));
 		if (ui.sheet !== sheet) return;
 		if (revision !== start) return closeSheet();
-		if (!result.ok) return body.replaceChildren(h("p", { class: "sheet-note bad" }, result.error));
+		if (!result.ok) return body.replaceChildren(paragraph("sheet-note bad", result.error));
 
 		const { models, hidden = [], features = {}, latest } = result;
 		const keys = { vision: ["eye", "视觉"], thinking: ["thinking", "思考"], tools: ["tools", "工具"], fast: ["bolt", "加速"], image: ["image", "绘图"] };
@@ -1229,7 +1272,7 @@ export function client(boot) {
 		const used = new Set(Object.values(features).flat());
 		const columns = Object.keys(keys).filter(key => used.has(key));
 		const all = [...models, ...hidden].sort();
-		const items = h("div", { class: "list boxed" });
+		const items = div("list boxed");
 		let mode = "all";
 		const search = h("input", { type: "search", class: "search", placeholder: "搜索模型", "aria-label": "搜索模型", autocapitalize: "off", autocomplete: "off", spellcheck: "false", oninput: () => fill() });
 		const filter = segmented(choicesOf({ all: "全部", latest: "每系最新" }), mode, value => {
@@ -1247,16 +1290,16 @@ export function client(boot) {
 			const query = search.value.trim().toLowerCase();
 			const pool = mode === "latest" && latest ? latest : all;
 			const shown = query ? pool.filter(id => id.toLowerCase().includes(query)) : pool;
-			const rows = shown.slice(0, limit).map(id => h("button", { type: "button", class: "row pick", onclick: () => choose(id) },
+			const rows = shown.slice(0, limit).map(id => h("button", { class: "row pick", onclick: () => choose(id) },
 				h("span", { class: "grow" }, id), Object.hasOwn(features, id) && h("span", { class: "caps" },
 					columns.filter(key => features[id].includes(key)).map(key => mark(key)))));
-			if (!rows.length) rows.push(h("div", { class: "row wait" }, all.length ? "没有匹配的模型" : "服务商没有返回任何模型"));
-			if (shown.length > limit) rows.push(h("button", { type: "button", class: "row link-row", onclick: () => fill(limit + 200) }, "显示更多"));
+			if (!rows.length) rows.push(div("row wait", all.length ? "没有匹配的模型" : "服务商没有返回任何模型"));
+			if (shown.length > limit) rows.push(h("button", { class: "row link-row", onclick: () => fill(limit + 200) }, "显示更多"));
 			items.replaceChildren(...rows);
 		}
-		const tools = row(grow(h("p", { class: "hint" }, cacheSummary(result.cache)), result.warning && h("p", { class: "err" }, result.warning)), linkButton("刷新模型", () => pickModel(true)));
-		body.replaceChildren(h("div", { class: "model-filter" }, search, filter), tools);
-		if (columns.length) body.append(h("div", { class: "caps legend" }, columns.map(key => mark(key, true))));
+		const tools = row(grow(paragraph("hint", cacheSummary(result.cache)), result.warning && paragraph("err", result.warning)), linkButton("刷新模型", () => pickModel(true)));
+		body.replaceChildren(div("model-filter", search, filter), tools);
+		if (columns.length) body.append(div("caps legend", columns.map(key => mark(key, true))));
 		body.append(items);
 		fill();
 	}
@@ -1271,16 +1314,16 @@ export function client(boot) {
 				switchEditor(id);
 			}
 		};
-		body.append(h("div", { class: "brands" }, [...view.providers].sort(byLabel).map(({ id, label }) =>
-			h("button", { type: "button", class: "brand-pick", "data-id": id, onclick: () => choose(id) }, icon(id, 21), label))));
+		body.append(div("brands", [...view.providers].sort(byLabel).map(({ id, label }) =>
+			h("button", { class: "brand-pick", "data-id": id, onclick: () => choose(id) }, icon(id, 21), label))));
 		for (const group of ["通用", "常用服务", "本机"]) {
 			const rows = view.templates.filter(t => t.group === group).sort((a, b) => compareNames(a.name, b.name)).map(t => {
 				const format = formatInfo(t.format).label;
 				const hint = [t.name !== format && format, t.note || t.url.replace(/^https?:\/\//, "")].filter(Boolean).join(SEP);
-				return h("button", { type: "button", class: "row tpl", onclick: () => addCustom(t) },
-					grow(h("p", { class: "l1" }, t.name), h("p", { class: "l2" }, hint)), icon("chevron", 16));
+				return h("button", { class: "row tpl", onclick: () => addCustom(t) },
+					grow(paragraph("l1", t.name), paragraph("l2", hint)), icon("chevron", 16));
 			});
-			body.append(h("p", { class: "group-title" }, group), h("div", { class: "list boxed" }, rows));
+			body.append(paragraph("group-title", group), div("list boxed", rows));
 		}
 	}
 	/** 先保留打开弹窗前的草稿，取消时一并撤销本次新增。 */

@@ -1,7 +1,9 @@
 import { fetch } from "./deps.mjs";
+import { digest } from "./digest.mjs";
 import { requestHeaders } from "./llm.mjs";
 import { log } from "./log.mjs";
-import { fingerprint, readState, saveBalance } from "./state.mjs";
+import { requestSecrets, safeError } from "./redact.mjs";
+import { readState, saveBalance } from "./state.mjs";
 
 /** 余额缓存多久（毫秒）。账号信息、面板每次打开都会问，缓存能避免反复请求 */
 const TTL = 5 * 60 * 1000;
@@ -53,8 +55,8 @@ const SOURCES = {
 	},
 };
 
-/** 内置服务商保留原来的缓存标识，自定义服务商的认证头、接口和余额字段也要匹配。 */
-const balanceId = cfg => `${cfg.provider}:${fingerprint(cfg.balance ? JSON.stringify([cfg.balance, requestHeaders(cfg)]) : cfg.key)}`;
+/** 按账号隔离余额，自定义服务商的认证头、接口和余额字段也要匹配。 */
+const balanceId = cfg => `${cfg.provider}:${digest(cfg.balance ? JSON.stringify([cfg.balance, requestHeaders(cfg)]) : cfg.key)}`;
 
 /**
  * 这家服务商能不能查余额。
@@ -64,9 +66,9 @@ const balanceId = cfg => `${cfg.provider}:${fingerprint(cfg.balance ? JSON.strin
 export const supportsBalance = cfg => Object.hasOwn(SOURCES, cfg.builtin ?? cfg.provider) || !!cfg.balance;
 
 /** 只读本账号的余额。过期仍能显示上次结果，面板同时标明读取时间。 */
-export function cachedBalanceInfo(cfg) {
+export function cachedBalanceInfo(cfg, state) {
 	if (!supportsBalance(cfg) || (!cfg.balance && !cfg.key)) return { status: "unsupported" };
-	const saved = readState().balance;
+	const saved = (state ?? readState()).balance;
 	if (saved?.id !== balanceId(cfg)) return { status: "empty" };
 	return { text: saved.text, t: saved.t, status: Date.now() - saved.t < TTL ? "cached" : "stale" };
 }
@@ -86,15 +88,14 @@ export async function getBalanceInfo(cfg, { force = false, timeout = 5 } = {}) {
 			url: source.url,
 			method: "GET",
 			headers: requestHeaders(cfg),
-			// util 分别从这两个字段读取 Surge 系列和 Quantumult X 的重定向开关。
-			...(cfg.balance && { redirection: false, "auto-redirect": false }),
 			timeout,
 			...(cfg.policy && { policy: cfg.policy }),
 		});
 		if (response.status < 200 || response.status >= 300) throw new Error(`HTTP ${response.status}`);
 		const json = JSON.parse(response.body);
 		const text = cfg.balance ? customAmount(json, source.path) : source.read(json);
-		if (!text) throw new Error("返回里没有余额");
+		// 密钥也可能是纯数字，检查后才能缓存或拼进账号名称。
+		if (!text || safeError(text, ...requestSecrets(cfg, true)) !== text) throw new Error("没有有效余额");
 		const t = saveBalance({ id: balanceId(cfg), text });
 		return { text, t, status: "fresh" };
 	} catch {

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { surge } from "../test/surge-global.mjs";
-import { parseResponse } from "../src/llm.mjs";
+import { resolveConfig } from "../src/config.mjs";
+import { configId, parseResponse } from "../src/llm.mjs";
+import { saveCatalog } from "../src/model-cache.mjs";
 import * as sessions from "../src/session.mjs";
+import { saveSettings } from "../src/settings.mjs";
+import { recordTest } from "../src/state.mjs";
+import { buildView } from "../src/web-api.mjs";
 
 // 离线运行，使用与单元测试相同的内存存储。旧版本没有会话归属参数。
 const scope = sessions.conversationScope ? "bench" : undefined;
@@ -40,3 +45,30 @@ conversation("多轮", turns);
 conversation("大图", photo);
 conversation("其他会话有大图时的文字", turns.slice(0, 2), true);
 measure("SSE 10000 个事件", () => assert.equal(parseResponse(200, stream).text.length, 20000), 3);
+
+surge.reset();
+const args = { Provider: "grok", GrokKey: "bench" };
+const cfg = resolveConfig(args);
+const fingerprint = configId(cfg);
+measure("配置指纹", () => assert.equal(configId(cfg), fingerprint), 100);
+saveSettings({ set: args });
+measure("面板状态", () => assert.ok(buildView().config.ok), 20);
+const ids = Array.from({ length: 500 }, (_, i) => i ? "model-" + i : cfg.model);
+const capabilities = Object.fromEntries(ids.map(id => [id, { vision: true, tools: true, effort: ["low", "high"] }]));
+assert.ok(saveCatalog(cfg, { ids, capabilities, t: Date.now() }));
+measure("面板状态（3 个任务共用 500 个模型）", () => assert.equal(buildView().modes.chat.cache.count, 500), 5);
+
+surge.reset();
+const accounts = Array.from({ length: 20 }, (_, i) => "cfg" + i);
+const settings = { Provider: "custom:cfg0", CustomIds: accounts.join(",") };
+for (const id of accounts) {
+	const prefix = "Custom_" + id + "_";
+	settings[prefix + "URL"] = "https://bench.test/v1";
+	settings[prefix + "Model"] = "model-" + id;
+	settings[prefix + "Key"] = "bench-" + id;
+	const config = resolveConfig({ ...settings, Provider: "custom:" + id });
+	assert.ok(config.ok);
+	recordTest({ ok: true, provider: config.provider, connectionId: configId(config, { connectionOnly: true }) });
+}
+saveSettings({ set: settings });
+measure("面板状态（20 份已测试的自定义配置）", () => assert.equal(buildView().testedProviders.length, 20), 5);

@@ -370,6 +370,49 @@ test("视频：模型按提示词说明做不了，脚本不会尝试别的（�
 const drawArgs = (up, extra = {}) => relayArgs(up, { RelayModel: "chat-1", ImageProvider: "relay", ImageModel: "img-1", ...extra });
 const PENGUIN = { prompt: "a cute baby penguin on ice", caption: "一只站在冰面上的小企鹅" };
 
+test("未启用绘图或绘图配置无效时，意外的工具调用不绘图，也不放行请求", async t => {
+	const up = await startUpstream((_, res) => reply(res, toolCall(PENGUIN)));
+	t.after(() => up.close());
+	for (const args of [relayArgs(up), relayArgs(up, { ImageProvider: "openai" })]) {
+		surge.reset();
+		const { json } = await trigger({ args });
+		assert.equal(surge.calls.length, 1);
+		assert.match(json.content, /模型没有返回内容/);
+		assert.equal(state().last.kind, "text");
+	}
+});
+
+test("工具被拒后重发的普通对话只能返回文字，不执行意外的绘图调用", async t => {
+	const answer = toolCall(PENGUIN);
+	answer.choices[0].message.content = "文字回答";
+	const up = await startUpstream((req, res) => req.body.tools ? reply(res, { error: { message: "Unsupported parameter: tools" } }, 400) : reply(res, answer));
+	t.after(() => up.close());
+	surge.reset();
+	const { json } = await trigger({ args: drawArgs(up) });
+	assert.deepEqual(up.requests.map(req => req.url), ["/v1/chat/completions", "/v1/chat/completions"]);
+	assert.equal(json.content, "文字回答");
+	// 高级请求体也能设置 tools，重试必须真正移除该字段。
+	const args = drawArgs(up, {
+		Provider: "custom:ask", CustomIds: "ask", Custom_ask_URL: up.url, Custom_ask_Model: "ask",
+		Custom_ask_Body: JSON.stringify({ tools: up.requests[0].body.tools }),
+	});
+	const custom = await trigger({ args });
+	assert.deepEqual(up.requests.slice(2).map(req => !!req.body.tools), [true, false]);
+	assert.equal(custom.json.content, "文字回答");
+});
+
+test("Responses 仍在排队时只显示文字，不执行返回的绘图指令", async t => {
+	const up = await startUpstream((_, res) => reply(res, {
+		status: "queued",
+		output: [{ type: "message", content: "排队中" }, { type: "function_call", name: "generate_image", arguments: JSON.stringify(PENGUIN) }],
+	}));
+	t.after(() => up.close());
+	surge.reset();
+	const { json } = await trigger({ args: drawArgs(up, { Provider: "custom:ask", CustomIds: "ask", Custom_ask_Format: "responses", Custom_ask_URL: up.url, Custom_ask_Model: "ask" }) });
+	assert.deepEqual(up.requests.map(req => req.url), ["/v1/responses"]);
+	assert.equal(json.content, "排队中");
+});
+
 test("关闭对话接管后，即使已分配绘图也原样放行 Siri 画图请求", async t => {
 	const up = await startUpstream((_, res) => reply(res, toolCall(PENGUIN)));
 	t.after(() => up.close());

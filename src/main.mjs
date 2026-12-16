@@ -80,7 +80,7 @@ async function askModel(cfg, input, tools, left, metrics) {
 	} catch (error) {
 		if (!tools || !toolsRejected(error) || left() < MIN_SECONDS) throw error;
 		log.warn("模型或中转不支持工具调用，改用普通对话（这样不能画图）");
-		return callModel(cfg, input, { timeout: left(), metrics });
+		return callModel(cfg, input, { tools: [], timeout: left(), metrics });
 	}
 }
 

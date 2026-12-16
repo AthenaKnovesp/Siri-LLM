@@ -4,6 +4,19 @@ import { surge } from "./surge-global.mjs";
 import { CHUNK_CHARS, KEEP_HISTORY, MAX_CHUNKS, loadImage, readState, recordPass, recordRequest, recordTest, resetStats, saveBalance, saveImage } from "../src/state.mjs";
 
 const ID = "a".repeat(32);
+
+test("更新请求、放行、测试和图片记录时只读取一次状态", t => {
+	surge.reset();
+	const read = t.mock.method(globalThis.$persistentStore, "read");
+	recordRequest({ ok: true, kind: "text", ms: 10, chars: 5 });
+	recordPass("chat");
+	recordTest({ ok: true, ms: 20, provider: "grok", connectionId: "123" });
+	saveImage({ id: ID, mime: "image/png", b64: "QUJD" });
+	assert.equal(read.mock.callCount(), 4);
+	const state = readState();
+	assert.deepEqual([state.ok, state.passed, state.test.ok, state.images[0].id], [1, 1, true, ID]);
+});
+
 const imageKeys = () => [...surge.store.keys()].filter(key => key.startsWith("SiriLLMImage_")).sort();
 const GROUPS = ["QUJD", "REVG", "R0hJ", "SktM"];
 /** 凑一段 chunks 块的 base64：每块内容不同（好查拼接顺序），最后一块不满 */

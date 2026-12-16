@@ -44,7 +44,7 @@ test("state：值来自模块参数，密钥只给「有没有填」和遮住的
 	assert.equal(view.values.ImageProvider, "grok");
 	assert.equal(view.values.Timeout, "45");
 	assert.equal(view.values.DeepSeekModel, "deepseek-flash", "模块参数没给的项显示默认值");
-	assert.deepEqual(view.secrets.DeepSeekKey, { hint: "sk-d…cdef" });
+	assert.deepEqual(view.secrets.DeepSeekKey, { hint: "" });
 	assert.deepEqual(view.secrets.GrokKey, { hint: "" });
 	assert.equal(view.secrets.ClaudeKey, null);
 	assert.ok(!("DeepSeekKey" in view.values), "密钥不在普通设置值里");
@@ -285,7 +285,7 @@ test("save：写入后立刻生效；多次保存合并；返回最新的面板�
 	assert.equal(view.values.Provider, "claude");
 	assert.equal(view.values.ClaudeModel, "claude-opus-5-5");
 	assert.equal(view.values.SystemPrompt, '你是"小助手"\n回答要短');
-	assert.deepEqual(view.secrets.ClaudeKey, { hint: "sk-a…6789" });
+	assert.deepEqual(view.secrets.ClaudeKey, { hint: "" });
 	assert.equal(view.config.ok, true);
 	assert.equal(view.config.model, "claude-opus-5-5");
 	assert.deepEqual([...view.saved].sort(), ["ClaudeKey", "ClaudeModel", "Provider", "SystemPrompt"]);
@@ -414,7 +414,7 @@ test("任务候选只包含当前配置测试通过的供应商，草稿、保�
 	assert.deepEqual((await api("state")).testedProviders, both);
 	assert.doesNotMatch(JSON.stringify([buildView(), result, await caps({})]), /credential-writer|connectionId|configId|connections/);
 	assert.doesNotMatch(JSON.stringify(readState()), /credential-writer|pong/);
-	for (const [name, value] of Object.entries({ Model: "new", Key: "other", URL: "https://other.test", Format: "responses", Headers: "X-Api: other", Effort: "high", Speed: "fast", Body: '{"temperature":0.1}' })) {
+	for (const [name, value] of Object.entries({ Model: "new", Key: "other", URL: "https://api.test/v2", Format: "responses", Headers: "X-Api: other", Effort: "high", Speed: "fast", Body: '{"temperature":0.1}' })) {
 		assert.deepEqual((await caps({ ["Custom_abc_" + name]: value })).testedProviders, ["relay"], name);
 	}
 	assert.equal(requests.length, 2, "读取和保存不触发测试");

@@ -148,7 +148,7 @@ test("供应商弹窗保留触控高度及底部安全区", () => {
 
 test("按钮、输入框和接管开关提供足够的触控区域", () => {
 	assert.match(STYLE, /\n\.btn\{[^}]*height:44px/);
-	assert.match(STYLE, /\n\.row input\[type=text\],\.search\{[^}]*height:44px/);
+	assert.match(STYLE, /\n\.row input,\.search\{[^}]*height:44px/);
 	assert.match(STYLE, /\.btn\.small::after,\.link::after\{[^}]*inset:-6px/);
 	assert.match(STYLE, /\.feature\{[^}]*width:50px;min-height:44px/);
 	assert.match(STYLE, /\.feature:focus-visible\{[^}]*outline-offset:2px/);

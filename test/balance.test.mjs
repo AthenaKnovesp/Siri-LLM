@@ -104,6 +104,18 @@ test("自定义余额沿用认证头，禁用重定向，支持数组里的金�
 	assert.ok(!surge.store.get("SiriLLM").includes("demo-key"));
 });
 
+test("上游把数字凭据回显成余额时不展示、不缓存", async t => {
+	const key = "0123456789";
+	const up = await startFakeProvider({ other: () => ({ body: { data: [{ credit: key }] } }) });
+	t.after(() => up.close());
+	surge.reset();
+	surge.route = url => url.replace("https://R.test:443", up.url);
+	for (const patch of [{ Custom_abc_Key: key }, { Custom_abc_Headers: "X-Token: " + key }]) {
+		assert.deepEqual(await getBalanceInfo(resolveConfig({ ...custom, ...patch })), { status: "error", failed: true });
+	}
+	assert.equal(surge.store.has("SiriLLM"), false);
+});
+
 test("DeepSeek：请求地址与认证头正确，余额格式化成 ¥110.00", async t => {
 	const up = await fakeDeepSeek(t, () => ({ body: balanceBody(cny("110.00")) }));
 	assert.equal(await getBalance(deepseek()), "¥110.00");
@@ -168,6 +180,7 @@ test("连不上或超时：不抛错，返回缓存或 undefined；策略会传�
 test("缓存里只存指纹，不存密钥", async t => {
 	await fakeDeepSeek(t, () => ({ body: balanceBody(cny("7.00")) }));
 	await getBalance(deepseek("sk-secret-abcdef-0123456789"));
+	assert.match(JSON.parse(surge.store.get("SiriLLM")).balance.id, /^deepseek:[0-9a-f]{64}$/);
 	assert.ok(!surge.store.get("SiriLLM").includes("abcdef"));
 	assert.ok(!surge.store.get("SiriLLM").includes("secret"));
 });

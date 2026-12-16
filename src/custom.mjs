@@ -10,7 +10,7 @@
  * 它们没有对应的模块参数（JSON、多行文字放不进 Surge 的参数框）。
  */
 
-import { normalizeAzureURL, normalizeRelayURL } from "./urls.mjs";
+import { normalizeAzureURL, normalizeRelayURL, origin } from "./urls.mjs";
 
 export const CUSTOM_PREFIX = "custom:";
 /** 最多添加多少份 */
@@ -32,28 +32,28 @@ export const FORMATS = [
 		label: "OpenAI 兼容",
 		urlPlaceholder: "https://example.com/v1",
 		modelTitle: "模型",
-		note: "请求发到 /chat/completions，绝大多数服务都是这种格式。\n地址写到 /v1 为止，只写域名会自动补上 /v1。\n自己搭的服务不需要密钥时，密钥可以留空。",
+		note: "请求发到 /chat/completions。",
 	},
 	{
 		id: "responses",
 		label: "OpenAI Responses",
 		urlPlaceholder: "https://api.openai.com/v1",
 		modelTitle: "模型",
-		note: "请求发到 /responses，适合只提供这个接口的服务。\n地址写到 /v1 为止，只写域名会自动补上 /v1。\n不会让服务商保存对话（store 固定为 false）。",
+		note: "请求发到 /responses。",
 	},
 	{
 		id: "anthropic",
 		label: "Claude 格式",
 		urlPlaceholder: "https://example.com/v1",
 		modelTitle: "模型",
-		note: "请求发到 /messages，同时带上 x-api-key 和 Authorization 两种认证头。\n地址写到 /v1 为止，只写域名会自动补上 /v1。",
+		note: "请求发到 /messages。",
 	},
 	{
 		id: "azure",
 		label: "Azure OpenAI",
 		urlPlaceholder: "https://资源名.openai.azure.com",
 		modelTitle: "部署名",
-		note: "地址写资源地址，后面可以加 ?api-version=…，不加就用 2024-10-21。\n这里填的是部署名称，不是模型名。\nAzure 没法列出部署，所以没有「选择」。",
+		note: "使用 Azure 部署名称。",
 	},
 ];
 const FORMAT_IDS = FORMATS.map(item => item.id);
@@ -130,15 +130,6 @@ const RESERVED_HEADERS = ["host", "content-length", "transfer-encoding", "connec
 const HEADER_LIMIT = { count: 10, name: 60, value: 400 };
 const BODY_LIMIT = 4000;
 const UNSAFE_KEYS = ["__proto__", "constructor", "prototype"];
-
-/** 脚本环境没有统一的 URL 构造器。只接受没有用户信息的 HTTP(S) 主机，按默认端口比较源。 */
-function origin(url) {
-	const match = /^(https?):\/\/([a-z0-9.-]+|\[[a-f0-9:]+\])(?::(\d{1,5}))?(?=[/?#]|$)/i.exec(url);
-	if (!match || /[\s\\\u0000-\u001f\u007f]/.test(url)) return "";
-	const scheme = match[1].toLowerCase();
-	const port = match[3] ? Number(match[3]) : scheme === "https" ? 443 : 80;
-	return port > 0 && port <= 65535 ? `${scheme}://${match[2].toLowerCase()}:${port}` : "";
-}
 
 export const isBalanceURL = url => !!origin(url) && !/[?#]/.test(url);
 export const isBalancePath = path => path.split(".").every(key => /^[\w-]+$/.test(key) && !UNSAFE_KEYS.includes(key));

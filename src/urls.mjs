@@ -13,7 +13,7 @@ export const GEMINI_ROOT = "https://generativelanguage.googleapis.com/v1beta";
  * @param {string} url 服务商地址
  * @returns {boolean} 是 generativelanguage.googleapis.com 就返回 true
  */
-export const isGeminiURL = url => /^https:\/\/generativelanguage\.googleapis\.com(?:[/:?#]|$)/i.test(url.trim());
+export const isGeminiURL = url => origin(url.trim()) === origin(GEMINI_ROOT);
 
 /**
  * 规范中转地址：必须以 http(s):// 开头；只写了域名时自动补 /v1。
@@ -22,7 +22,7 @@ export const isGeminiURL = url => /^https:\/\/generativelanguage\.googleapis\.co
  */
 export function normalizeRelayURL(raw) {
 	const url = raw.trim().replace(/\/+$/, "");
-	if (!/^https?:\/\/[^/\s]+/i.test(url)) return "";
+	if (!origin(url)) return "";
 	return /^https?:\/\/[^/]+$/i.test(url) ? `${url}/v1` : url;
 }
 
@@ -37,8 +37,18 @@ export function normalizeAzureURL(raw) {
 	const text = raw.trim();
 	const cut = text.indexOf("?");
 	const head = (cut < 0 ? text : text.slice(0, cut)).replace(/\/+$/, "");
-	if (!/^https?:\/\/[^/\s]+/i.test(head)) return null;
+	if (!origin(text)) return null;
 	const query = cut < 0 ? "" : text.slice(cut + 1);
 	const version = /(?:^|&)api-version=([^&#\s]+)/i.exec(query)?.[1];
 	return { baseURL: head.replace(/\/openai(?:\/(?:deployments\/[^/]+(?:\/.*)?|v1(?:\/.*)?))?$/i, ""), apiVersion: version ?? DEFAULT_AZURE_VERSION };
+}
+
+/** 脚本环境没有统一的 URL 构造器。只接受没有用户信息的 HTTP(S) 主机，按默认端口比较源。 */
+export function origin(url) {
+	if (typeof url !== "string" || /[?&#](?:api[-_]?key|key|(?:access[-_]?|refresh[-_]?)?token|secret|password|authorization)=/i.test(url)) return "";
+	const match = /^(https?):\/\/([a-z0-9.-]+|\[[a-f0-9:]+\])(?::(\d{1,5}))?(?=[/?#]|$)/i.exec(url);
+	if (!match || /[\s\\\u0000-\u001f\u007f]/.test(url)) return "";
+	const scheme = match[1].toLowerCase();
+	const port = match[3] ? Number(match[3]) : scheme === "https" ? 443 : 80;
+	return port > 0 && port <= 65535 ? `${scheme}://${match[2].toLowerCase()}:${port}` : "";
 }

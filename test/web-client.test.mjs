@@ -39,7 +39,7 @@ const pressed = (panel, title) => panel.section(title).findAll(element => elemen
 
 // ---------- 启动与概览 ----------
 
-test("启动：先取一次状态（带令牌、不带 cookie），画出概览页和四个导航标签；密钥只显示遮住的样子，每一页里都没有明文", async () => {
+test("启动：先取一次状态（带令牌、不带 cookie），画出概览页和四个导航标签；密钥只显示填写状态，每一页里都没有明文", async () => {
 	const secret = "sk-secret-0123456789abcdef";
 	const panel = await openPanel({ args: { ...RELAY, RelayKey: secret } });
 	assert.deepEqual(panel.tabNames(), ["概览", "模型", "提示词", "设置"]);
@@ -48,9 +48,10 @@ test("启动：先取一次状态（带令牌、不带 cookie），画出概览�
 	assert.equal(panel.app.querySelector("h1").textContent, "概览");
 	assert.equal(panel.calls.length, 1, "中转查不了余额，只发一次请求");
 	assert.deepEqual(panel.calls[0], { action: "state", url: "api/state", body: {}, headers: { "Content-Type": "application/json", "X-Siri-Token": "abc123" }, method: "POST", credentials: "omit" });
-	assert.equal(panel.input("模型供应商", "密钥").attrs.placeholder, "已填写 sk-s…cdef");
+	assert.equal(panel.input("模型供应商", "密钥").attrs.placeholder, "已填写");
 	assert.equal(panel.input("模型供应商", "密钥").value, "");
-	assert.equal(panel.input("模型供应商", "密钥").hasClass("secret"), true, "输入的密钥用圆点遮住");
+	assert.equal(panel.input("模型供应商", "密钥").attrs.type, "password");
+	assert.equal(panel.input("模型供应商", "密钥").attrs.autocomplete, "off");
 	for (const name of panel.tabNames()) {
 		panel.go(name);
 		assert.ok(!panel.dump().includes("0123456789abcdef"), `「${name}」页里出现了密钥`);
@@ -508,7 +509,7 @@ test("模型供应商默认只显示常用项，中转显示地址，切换编�
 	assert.deepEqual(panel.labels("模型供应商"), ["供应商", "密钥", "模型", "思考强度", "响应速度", "配置名称"]);
 	assert.doesNotMatch(editor().textContent, /高级选项|绘图模型|清除密钥|名称留空/);
 	assert.equal(panel.input("模型供应商", "模型").value, "grok-4.7");
-	assert.equal(panel.input("模型供应商", "密钥").attrs.placeholder, "已填写 xai-…ijkl");
+	assert.equal(panel.input("模型供应商", "密钥").attrs.placeholder, "已填写");
 	assert.equal(panel.barShown(), false, "只切换编辑对象，没有需要保存的修改");
 	await testConnection(panel);
 	assert.equal(panel.value("模型供应商", "供应商"), "Grok");
@@ -617,7 +618,7 @@ test("放弃：草稿清空，输入框回到已保存的值，栏收起；不�
 
 test("密钥：已保存的只显示占位，不动它就不会提交，输入新的才提交，弹窗不再显示单独的清除按钮", async () => {
 	const panel = await openPanel({ args: { Provider: "claude", ClaudeKey: "sk-ant-abcdefghijk" } });
-	assert.equal(panel.input("模型供应商", "密钥").attrs.placeholder, "已填写 sk-a…hijk");
+	assert.equal(panel.input("模型供应商", "密钥").attrs.placeholder, "已填写");
 	panel.type(panel.input("模型供应商", "模型"), "claude-opus-5-5");
 	panel.button("保存").click();
 	await panel.settle();
@@ -629,12 +630,45 @@ test("密钥：已保存的只显示占位，不动它就不会提交，输入�
 	panel.button("保存").click();
 	await panel.settle();
 	assert.equal(panel.calls.filter(call => call.action === "save")[1].body.set.ClaudeKey, "sk-ant-NEW-000111222");
-	assert.equal(panel.input("模型供应商", "密钥").attrs.placeholder, "已填写 sk-a…1222");
+	assert.equal(panel.input("模型供应商", "密钥").attrs.placeholder, "已填写");
 	assert.ok(!panel.dump().includes("NEW-000111222"), "保存后页面里不留明文");
 
 	assert.equal(panel.hasButton("清除密钥"), false);
 	assert.doesNotMatch(panel.section("模型供应商").querySelector(".editor-mask").textContent, /高级选项|当前模型|获取能力|预计发送|名称留空/);
 	assert.equal(readSettings().ClaudeKey, "sk-ant-NEW-000111222");
+});
+
+test("密钥：同源路径调整保留草稿，换源立即清除，HTTP 地址提示明文风险", async () => {
+	const panel = await openPanel({ args: { ...RELAY, RelayURL: "https://example.test/v1", RelayKey: "saved" } });
+	const input = name => panel.input("模型供应商", name);
+	panel.type(input("密钥"), "new-secret");
+	panel.type(input("地址"), "https://EXAMPLE.test:443/v2");
+	assert.equal(input("密钥").value, "new-secret");
+	assert.doesNotMatch(panel.app.textContent, /HTTP 明文/);
+	panel.type(input("地址"), "http://example.test/v2");
+	assert.match(panel.app.textContent, /HTTP 明文/);
+	assert.equal(input("密钥").value, "");
+	assert.match(input("密钥").attrs.placeholder, /重新填写/);
+	input("地址").dispatch("change");
+	await panel.settle();
+	assert.equal(panel.calls.at(-1).body.values.RelayKey, undefined);
+	panel.type(input("密钥"), "new-secret-2");
+	panel.type(input("地址"), "https://other.example/v1");
+	assert.equal(input("密钥").value, "");
+	assert.doesNotMatch(panel.app.textContent, /HTTP 明文/);
+});
+
+test("密钥：首次填写地址时保留新配置中先输入的密钥", async () => {
+	const panel = await openPanel({ args: GROK });
+	panel.choose(panel.select("模型供应商", "供应商"), "relay");
+	panel.type(panel.input("模型供应商", "密钥"), "first-secret");
+	const address = panel.input("模型供应商", "地址");
+	for (const part of ["https://e", "https://example", "https://example.test"]) panel.type(address, part);
+	address.dispatch("change");
+	await panel.settle();
+	assert.equal(panel.input("模型供应商", "密钥").value, "first-secret");
+	panel.type(address, "https://example.test:8443");
+	assert.equal(panel.input("模型供应商", "密钥").value, "");
 });
 
 test("密钥：输入后又删空，等于没动", async () => {
@@ -662,7 +696,7 @@ test("测试连接：把草稿交给 Surge 并使用内置问题，等待时按�
 
 	const call = panel.calls[before];
 	assert.equal(call.action, "test");
-	assert.deepEqual(call.body, { values: { RelayModel: "draft-model" } });
+	assert.deepEqual(call.body, { values: { RelayModel: "draft-model" }, editingProvider: "relay" });
 	assert.equal(panel.calls.at(-1).action, "state", "测试完重新取一次状态");
 	assert.equal(panel.cardButton("模型供应商", "测试连接").disabled, false);
 	const result = panel.section("模型供应商").querySelector(".result");
@@ -799,7 +833,7 @@ test("选择模型：弹出列表（按字母排序），可以搜索，点一�
 	assert.match(panel.sheet().textContent, /正在向服务商获取模型列表/);
 	await panel.settle();
 
-	assert.deepEqual(panel.calls[before], { action: "models", url: "api/models", body: { values: { RelayKey: "key-for-listing" }, target: "chat" }, headers: panel.calls[before].headers, method: "POST", credentials: "omit" });
+	assert.deepEqual(panel.calls[before], { action: "models", url: "api/models", body: { values: { RelayKey: "key-for-listing" }, target: "chat", editingProvider: "relay" }, headers: panel.calls[before].headers, method: "POST", credentials: "omit" });
 	assert.deepEqual(panel.sheetItems(), ["<img>", "model-a", "model-b"], "过滤不能保存的含空格名称，其他名称按文本展示");
 	assert.equal(panel.count("IMG"), 0, "模型名里的网页代码没有被执行");
 
@@ -935,7 +969,7 @@ test("绘图任务只选择已测试且支持绘图的供应商，启用后才�
 	assert.equal(panel.value("模型供应商", "供应商"), "中转");
 	panel.choose(panel.select("模型供应商", "供应商"), "grok");
 	assert.equal(panel.hasRow("模型供应商", "绘图模型"), false);
-	assert.equal(panel.input("模型供应商", "密钥").attrs.placeholder, "已填写 xai-…ijkl");
+	assert.equal(panel.input("模型供应商", "密钥").attrs.placeholder, "已填写");
 	assert.equal(panel.value("任务分配", "对话"), "中转 · m1");
 	assert.equal(panel.hasButton("清除密钥"), false);
 

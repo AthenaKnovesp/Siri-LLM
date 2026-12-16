@@ -32,7 +32,14 @@ function run(env, file, { argument, body, url = SIRI_URL, headers = {}, method =
 }
 
 /** Quantumult X 没有模块参数，Stash 的覆写参数要自己传 $argument：不传时设置只能是设置面板存下来的 */
-const saveSettings = (env, settings) => env.store.set("SiriLLMSettings", JSON.stringify(settings));
+function saveSettings(env, { RelayKey, GrokKey, ...settings }) {
+	if (RelayKey) {
+		const source = new URL(settings.RelayURL);
+		settings.credentials = { RelayKey: { origin: source.origin, value: RelayKey } };
+	}
+	if (GrokKey) settings.credentials = { GrokKey: { origin: "https://api.x.ai:443", value: GrokKey } };
+	env.store.set("SiriLLMSettings", JSON.stringify(settings));
+}
 const relaySettings = up => ({ Provider: "relay", RelayURL: `${up.url}/v1`, RelayModel: "m", RelayKey: "k" });
 
 test("Quantumult X：请求脚本走通一次 Siri 请求，交给 $done 的是 QX 的响应形状，设置和状态都在 $prefs 里", async t => {
@@ -48,6 +55,7 @@ test("Quantumult X：请求脚本走通一次 Siri 请求，交给 $done 的是 
 	assert.equal(joinDeltas(parseFrames(out.body)).json.content, "来自 QX 的回答");
 	assert.equal(JSON.parse(qx.store.get("SiriLLM")).ok, 1);
 	assert.equal(up.requests[0].headers.authorization, "Bearer k");
+	assert.equal(qx.calls[0].opts.redirection, false);
 });
 
 test("Quantumult X：配置没填好时，提示去设置面板补（QX 没有模块参数）", async () => {

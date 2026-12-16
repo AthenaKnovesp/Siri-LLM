@@ -1,3 +1,4 @@
+import { BLOCKED, ORIGIN_ERROR, bindCredentials, credentialProvider } from "./security/credentials.mjs";
 import { parseArgument } from "./config.mjs";
 import { parseCustomName, parseIds, parseProviderId } from "./custom.mjs";
 import { Storage } from "./deps.mjs";
@@ -9,36 +10,56 @@ import { Storage } from "./deps.mjs";
  */
 const KEY = "SiriLLMSettings";
 
-/**
- * 读出面板里保存的设置。
- * @returns {Record<string, string>} 名称 → 值；没有保存过时是空对象
- */
-export function readSettings() {
-	const saved = Storage.getItem(KEY, {});
-	if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
-	return Object.fromEntries(Object.entries(saved).filter(([, value]) => typeof value === "string"));
+// 凭据和普通字段分区保存，同一次宿主写入完成。来源信息不会混入面板参数。
+function readRecord() {
+	const raw = Storage.getItem(KEY);
+	const saved = {};
+	const credentials = {};
+	if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+		for (const [name, value] of Object.entries(raw)) {
+			if (typeof value === "string" && name !== "credentials" && !credentialProvider(name)) saved[name] = value;
+		}
+		for (const [name, entry] of Object.entries(raw.credentials ?? {})) {
+			if (!credentialProvider(name) || typeof entry?.value !== "string" || typeof entry.origin !== "string") continue;
+			credentials[name] = entry;
+			saved[name] = entry.value;
+		}
+	}
+	return { saved, credentials };
 }
 
-/**
- * 当前生效的参数：模块参数，再用面板里保存的设置盖在上面。所有脚本都从这里取配置。
- * @param {Record<string,string>} [saved] 面板显示配置来源时复用同一份已保存设置
- * @returns {Record<string, string>} 交给 resolveConfig 的参数
- */
-export const loadArgs = (saved = readSettings()) => ({ ...parseArgument(globalThis.$argument), ...saved });
+export const readSettings = () => readRecord().saved;
 
-/**
- * 保存设置（调用前要先用 normalizeValues 校验）。
- * @param {{set?:Record<string,string>,remove?:string[]}} change set 里的项写入；remove 里的项删掉，删掉之后这一项重新用模块参数
- * @returns {Record<string, string>} 保存后的全部设置
- */
-export function saveSettings({ set = {}, remove = [] } = {}) {
-	const next = { ...readSettings(), ...set };
+/** 草稿、正式保存与运行时使用同一合并顺序。只有正式保存需要清理已删除的自定义项。 */
+export function settingsSnapshot({ set = {}, remove = [] } = {}, prune = false) {
+	const { saved, credentials } = readRecord();
+	const defaults = parseArgument(globalThis.$argument);
+	const next = { ...saved, ...set };
 	for (const name of remove) delete next[name];
-	pruneCustom(next);
-	if (Object.keys(next).length > 0) Storage.setItem(KEY, next);
-	else Storage.removeItem(KEY);
-	return next;
+	if (prune) pruneCustom(next);
+	const args = { ...defaults, ...next };
+	bindCredentials(args, defaults, next, credentials, set);
+	return { args, saved: next, credentials, previous: { ...defaults, ...saved } };
 }
+
+export const loadArgs = () => settingsSnapshot().args;
+
+/** 只落盘已校验的快照，避免校验后再次读取、合并配置。宿主错误可能包含写入原文。 */
+export function persistSettings({ saved, credentials, args }) {
+	if (args[BLOCKED]) throw new Error(ORIGIN_ERROR);
+	const record = {};
+	for (const [name, value] of Object.entries(saved)) {
+		if (credentialProvider(name)) (record.credentials ??= {})[name] = credentials[name];
+		else record[name] = value;
+	}
+	try {
+		const written = Object.keys(record).length ? Storage.setItem(KEY, record) : Storage.getItem(KEY) == null || Storage.removeItem(KEY);
+		if (written !== false) return saved;
+	} catch {}
+	throw new Error("设置保存失败，请检查本地存储。");
+}
+
+export const saveSettings = change => persistSettings(settingsSnapshot(change, true));
 
 /**
  * 清掉不属于任何自定义服务商的残留：编号清单 CustomIds 里已经没有的那些，它们的设置项也一起删掉（删除服务商就是改编号清单）。
@@ -68,7 +89,7 @@ export function pruneCustom(settings) {
  * @param {{keepCustom?:boolean}} [options] keepCustom 为 true 时保留自定义服务商（它们不是对模块参数的改动，没有模块参数可以退回，删掉就丢了）
  */
 export function clearSettings({ keepCustom = false } = {}) {
-	const kept = keepCustom ? Object.entries(readSettings()).filter(([name]) => name === "CustomIds" || parseCustomName(name)) : [];
-	if (kept.length > 0) Storage.setItem(KEY, Object.fromEntries(kept));
-	else Storage.removeItem(KEY);
+	const { saved, credentials } = readRecord();
+	const kept = keepCustom ? Object.entries(saved).filter(([name]) => name === "CustomIds" || parseCustomName(name)) : [];
+	persistSettings({ saved: Object.fromEntries(kept), credentials, args: {} });
 }

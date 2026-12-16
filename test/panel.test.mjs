@@ -14,7 +14,7 @@ test("renderPanel：还没有任何记录", () => {
 	const panel = renderPanel(GOOD, {});
 	assert.equal(panel.title, "Siri 大模型");
 	assert.equal(panel.style, "info");
-	assert.deepEqual(rows(panel), ["对话  Grok · grok-4.7", "密钥  xai-…ijkl", "绘图  未启用", "最近  还没收到过 Siri 请求", "测试  点刷新按钮试一下"]);
+	assert.deepEqual(rows(panel), ["对话  Grok · grok-4.7", "密钥  已填写", "绘图  未启用", "最近  还没收到过 Siri 请求", "测试  点刷新按钮试一下"]);
 });
 
 test("renderPanel：每一行都是「两个字的标签 + 两个空格 + 内容」，内容自然对齐", () => {
@@ -28,7 +28,7 @@ test("renderPanel：每一行都是「两个字的标签 + 两个空格 + 内容
 });
 
 test("renderPanel：有余额就显示，位置在密钥后面", () => {
-	assert.deepEqual(rows(renderPanel(GOOD, {}, "¥110.00")).slice(0, 4), ["对话  Grok · grok-4.7", "密钥  xai-…ijkl", "余额  ¥110.00", "绘图  未启用"]);
+	assert.deepEqual(rows(renderPanel(GOOD, {}, "¥110.00")).slice(0, 4), ["对话  Grok · grok-4.7", "密钥  已填写", "余额  ¥110.00", "绘图  未启用"]);
 });
 
 test("renderPanel：最近一次成功（对话 / 绘图）、失败，以及累计次数和颜色", () => {
