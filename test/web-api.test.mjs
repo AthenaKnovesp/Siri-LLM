@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setInput, surge } from "./surge-global.mjs";
-import { bytesToBase64 } from "../src/bytes.mjs";
-import { DEFAULT_COMPOSE_PROMPT } from "../src/compose.mjs";
-import { DEFAULT_VISION_PROMPT } from "../src/vision.mjs";
-import { TIMEOUT, defaultSystemPrompt, resolveConfig } from "../src/config.mjs";
-import { OAUTH_HOST, PANEL_PATH } from "../src/constants.mjs";
-import { isEnabled } from "../src/features.mjs";
-import { MAX_IMAGE_BYTES } from "../src/image.mjs";
-import { configId } from "../src/llm.mjs";
-import { cachedCatalog, readVerifications, saveCatalog, saveVerification } from "../src/model-cache.mjs";
-import { loadArgs, readSettings } from "../src/settings.mjs";
-import { readState } from "../src/state.mjs";
-import { ACTION_NAMES, ApiError, buildView, handleApi } from "../src/web-api.mjs";
-import { issueToken } from "../src/web-auth.mjs";
-import { run } from "../src/web.mjs";
+import { bytesToBase64 } from "../src/core/bytes.mjs";
+import { DEFAULT_COMPOSE_PROMPT } from "../src/features/compose.mjs";
+import { DEFAULT_VISION_PROMPT } from "../src/features/vision.mjs";
+import { TIMEOUT, defaultSystemPrompt, resolveConfig } from "../src/config/config.mjs";
+import { OAUTH_HOST, PANEL_PATH } from "../src/core/constants.mjs";
+import { isEnabled } from "../src/features/features.mjs";
+import { MAX_IMAGE_BYTES } from "../src/features/image.mjs";
+import { configId } from "../src/llm/index.mjs";
+import { cachedCatalog, readVerifications, saveCatalog, saveVerification } from "../src/models/model-cache.mjs";
+import { loadArgs, readSettings } from "../src/config/settings.mjs";
+import { readState } from "../src/core/state.mjs";
+import { ACTION_NAMES, ApiError, buildView, handleApi } from "../src/web/web-api.mjs";
+import { issueToken } from "../src/security/web-auth.mjs";
+import { run } from "../src/web/web.mjs";
 import { argString, fakePng, reply, startFakeProvider, startUpstream, stubHttp } from "./helpers.mjs";
 
 /** 调一次面板接口；body 是对象时先转成 JSON 文本 */

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setInput, surge } from "./surge-global.mjs";
-import { resolveConfig } from "../src/config.mjs";
-import { configId } from "../src/llm.mjs";
-import { describeEntry, describeLast, describeTest, describeTotal, renderPanel, runPanel } from "../src/panel.mjs";
+import { resolveConfig } from "../src/config/config.mjs";
+import { configId } from "../src/llm/index.mjs";
+import { describeEntry, describeLast, describeTest, describeTotal, renderPanel, runPanel } from "../src/panel/panel.mjs";
 import { argString, startFakeProvider } from "./helpers.mjs";
 
 const GOOD = resolveConfig({ GrokKey: "xai-abcdefghijkl" });

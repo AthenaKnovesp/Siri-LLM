@@ -1,8 +1,8 @@
-import { resolveConfig } from "../config.mjs";
-import { customProviderId, parseIds } from "../custom.mjs";
-import { time } from "../deps.mjs";
-import { isEnabled } from "../features.mjs";
-import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../providers.mjs";
+import { resolveConfig } from "../config/config.mjs";
+import { customProviderId, parseIds } from "../config/custom.mjs";
+import { time } from "../core/deps.mjs";
+import { isEnabled } from "../features/features.mjs";
+import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../config/providers.mjs";
 
 /** 各个操作最多等多少秒。浏览器等不到数据超过一分钟就会放弃，所以都要比 60 小 */
 export const WAIT = { test: 50, models: 15, draw: 55, balance: 8 };

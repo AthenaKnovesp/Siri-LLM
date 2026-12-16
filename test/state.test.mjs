@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { CHUNK_CHARS, KEEP_HISTORY, MAX_CHUNKS, loadImage, readState, recordPass, recordRequest, recordTest, resetStats, saveBalance, saveImage } from "../src/state.mjs";
+import { CHUNK_CHARS, KEEP_HISTORY, MAX_CHUNKS, loadImage, readState, recordPass, recordRequest, recordTest, resetStats, saveBalance, saveImage } from "../src/core/state.mjs";
 
 const ID = "a".repeat(32);
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { TOKEN_TTL, checkToken, issueToken, randomToken } from "../src/web-auth.mjs";
+import { TOKEN_TTL, checkToken, issueToken, randomToken } from "../src/security/web-auth.mjs";
 
 const T0 = new Date("2026-11-05T08:00:00").getTime();
 const stored = () => JSON.parse(surge.store.get("SiriLLMPanelToken"));

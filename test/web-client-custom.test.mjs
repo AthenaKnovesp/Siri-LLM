@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { bytesToBase64 } from "../src/bytes.mjs";
-import { FORMATS, TEMPLATES } from "../src/custom.mjs";
-import { PROVIDERS } from "../src/providers.mjs";
-import { readSettings, saveSettings } from "../src/settings.mjs";
+import { bytesToBase64 } from "../src/core/bytes.mjs";
+import { FORMATS, TEMPLATES } from "../src/config/custom.mjs";
+import { PROVIDERS } from "../src/config/providers.mjs";
+import { readSettings, saveSettings } from "../src/config/settings.mjs";
 import { fakePng, startFakeProvider, stubHttp } from "./helpers.mjs";
 import { openPanel } from "./panel-harness.mjs";
 

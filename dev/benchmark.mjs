@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { surge } from "../test/surge-global.mjs";
-import { resolveConfig } from "../src/config.mjs";
-import { configId, parseResponse } from "../src/llm.mjs";
-import { saveCatalog } from "../src/model-cache.mjs";
-import * as sessions from "../src/session.mjs";
-import { saveSettings } from "../src/settings.mjs";
-import { recordTest } from "../src/state.mjs";
-import { buildView } from "../src/web-api.mjs";
+import { resolveConfig } from "../src/config/config.mjs";
+import { configId, parseResponse } from "../src/llm/index.mjs";
+import { saveCatalog } from "../src/models/model-cache.mjs";
+import * as sessions from "../src/siri/session.mjs";
+import { saveSettings } from "../src/config/settings.mjs";
+import { recordTest } from "../src/core/state.mjs";
+import { buildView } from "../src/web/web-api.mjs";
 
 // 离线运行，使用与单元测试相同的内存存储。旧版本没有会话归属参数。
 const scope = sessions.conversationScope ? "bench" : undefined;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SIRI_MODEL_ID, buildComposeBody, buildSiriBody, cleanSpeech, createSiriResponse, detectRequest, parseSiriRequest } from "../src/siri.mjs";
+import { SIRI_MODEL_ID, buildComposeBody, buildSiriBody, cleanSpeech, createSiriResponse, detectRequest, parseSiriRequest } from "../src/siri/siri.mjs";
 import { composeBody, joinDeltas, parseFrames, siriBody } from "./helpers.mjs";
 
 /** 真实的 Siri 对话请求里和「种类」有关的部分（来自抓包） */

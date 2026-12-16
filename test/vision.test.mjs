@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SIRI_MODEL_ID, SIRI_VISION_MODEL_ID, buildSiriBody } from "../src/siri.mjs";
-import { DEFAULT_VISION_PROMPT, noVisionText, visionSummary } from "../src/vision.mjs";
+import { SIRI_MODEL_ID, SIRI_VISION_MODEL_ID, buildSiriBody } from "../src/siri/siri.mjs";
+import { DEFAULT_VISION_PROMPT, noVisionText, visionSummary } from "../src/features/vision.mjs";
 import { joinDeltas, parseFrames } from "./helpers.mjs";
 
 test("内置视觉智能提示词：先说图里是什么、读出文字并翻译、简洁不套话不用 emoji、看不清如实说", () => {

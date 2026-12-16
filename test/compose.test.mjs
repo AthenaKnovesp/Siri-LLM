@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BLANK_REFINEMENTS, DEFAULT_COMPOSE_PROMPT, DEFAULT_REFINEMENTS, composeSystem, splitCompose } from "../src/compose.mjs";
+import { BLANK_REFINEMENTS, DEFAULT_COMPOSE_PROMPT, DEFAULT_REFINEMENTS, composeSystem, splitCompose } from "../src/features/compose.mjs";
 
 test("composeSystem：提示词在前，输出格式的要求一定附在后面（自定义的提示词也一样）", () => {
 	for (const persona of [DEFAULT_COMPOSE_PROMPT, "你是一个爱用比喻的写作助手。"]) {

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ARGUMENTS } from "../src/arguments.mjs";
-import { parseArgument, resolveConfig } from "../src/config.mjs";
-import { renderStash } from "../src/module.mjs";
+import { ARGUMENTS } from "../src/build/arguments.mjs";
+import { parseArgument, resolveConfig } from "../src/config/config.mjs";
+import { renderStash } from "../src/build/module.mjs";
 import { parseYaml } from "./yaml-subset.mjs";
 
 /**

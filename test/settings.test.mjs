@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setInput, surge } from "./surge-global.mjs";
-import { run as account } from "../src/account.mjs";
-import { run as request } from "../src/main.mjs";
-import { runPanel } from "../src/panel.mjs";
-import { clearSettings, loadArgs, readSettings, saveSettings } from "../src/settings.mjs";
+import { run as account } from "../src/panel/account.mjs";
+import { run as request } from "../src/siri/main.mjs";
+import { runPanel } from "../src/panel/panel.mjs";
+import { clearSettings, loadArgs, readSettings, saveSettings } from "../src/config/settings.mjs";
 import { argString, joinDeltas, parseFrames, reply, siriBody, startUpstream } from "./helpers.mjs";
 
 const KEY = "SiriLLMSettings";

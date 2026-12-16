@@ -1,10 +1,10 @@
-import { fetch, wait } from "../deps.mjs";
-import { headerOf } from "../headers.mjs";
-import { log } from "../log.mjs";
-import { saveVerification } from "../model-cache.mjs";
-import { modeConflict } from "../mode-view.mjs";
-import { describeNow } from "../now.mjs";
-import { echoesCredentials, requestSecrets } from "../redact.mjs";
+import { fetch, wait } from "../core/deps.mjs";
+import { headerOf } from "../core/headers.mjs";
+import { log } from "../core/log.mjs";
+import { saveVerification } from "../models/model-cache.mjs";
+import { modeConflict } from "../models/mode-view.mjs";
+import { describeNow } from "../core/now.mjs";
+import { echoesCredentials, requestSecrets } from "../security/redact.mjs";
 import { UpstreamError, errorDetails, failureText, modeRejected, notJsonError } from "./errors.mjs";
 import { buildRequest } from "./request.mjs";
 import { extractReply, readReport, stripThinking } from "./response.mjs";
@@ -104,7 +104,7 @@ export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeou
 		for (const part of message.parts) if (part.type === "text") secrets.push(part.text);
 	}
 	try {
-		// 每次请求都在系统提示词最后附上手机上的当前时间（见 src/now.mjs）
+		// 每次请求都在系统提示词最后附上手机上的当前时间（见 src/core/now.mjs）
 		const pending = {};
 		const request = buildRequest(cfg, `${system}\n\n${describeNow(now)}`, messages, { maxTokens, tools, metrics: pending });
 		const mode = pending.mode;

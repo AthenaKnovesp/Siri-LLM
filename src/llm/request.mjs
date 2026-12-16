@@ -1,7 +1,7 @@
-import { USER_AGENT } from "../constants.mjs";
-import { digest } from "../digest.mjs";
-import { applyModes, describeMode } from "../modes.mjs";
-import { DEFAULT_AZURE_VERSION } from "../urls.mjs";
+import { USER_AGENT } from "../core/constants.mjs";
+import { digest } from "../security/digest.mjs";
+import { applyModes, describeMode } from "../models/modes.mjs";
+import { DEFAULT_AZURE_VERSION } from "../config/urls.mjs";
 
 export const ANTHROPIC_VERSION = "2023-06-01";
 /** Claude 必须带 max_tokens；用户没填时用这个值。Sonnet 5.5 默认会先思考，思考也占这份额度，太小会把回答挤没 */

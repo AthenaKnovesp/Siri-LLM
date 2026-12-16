@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setInput, surge } from "./surge-global.mjs";
 import { reply, startUpstream, stubHttp } from "./helpers.mjs";
-import { callModel } from "../src/llm.mjs";
-import { resolveConfig } from "../src/config.mjs";
-import { buildView, handleApi } from "../src/web-api.mjs";
-import { modeView } from "../src/mode-view.mjs";
-import { buildModelsRequest, getCatalog, parseModels } from "../src/models.mjs";
-import { cachedCatalog, clearModelCache, readVerifications, saveCatalog, saveVerification } from "../src/model-cache.mjs";
+import { callModel } from "../src/llm/index.mjs";
+import { resolveConfig } from "../src/config/config.mjs";
+import { buildView, handleApi } from "../src/web/web-api.mjs";
+import { modeView } from "../src/models/mode-view.mjs";
+import { buildModelsRequest, getCatalog, parseModels } from "../src/models/models.mjs";
+import { cachedCatalog, clearModelCache, readVerifications, saveCatalog, saveVerification } from "../src/models/model-cache.mjs";
 
 const source = { provider: "relay", format: "openai", model: "alpha", key: "test-key", headers: { "X-Tenant": "tenant-token" } };
 const mode = { effort: "low", speed: "fast", tools: false, accepted: true };

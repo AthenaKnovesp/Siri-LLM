@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { resolveConfig, resolveImageConfig } from "../src/config.mjs";
-import { loadArgs, readSettings } from "../src/settings.mjs";
-import { handleApi } from "../src/web-api.mjs";
+import { resolveConfig, resolveImageConfig } from "../src/config/config.mjs";
+import { loadArgs, readSettings } from "../src/config/settings.mjs";
+import { handleApi } from "../src/web/web-api.mjs";
 import { argString, stubHttp } from "./helpers.mjs";
 
 const api = (action, body) => handleApi(action, JSON.stringify(body));

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describeNow, lunarDayName } from "../src/now.mjs";
+import { describeNow, lunarDayName } from "../src/core/now.mjs";
 
 /** 这台机器的 Node 带不带中国农历（带完整 ICU 才有）。没有的话，依赖农历结果的测试会被跳过 */
 const HAS_LUNAR = new Intl.DateTimeFormat("zh-CN-u-ca-chinese").resolvedOptions().calendar === "chinese";

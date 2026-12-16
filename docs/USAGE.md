@@ -367,7 +367,7 @@ iOS 的写作工具里的「撰写」也用千问。它和 Siri 发到同一个�
 
 ## 输出风格
 
-模块名、参数说明、面板、Siri 里显示的提示、日志都不使用 emoji。util 自带的 `Console.info / warn / error` 和 `done` 会自动加 emoji 前缀，所以脚本统一走 `src/log.mjs`：日志用 `[INFO]` 这样的纯文字，结束时也不会打印 util 的「执行结束」两行。
+模块名、参数说明、面板、Siri 里显示的提示、日志都不使用 emoji。util 自带的 `Console.info / warn / error` 和 `done` 会自动加 emoji 前缀，所以脚本统一走 `src/core/log.mjs`：日志用 `[INFO]` 这样的纯文字，结束时也不会打印 util 的「执行结束」两行。
 
 内置系统提示词还会要求模型回答时不要用 emoji。想要不同的风格，用 `SystemPrompt` 覆盖。
 

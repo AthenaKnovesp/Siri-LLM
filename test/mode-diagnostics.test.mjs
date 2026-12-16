@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
 import { stubHttp } from "./helpers.mjs";
-import { testCapability } from "../src/capability.mjs";
-import { resolveConfig } from "../src/config.mjs";
-import { UpstreamError, callModel, parseResponse, toolsRejected } from "../src/llm.mjs";
-import { readVerifications } from "../src/model-cache.mjs";
-import { testModel } from "../src/test-model.mjs";
+import { testCapability } from "../src/models/capability.mjs";
+import { resolveConfig } from "../src/config/config.mjs";
+import { UpstreamError, callModel, parseResponse, toolsRejected } from "../src/llm/index.mjs";
+import { readVerifications } from "../src/models/model-cache.mjs";
+import { testModel } from "../src/models/test-model.mjs";
 
 const answer = { choices: [{ message: { content: "pong" } }] };
 const draw = { type: "function_call", name: "generate_image", arguments: '{"prompt":"画一只鸟"}' };

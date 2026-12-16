@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { surge } from "./surge-global.mjs";
-import { ApiError, handleApi } from "../src/web-api.mjs";
-import { client } from "../src/web-client.mjs";
+import { ApiError, handleApi } from "../src/web/web-api.mjs";
+import { client } from "../src/web/web-client.mjs";
 import { argString } from "./helpers.mjs";
 import { createDocument, runClient } from "./fake-dom.mjs";
 

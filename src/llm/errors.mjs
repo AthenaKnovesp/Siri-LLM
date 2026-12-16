@@ -1,4 +1,4 @@
-import { safeError } from "../redact.mjs";
+import { safeError } from "../security/redact.mjs";
 
 /** 模型服务返回的错误。message 是可以直接给用户看的中文，status 是 HTTP 状态码（网络层面的失败没有） */
 export class UpstreamError extends Error {

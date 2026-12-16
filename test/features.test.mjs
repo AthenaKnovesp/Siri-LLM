@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FEATURES, FEATURE_NAMES, describeFeatures, identifyFeature, isEnabled } from "../src/features.mjs";
-import { headerOf } from "../src/headers.mjs";
+import { FEATURES, FEATURE_NAMES, describeFeatures, identifyFeature, isEnabled } from "../src/features/features.mjs";
+import { headerOf } from "../src/core/headers.mjs";
 
 /** 三种功能真实的 User-Agent（来自抓包） */
 const SIRI = "Siri (iPhone - Version 27.3.0)";

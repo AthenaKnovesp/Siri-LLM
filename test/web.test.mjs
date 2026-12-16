@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { surge } from "./surge-global.mjs";
-import { ENTRY_PATH, OAUTH_HOST, PANEL_PATH, PATTERNS } from "../src/constants.mjs";
-import { readSettings } from "../src/settings.mjs";
-import { route, run } from "../src/web.mjs";
-import { TOKEN_TTL } from "../src/web-auth.mjs";
+import { ENTRY_PATH, OAUTH_HOST, PANEL_PATH, PATTERNS } from "../src/core/constants.mjs";
+import { readSettings } from "../src/config/settings.mjs";
+import { route, run } from "../src/web/web.mjs";
+import { TOKEN_TTL } from "../src/security/web-auth.mjs";
 import { argString, startFakeProvider } from "./helpers.mjs";
 
 const ORIGIN = `https://${OAUTH_HOST}`;

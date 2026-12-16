@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { latestModels } from "../src/model-family.mjs";
+import { latestModels } from "../src/models/model-family.mjs";
 
 test("每系最新：版本逐段按数值比较，保留系列首次出现的位置和原名", () => {
 	const ids = ["GPT-5.9", "o1", "claude-3-5-sonnet", "glm-4.4v", "gpt-4o", "deepseek-v3", "o4-mini", "o3", "glm-4.5v", "gpt-5.10", "deepseek-v3.1", "claude-sonnet-4-5"];

@@ -1,5 +1,5 @@
-import { DEFAULT_ACCOUNT_TEXT } from "../config.mjs";
-import { DEFAULT_PROVIDER, PROVIDERS } from "../providers.mjs";
+import { DEFAULT_ACCOUNT_TEXT } from "./config.mjs";
+import { DEFAULT_PROVIDER, PROVIDERS } from "./providers.mjs";
 
 // 顺序同时决定四个平台的参数排列。面板只需默认值，参数说明由构建脚本补齐。
 export const ARGUMENT_DEFAULTS = {

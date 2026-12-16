@@ -1,25 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setInput, surge } from "./surge-global.mjs";
-import { run as account } from "../src/account.mjs";
-import { ARGUMENTS } from "../src/arguments.mjs";
-import { bytesToBase64 } from "../src/bytes.mjs";
-import { DEFAULT_COMPOSE_PROMPT, DEFAULT_REFINEMENTS, composeSystem } from "../src/compose.mjs";
-import { defaultSystemPrompt, resolveConfig } from "../src/config.mjs";
-import { run as request } from "../src/main.mjs";
-import { renderModule } from "../src/module.mjs";
-import { renderPanel, runPanel } from "../src/panel.mjs";
-import { run as serveImage } from "../src/serve-image.mjs";
-import { run as web } from "../src/web.mjs";
-import { buildView } from "../src/web-api.mjs";
-import { client } from "../src/web-client.mjs";
-import { renderNoticePage, renderPanelPage } from "../src/web-page.mjs";
-import { STYLE } from "../src/web-style.mjs";
+import { run as account } from "../src/panel/account.mjs";
+import { ARGUMENTS } from "../src/build/arguments.mjs";
+import { bytesToBase64 } from "../src/core/bytes.mjs";
+import { DEFAULT_COMPOSE_PROMPT, DEFAULT_REFINEMENTS, composeSystem } from "../src/features/compose.mjs";
+import { defaultSystemPrompt, resolveConfig } from "../src/config/config.mjs";
+import { run as request } from "../src/siri/main.mjs";
+import { renderModule } from "../src/build/module.mjs";
+import { renderPanel, runPanel } from "../src/panel/panel.mjs";
+import { run as serveImage } from "../src/features/serve-image.mjs";
+import { run as web } from "../src/web/web.mjs";
+import { buildView } from "../src/web/web-api.mjs";
+import { client } from "../src/web/web-client.mjs";
+import { renderNoticePage, renderPanelPage } from "../src/web/web-page.mjs";
+import { STYLE } from "../src/web/web-style.mjs";
 import { argString, composeBody, fakePng, joinDeltas, parseFrames, siriBody, startFakeProvider } from "./helpers.mjs";
 
 /**
  * 「脚本输出要干净」的保证：模块文字、面板、Siri 里显示的回答、日志里都不能出现 emoji。
- * （util 自带的 Console.info / warn / error 和 done 会加 emoji，所以脚本绕开了它们，见 src/log.mjs。）
+ * （util 自带的 Console.info / warn / error 和 done 会加 emoji，所以脚本绕开了它们，见 src/core/log.mjs。）
  */
 const EMOJI = new RegExp(`\\p{Extended_Pictographic}|${String.fromCharCode(0xfe0f)}`, "u");
 const noEmoji = (text, where) => assert.ok(!EMOJI.test(text), `${where} 里有 emoji：${[...text].filter(c => EMOJI.test(c)).join("")}`);
@@ -180,6 +180,6 @@ test("Siri 里显示的各种回答（成功、配置错误、请求失败、画
 });
 
 test("「当前时间」那一行没有 emoji", async () => {
-	const { describeNow } = await import("../src/now.mjs");
+	const { describeNow } = await import("../src/core/now.mjs");
 	noEmoji(describeNow(new Date(2026, 10, 5, 8, 22)), "当前时间");
 });

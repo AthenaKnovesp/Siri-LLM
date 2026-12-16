@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
-import { PROVIDERS } from "./src/providers.mjs";
+import { PROVIDERS } from "./src/config/providers.mjs";
 import { createSurge } from "./test/surge-env.mjs";
 
 /**

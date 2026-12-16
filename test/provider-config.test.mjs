@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { resolveConfig, resolveImageConfig } from "../src/config.mjs";
-import { buildRequest } from "../src/llm.mjs";
-import { PROVIDERS } from "../src/providers.mjs";
-import { conversationScope } from "../src/scope.mjs";
-import { readSettings, saveSettings } from "../src/settings.mjs";
+import { resolveConfig, resolveImageConfig } from "../src/config/config.mjs";
+import { buildRequest } from "../src/llm/index.mjs";
+import { PROVIDERS } from "../src/config/providers.mjs";
+import { conversationScope } from "../src/siri/scope.mjs";
+import { readSettings, saveSettings } from "../src/config/settings.mjs";
 
 const body = cfg => JSON.parse(buildRequest(cfg, "system", []).body);
 

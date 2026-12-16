@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ARGUMENTS } from "../src/arguments.mjs";
-import { TIMEOUT } from "../src/config.mjs";
-import { TEMPLATES } from "../src/custom.mjs";
-import { PROVIDERS } from "../src/providers.mjs";
-import { SETTING_NAMES, normalizeValues } from "../src/settings-rules.mjs";
+import { ARGUMENTS } from "../src/build/arguments.mjs";
+import { TIMEOUT } from "../src/config/config.mjs";
+import { TEMPLATES } from "../src/config/custom.mjs";
+import { PROVIDERS } from "../src/config/providers.mjs";
+import { SETTING_NAMES, normalizeValues } from "../src/config/settings-rules.mjs";
 
 /** 校验单独一项，返回 { value } 或 { error } */
 function check(name, raw) {

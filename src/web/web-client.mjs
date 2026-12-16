@@ -1,0 +1,1388 @@
+/**
+ * 设置面板的网页端程序。它在手机的浏览器里运行，不在 Surge 里运行。
+ *
+ * 页面把这个函数的源码（toString）原样放进 <script>，所以它必须自给自足：
+ * 不能引用本文件以外的任何变量、函数或模块，源码里也不能出现 </script 和 <!--。
+ * 界面一律用 textContent / 文本节点生成（见 h），不用 innerHTML：
+ * 服务商返回的模型名、错误说明、模型的回答都是外面来的文字，不能当成网页代码。
+ *
+ * 手机上底部是标签栏，宽屏上左边是侧栏。四个页面为概览、模型、提示词、设置。
+ * 只画当前这个页面的卡片；换页面不会丢失已经填的内容（它们都在 draft 里）。
+ * 数据流：打开页面 → api("state") 取回当前设置 → 用户的修改先存进 draft（草稿）→
+ * 「测试」「选择模型」把草稿一起交给 Surge 试用 → 点「保存」才真正写入。
+ *
+ * @param {{token:string,app?:string}} boot 页面启动时由服务端传入的信息（访问令牌；运行在哪个代理工具里，没传就当 Surge）
+ */
+export function client(boot) {
+	"use strict";
+
+	const SEP = " · ";
+	const SVG_NS = "http://www.w3.org/2000/svg";
+	const app = document.getElementById("app");
+	const layer = document.getElementById("layer");
+	const tool = boot.app || "Surge";
+	const source = {
+		Surge: { name: "模块参数", reset: "改用 Surge 模块参数里填的值" },
+		Loon: { name: "插件参数", reset: "改用 Loon 插件参数里填的值" },
+		Stash: { name: "覆写参数", reset: "改用 Stash 覆写参数里填的值" },
+	}[tool] || { name: "默认值", reset: "恢复成默认值" };
+
+	let view = null;
+	/** 改过但还没保存的项：名称 → 文字。密钥项为空字符串表示「要清除」 */
+	let draft = {};
+	let saving = false;
+	let revision = 0;
+	let editingId = "";
+	let tested = [];
+	let modeInfo = null;
+	let modeRequest = null;
+	let catalogBusy = false;
+	let statusRevision = 0;
+	let toastTimer = 0;
+	const ui = { page: "overview", open: { tasks: true }, promptMode: {}, testResult: null, testBusy: false, checks: {}, checking: "", balanceBusy: false, sheet: null };
+
+	const LIVE = new Set(["value", "disabled", "selected"]);
+
+	/** 字符串只作为文本节点插入。LIVE 中的属性直接写到 DOM 对象。 */
+	const h = (tag, props, ...kids) => {
+		const node = document.createElement(tag);
+		if (tag === "button") node.setAttribute("type", "button");
+		for (const [name, value] of Object.entries(props || {})) {
+			if (value === undefined || value === null || value === false) continue;
+			if (name === "class") node.className = value;
+			else if (name.startsWith("on")) node.addEventListener(name.slice(2), value);
+			else if (LIVE.has(name)) node[name] = value;
+			else node.setAttribute(name, value === true ? "" : String(value));
+		}
+		node.append(...kids.flat(Infinity).filter(kid => kid !== undefined && kid !== null && kid !== false));
+		return node;
+	};
+
+	/** CSP 不允许内联样式。 */
+	const svg = (tag, attrs, ...kids) => {
+		const node = document.createElementNS(SVG_NS, tag);
+		for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, String(value));
+		node.append(...kids);
+		return node;
+	};
+
+	const icon = (name, size = 20) =>
+		svg("svg", { width: size, height: size, "aria-hidden": "true", class: "ic" }, svg("use", { href: "#ic-" + name }));
+
+	const meter = (percent, tone) =>
+		svg("svg", { width: "100%", height: 6, class: "meter", role: "img", "aria-label": "成功率 " + percent + "%" }, svg("rect", { class: "track", width: "100%", height: 6, rx: 3 }), svg("rect", { class: "fill " + tone, width: percent + "%", height: 6, rx: 3 }));
+
+	/** 调用本地接口，失败时返回 { ok: false, error }。 */
+	const api = async (action, body) => {
+		try {
+			const response = await fetch("api/" + action, {
+				method: "POST",
+				credentials: "omit",
+				cache: "no-store",
+				headers: { "Content-Type": "application/json", "X-Siri-Token": boot.token },
+				body: JSON.stringify(body || {}),
+			});
+			const data = await response.json().catch(() => ({ ok: false, error: "返回的内容看不懂。" }));
+			if (response.status === 401) {
+				expire();
+				return { ok: false, error: data.error || "链接已过期。" };
+			}
+			return data;
+		} catch {
+			return { ok: false, error: "连不上 " + tool + "。请确认 " + tool + " 正在运行。" };
+		}
+	};
+
+	// ---------- 数据 ----------
+
+	const saved = name => view.values[name] ?? "";
+	const changes = () => Object.keys(draft).length;
+	const val = name => (Object.hasOwn(draft, name) ? draft[name] : saved(name));
+	const isSecret = name => Object.hasOwn(view.secrets, name) || (name.startsWith("Custom_") && name.endsWith("_Key"));
+	// 自定义字段命名见 src/config/custom.mjs。
+	const fieldName = (id, field) => "Custom_" + id + "_" + field;
+	const idsOf = read => read("CustomIds").split(",").filter(Boolean);
+	const formatInfo = id => view.formats.find(item => item.id === id) || view.formats[0];
+	const customItem = (id, read) => {
+		const arg = "Custom_" + id + "_";
+		const builtin = read(arg + "Builtin");
+		const preset = view.providers.find(item => item.id === builtin);
+		const format = read(arg + "Format") || (builtin === "openai" ? "responses" : preset?.format || "openai");
+		const image = preset ? preset.image : ["openai", "responses"].includes(format) ? { model: "" } : null;
+		const brand = preset?.label || view.templates.find(t => t.id === read(arg + "Template"))?.name || formatInfo(format).label;
+		return { id: "custom:" + id, cid: id, custom: true, builtin, brand, label: read(arg + "Name").trim() || brand, arg, model: preset?.model || "", format, image };
+	};
+	const providers = read => [
+		...view.providers.map(item => ({ ...item, brand: item.label, label: read(item.arg + "Name").trim() || item.label, format: read(item.arg + "Format") || item.format })),
+		...idsOf(read).map(id => customItem(id, read)),
+	];
+	const missingItem = raw => ({ id: raw, label: "已删除的服务商", arg: "Missing_", model: "", missing: true, image: null });
+	const pickProvider = (read, name) => providers(read).find(item => item.id === read(name)) || (read(name).startsWith("custom:") ? missingItem(read(name)) : null);
+	const provider = () => pickProvider(val, "Provider") || view.providers[0];
+	const editor = () => providers(val).find(item => item.id === editingId) || provider();
+	const keyName = item => item.arg + "Key";
+	const modelName = item => item.arg + "Model";
+	const keyOptional = item => item.relay || (item.custom && !item.builtin);
+	const seconds = ms => (ms / 1000).toFixed(1) + " 秒";
+	const featureOn = id => val(featureById(id).arg) !== "0";
+	const featureById = id => view.features.find(item => item.id === id);
+	const featureName = id => featureById(id)?.name || id;
+
+	// 输入时清掉旧预览，结束后再读取本地缓存。
+	const shared = ["Timeout", "MaxTokens", "Policy"];
+	const affectsModes = name => shared.includes(name) || /(?:Provider|Model|Format|Profile|URL|Headers|UserAgent|Key|Body|TokensField|Effort|Speed)$/.test(name);
+	const previewOnChange = name => affectsModes(name) ? () => loadModes() : null;
+
+	/** 改回原值就取消修改。密钥留空表示不动，null 表示清除。 */
+	const edit = (name, value) => {
+		// 修改当前绘图配置时同时清掉旧版覆盖，留空才能恢复预设。
+		if (name.endsWith("ImageModel") && val("ImageModel") && name === pickProvider(val, "ImageProvider")?.arg + "ImageModel") draft.ImageModel = "";
+		if (isSecret(name) ? value === "" : value === saved(name)) delete draft[name];
+		else draft[name] = value ?? "";
+		revision++;
+		const rename = !!ui.before && /Model$|Effort$|Speed$/.test(name);
+		let updateTasks = rename || Object.keys(ui.checks).length > 0;
+		if (rename) renderOne("name");
+		if (affectsModes(name)) {
+			if (shared.includes(name)) tested = [];
+			else if (tested.includes(editingId) && name.startsWith(editor().arg) && !name.endsWith("ImageModel")) {
+				tested = tested.filter(id => id !== editingId);
+				updateTasks = true;
+				renderOne("test");
+			}
+			modeRequest = null;
+			modeInfo = null;
+			renderOne("modes");
+		}
+		if (updateTasks) {
+			ui.checks = {};
+			renderOne("tasks");
+		}
+		if (ui.testResult) {
+			ui.testResult = null;
+			renderOne("test");
+		}
+		syncBar();
+	};
+
+	// ---------- 通用小部件 ----------
+
+	const div = (cls, ...kids) => h("div", { class: cls }, ...kids);
+	const paragraph = (cls, text) => h("p", { class: cls }, text);
+	const label = text => h("span", { class: "label" }, text);
+	const grow = (...kids) => div("grow", ...kids);
+	const foot = text => paragraph("foot", text);
+	const row = (...kids) => div("row", ...kids);
+	const list = rows => div("list", rows.filter(Boolean));
+	const staticRow = (title, value, tone) => row(label(title), h("span", { class: "value " + (tone || "") }, value));
+	const wait = text => div("row wait", h("span", { class: "spin" }), text);
+	const badge = (text, tone) => h("span", { class: "badge " + (tone || "") }, text);
+	const chip = (name, tone) => h("span", { class: "chip " + (tone || "") }, icon(name, 20));
+	const linkButton = (text, onclick) => h("button", { class: "link", onclick }, text);
+
+	const button = ({ text, onclick, primary, danger, disabled, busy, glyph }) =>
+		h("button", {
+			class: "btn" + (primary ? " primary" : "") + (danger ? " danger" : ""),
+			disabled: Boolean(disabled || busy), onclick,
+		}, busy ? h("span", { class: "spin" }) : glyph ? icon(glyph, 16) : null, text);
+
+	const actionRow = (...buttons) => div("row actions", ...buttons);
+
+	const card = ({ title, hint, action }, ...body) => h("section", { class: "card" }, title ? div("card-head", grow(h("h2", {}, title), hint ? paragraph("hint", hint) : null), action || null) : null, ...body);
+
+	const textRow = ({ title, name, value = val(name), placeholder, numeric, after, onedit, disabled }) => {
+		const input = h("input", {
+			type: isSecret(name) ? "password" : "text",
+			disabled,
+			value,
+			placeholder,
+			autocomplete: "off",
+			autocapitalize: "off",
+			autocorrect: "off",
+			spellcheck: "false",
+			inputmode: numeric ? "numeric" : null,
+			enterkeyhint: "done",
+			onchange: previewOnChange(name),
+			oninput: () => {
+				if (disabled) return;
+				edit(name, input.value);
+				onedit?.(input.value);
+			},
+		});
+		return row(h("span", { class: "label", onclick: () => input.focus() }, title), input, after);
+	};
+
+	const choicesOf = labels => Object.entries(labels).map(([value, label]) => ({ value, label }));
+
+	const selectRow = ({ title, name, options, fallback, intercept, current, display, inline }) => {
+		const original = current ?? (val(name) || fallback || "");
+		// 旧任务可保留原绑定的显示名，但下拉选项只提供已验证配置。
+		const choices = display || options.some(option => option.value === original) ? options : [...options, { value: original, label: original }];
+		const caption = value => choices.find(option => option.value === value).label;
+		const shown = h("span", { class: "value" }, display || caption(original));
+		const select = h(
+			"select",
+			{
+				"aria-label": title, disabled: !choices.length,
+				onchange: () => {
+					// 操作项不改变当前选择。
+					if (intercept?.(select.value)) {
+						select.value = original;
+						return;
+					}
+					shown.textContent = caption(select.value);
+					edit(name, select.value);
+					if (affectsModes(name)) loadModes();
+				},
+			},
+			choices.map(option => h("option", { value: option.value, selected: option.value === original, disabled: option.disabled }, option.label)),
+		);
+		if (display) select.value = original;
+		return h("label", { class: "row chevron" }, !inline && label(title), shown, select);
+	};
+
+	const segmented = (options, current, onpick) =>
+		h(
+			"div",
+			{ class: "segmented", role: "group" },
+			options.map(option => h("button", { value: option.value, "aria-pressed": String(option.value === current), onclick: () => onpick(option.value) }, option.label)),
+		);
+
+	const areaRow = ({ value, readonly, rows, oninput }) =>
+		div("row block", h("textarea", { value, rows, readonly, spellcheck: "false", autocapitalize: "off", autocorrect: "off", oninput }));
+
+	const viewImage = result => h("button", {
+		class: "link view-image", "aria-label": "查看图片", title: "查看图片", "aria-haspopup": "dialog",
+		onclick: event => {
+			const body = openSheet("绘图预览", event.currentTarget);
+			body.append(h("img", { class: "preview-image", src: "data:" + result.mime + ";base64," + result.b64, alt: "测试画出的图片" }));
+		},
+	}, icon("eye", 20));
+
+	const resultRow = ({ ok, meta, body, action, details }) => {
+		const title = h("span", { class: "meta" }, meta);
+		const heading = action ? div("result-head", title, action) : title;
+		return div("row block result " + (ok ? "good" : "bad"),
+			details ? h("details", {}, h("summary", {}, heading, h("span", {}, "详情"), icon("chevron", 16)), details) : heading,
+			body && div("reply", body));
+	};
+
+	const ask = (title, message, options) =>
+		new Promise(resolve => {
+			const { confirm, danger } = { confirm: "确定", danger: false, ...options };
+			const finish = answer => {
+				mask.remove();
+				resolve(answer);
+			};
+			const mask = h(
+				"div",
+				{
+					class: "mask center",
+					onclick: event => {
+						if (event.target === mask) finish(false);
+					},
+				},
+				h("div", { class: "dialog", role: "alertdialog", "aria-label": title }, h("h3", {}, title), h("p", {}, message), div("actions", button({ text: "取消", onclick: () => finish(false) }), button({ text: confirm, primary: !danger, danger, onclick: () => finish(true) }))),
+			);
+			layer.append(mask);
+		});
+
+	// ---------- 概览页 ----------
+
+	const FEATURE_ICON = { chat: "message", compose: "pen", vision: "eye", account: "user" };
+
+	const modeLabel = value => value === "xhigh" ? "XHigh" : value ? value[0].toUpperCase() + value.slice(1) : "默认";
+	const apiLabel = format => ({ openai: "Chat Completions", responses: "Responses", anthropic: "Claude Messages", azure: "Azure OpenAI" })[format];
+
+	/** 仅比较上游明确回报的档位。 */
+	const modeDiagnostics = (m, image = false) => {
+		if (!m) return "";
+		const detail = [m.calls ? "调用 " + m.calls + " 次" : "未发送模型请求"];
+		for (const [key, title] of [["modelMs", "模型"], ["imageMs", "绘图"], ["downloadMs", "下载"], ["localMs", "本地"]]) {
+			if (Number.isFinite(m[key])) detail.push(title + " " + m[key] + " ms");
+		}
+		const mode = m.mode;
+		if (!mode || !m.calls) return detail.join(SEP);
+		const compare = (label, selected, sent, actual) => {
+			const parts = [label + "　面板 " + modeLabel(selected), "发送 " + (sent ? modeLabel(sent) : "未指定"), "上游 " + (actual ? modeLabel(actual) : "未确认")];
+			if (sent && actual && sent !== actual) {
+				const tiers = ["standard", "fast", "ultrafast"];
+				parts.push(label === "速度" && tiers.indexOf(actual) < tiers.indexOf(sent) ? "上游降档" : "档位不一致");
+			}
+			return parts.join(SEP);
+		};
+		return [
+			detail.join(SEP),
+			[image ? "绘图前的对话模型" : "", apiLabel(mode.format), mode.accepted === true ? "请求已接受" : mode.accepted === false ? "参数被拒绝" : "", "思考 Token " + (mode.reasoningTokens ?? "未知")].filter(Boolean).join(SEP),
+			compare("思考", mode.selectedEffort, mode.effort, mode.reportedEffort),
+			compare("速度", mode.selectedSpeed, mode.speed, mode.reportedSpeed),
+		].join("\n");
+	};
+
+	const testResultRow = result => {
+		const title = result.ok ? (result.draft ? "测试通过，保存后生效" : "测试通过") : (result.draft ? "草稿测试失败" : "失败");
+		const meta = result.ms === undefined ? title : title + SEP + seconds(result.ms);
+		const model = [result.label, result.model].filter(Boolean).join(SEP);
+		const details = (model || result.metrics || result.reply) && [
+			model && paragraph("hint", model),
+			result.ok && result.reply && div("reply", result.reply),
+			result.metrics && paragraph("hint", modeDiagnostics(result.metrics)),
+		];
+		return resultRow({ ok: result.ok, meta, body: result.error, details });
+	};
+
+	const brandChip = p => chip(p.builtin || (p.custom ? "relay" : p.id));
+	const taskId = prefix => prefix === "Image" ? "draw" : prefix.toLowerCase() || "chat";
+	const TASKS = { "": "对话", Image: "绘图", Compose: "写作", Vision: "识图" };
+	// 绘图单独选模型，接管开关与对话共用。
+	const taskEnabled = prefix => featureOn(prefix === "Image" ? "chat" : taskId(prefix));
+	const testTasks = () => Object.keys(TASKS).filter(t => taskEnabled(t) && (t !== "Image" || val("ImageProvider")));
+	const taskChecks = prefix => prefix ? [taskId(prefix)] : ["tools", "context"];
+	const featureSwitch = id => {
+		const item = featureById(id);
+		return h("button", {
+			role: "switch", class: "feature feature-" + id, "aria-label": item.name,
+			"aria-checked": String(featureOn(id)),
+			onclick: () => {
+				edit(item.arg, featureOn(id) ? "0" : "1");
+				renderOne("hero");
+				chrome.page.querySelector(".feature-" + id).focus({ preventScroll: true });
+			},
+		}, h("span", { class: "switch", "aria-hidden": "true" }, h("span", { class: "knob" })));
+	};
+	const taskRow = ([prefix, title]) => {
+		const image = prefix === "Image";
+		const id = taskId(prefix);
+		const control = !image && featureSwitch(id);
+		const inactive = (text, tone = "") => row(label(title), h("span", { class: "value " + tone }, text), control);
+		if (!taskEnabled(prefix)) return inactive(image ? "跟随对话" : "由千问处理");
+		const task = prefix || "Chat";
+		const info = image ? view.config.image : view.modes[task.toLowerCase()];
+		if (!info) return inactive("未启用");
+		const key = prefix + "Provider";
+		const p = pickProvider(saved, saved(key) ? key : "Provider");
+		if (!info.ok || !p) return inactive(image ? info.error : "未配置", "bad");
+		const mode = info.preview;
+		const note = [p.brand, p.label !== p.brand && p.label, ...[mode?.effort, mode?.speed].filter(Boolean).map(modeLabel)];
+		const result = !changes() && ui.checks[id];
+		const issue = result?.error || info.conflict || info.warning;
+		let status;
+		if (ui.checking === id && !changes()) status = badge("检测中");
+		else if (result && !result.ok) status = badge("未通过", "bad");
+		else if (!info.conflict && (result?.ok || id === "chat" && view.status.testedTasks.includes("chat"))) status = badge("测试通过", "good");
+		return row(label(title), brandChip(p), grow(paragraph("big", info.model),
+			paragraph("eyebrow", note.filter(Boolean).join(SEP)), issue && paragraph("err", issue)), status, image && result?.ok && viewImage(result), control);
+	};
+
+	const heroCard = () => {
+		const { config, status } = view;
+		const item = pickProvider(saved, "Provider");
+		const rows = [];
+		let hint = config.error;
+		if (!config.ok && item && !item.missing && !keyOptional(item) && !view.secrets[keyName(item)] && Object.values(view.secrets).some(Boolean)) {
+			hint += "其他服务商已填写密钥，请确认选对了服务商。";
+		}
+		if (status.balanceSupported) {
+			rows.push(row(label("余额"), h("span", { class: "value" }, ui.balanceBusy ? "查询中……" : status.balance || "查不到"), linkButton("刷新", () => refreshBalance(true))));
+			const info = status.balanceInfo;
+			if (info && !ui.balanceBusy) {
+				const state = { fresh: "刚刚更新", cached: "使用缓存", stale: "上次余额", error: "查询失败", empty: "尚未查询" };
+				const note = info.failed && status.balance ? "刷新失败，显示上次余额" : state[info.status];
+				rows.push(staticRow("余额状态", [note, info.when].filter(Boolean).join(SEP), info.failed ? "bad" : "muted"));
+			}
+		}
+		const tasks = testTasks();
+		const latest = ui.checks.summary || status;
+		const lastTest = div("last-test",
+			latest.test && label("最近测试"), latest.test && paragraph("value " + (latest.testOk ? "good" : "bad"), latest.test),
+			tasks.includes("Image") && paragraph("hint", "含实际绘图，可能收费"));
+		const test = button({ text: "测试连接", primary: true, glyph: "play", busy: !!ui.checking, disabled: ui.testBusy || !tasks.length,
+			onclick: () => runCheck(tasks.map(taskId), true) });
+		return card(
+			{ title: "任务模型", action: linkButton("模型设置", () => go("models")) },
+			div("list hero", Object.entries(TASKS).map(taskRow)),
+			row(label("设置页账号名"), h("span", { class: "value" }, featureOn("account") ? "自定义格式" : "显示千问原账号"), featureSwitch("account")),
+			config.ok ? null : div("banner bad", icon("alert", 18), h("span", {}, item?.missing ? hint : hint + "请在「模型设置」中修改并保存。")),
+			rows.length > 0 && list(rows),
+			row(test, lastTest),
+			testReply(provider()),
+		);
+	};
+
+	const tile = (name, value, note, extra) => div("tile", paragraph("k", name), paragraph("v", value), extra || null, paragraph("s", note));
+
+	const statsCard = () => {
+		const { stats, status } = view;
+		const rate = stats.rate;
+		return card(
+			{ title: "统计数据" },
+			h(
+				"div",
+				{ class: "stats" },
+				tile("成功率", rate === null ? "—" : rate + "%", stats.total ? "成功 " + stats.ok + " 次" + SEP + "失败 " + stats.fail + " 次" : "还没有请求", rate === null ? null : meter(rate, rate >= 90 ? "good" : rate >= 60 ? "warn" : "bad")),
+				tile("请求", String(stats.total), "原样交给千问 " + stats.passed + " 次"),
+				tile("余额", status.balance || "—", status.balanceSupported ? "在上面可以刷新" : "这家服务商查不了"),
+				tile("平均耗时", stats.average || "—", "最近成功的请求"),
+			),
+		);
+	};
+
+	const logRow = entry => {
+		const tone = entry.pass ? "muted" : entry.ok ? "good" : "bad";
+		const name = featureName(entry.feature) + (entry.kind === "image" ? SEP + "绘图" : "");
+		const detail = entry.pass ? [entry.when, "原样交给千问"] : [entry.when, entry.seconds, entry.chars ? entry.chars + " 字" : "", entry.model];
+		return h(
+			"div",
+			{ class: "row log" },
+			chip(FEATURE_ICON[entry.feature] || "message", tone),
+			grow(paragraph("l1", name), paragraph("l2 hint", [detail.filter(Boolean).join(SEP), modeDiagnostics(entry.metrics, entry.kind === "image")].filter(Boolean).join("\n")), entry.error ? paragraph("err", entry.error) : null),
+			badge(entry.pass ? "放行" : entry.ok ? "成功" : "失败", tone),
+		);
+	};
+
+	const historyCard = () => {
+		const items = view.history.slice(0, 8);
+		return card(
+			{ title: "最近请求", hint: items.length ? "最近 " + items.length + " 条" : "", action: items.length ? linkButton("清除", clearStats) : null },
+			items.length ? list(items.map(logRow)) : div("empty", paragraph("t", "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
+		);
+	};
+
+	// ---------- 模型页 ----------
+
+	const disclosure = (cls, open, toggle, ...kids) =>
+		h("div", {
+			class: cls, role: "button", tabindex: "0", "aria-expanded": String(open), onclick: toggle,
+			onkeydown: event => {
+				if (event.key !== "Enter" && event.key !== " ") return;
+				event.preventDefault();
+				toggle();
+			},
+		}, kids, h("span", { class: "chev" }, icon("chevron", 18)));
+
+	const option = item => ({ value: item.id, label: item.label });
+	const configured = p => p.custom || val(p.arg + "Name") || val(p.arg + "URL") || val(keyName(p)) ||
+		(!Object.hasOwn(draft, keyName(p)) && view.secrets[keyName(p)]) || val(modelName(p)) && val(modelName(p)) !== p.model || val(p.arg + "Effort") || val(p.arg + "Speed");
+	const autoName = p => [p.brand, val(modelName(p)) || p.model, ...["Effort", "Speed"].map(k => val(p.arg + k)).filter(v => v && v !== "original").map(modeLabel)].filter(Boolean).join(SEP);
+	const configs = () => {
+		const items = providers(val).filter(configured);
+		const names = new Set(items.map(p => val(p.arg + "Name").trim()));
+		for (const p of items) {
+			if (val(p.arg + "Name").trim()) continue;
+			const base = autoName(p);
+			p.label = base;
+			for (let i = 2; names.has(p.label); i++) p.label = base + " " + i;
+			names.add(p.label);
+		}
+		return items;
+	};
+	const nameRow = () => textRow({ title: "配置名称", name: editor().arg + "Name", placeholder: autoName(editor()), onedit: () => {
+		renderOne("picker");
+		renderOne("tasks");
+	} });
+
+	function finishEditor(cancel) {
+		if (cancel) {
+			draft = ui.before;
+			editingId = editor().id;
+			revision++;
+			ui.testResult = null;
+			syncBar();
+		}
+		ui.before = null;
+		renderPage();
+		if (cancel) loadModes();
+	}
+
+	function switchEditor(id) {
+		ui.before ??= { ...draft };
+		if (id === editingId) return renderOne("model");
+		editingId = id;
+		revision++;
+		modeInfo = ui.testResult = null;
+		renderPage();
+		loadModes();
+	}
+
+	const compareNames = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+	const byLabel = (a, b) => compareNames(a.label, b.label);
+	const modelCard = () => {
+		const items = configs().sort(byLabel);
+		const rows = items.map(p => div("provider-item",
+			h("button", { class: "row provider", "data-id": p.id, "aria-current": p.id === editingId ? "true" : null, onclick: () => switchEditor(p.id) },
+				brandChip(p), grow(paragraph("l1", p.label),
+					val(p.arg + "Name") && paragraph("l2", autoName(p))),
+				tested.includes(p.id) ? badge("已通过", "good") : badge("未测试"), icon("chevron", 16)),
+			h("button", { class: "delete-provider", "aria-label": "删除" + p.label, title: "删除", onclick: () => deleteProvider(p) }, icon("trash", 18))));
+		return card({ title: "模型供应商", action: linkButton("添加服务商", openTemplates) },
+			items.length ? list(rows) : paragraph("empty", "暂无供应商配置"), ui.before && editorDialog());
+	};
+
+	const picker = () => selectRow({
+		title: "供应商", current: editingId,
+		options: [...providers(val).map(option), { value: "__add__", label: "+ 添加服务商……" }],
+		intercept: value => {
+			if (value === "__add__") openTemplates();
+			else switchEditor(value);
+			return true;
+		},
+	});
+
+	// 地址正在输入时可能还不完整。已存凭据的来源由后端再次核对。
+	const origin = url => {
+		try {
+			return new URL(url).origin;
+		} catch {
+			return "";
+		}
+	};
+
+	function credentialRows(item, placeholder) {
+		const key = keyName(item);
+		const url = item.arg + "URL";
+		const stored = view.secrets[key];
+		const hint = stored ? "已填写" : keyOptional(item) ? "没有可以留空" : "必填";
+		let bound = keyOptional(item) && origin(val(url));
+		const secret = textRow({
+			title: "密钥", name: key, value: draft[key] || "",
+			placeholder: draft[key] === "" ? "保存后会清除" : hint,
+			onedit: () => { bound = keyOptional(item) && origin(val(url)); },
+		});
+		if (!keyOptional(item)) return [secret];
+
+		const input = secret.querySelector("input");
+		const warning = h("p", { class: "err row", role: "status" });
+		const update = value => {
+			const next = origin(value);
+			if (bound && bound !== next && draft[key]) {
+				input.value = "";
+				edit(key, "");
+			}
+			if (stored && draft[key] !== "") input.setAttribute("placeholder", next === origin(saved(url)) ? hint : "地址已变更，请重新填写");
+			warning.textContent = /^http:\/\//i.test(value.trim()) ? "HTTP 明文传输可能泄露密钥和对话，建议使用 HTTPS。" : "";
+		};
+		const address = textRow({ title: "地址", name: url, placeholder, onedit: update });
+		// 新配置可能先填密钥，首次完整填写地址后再绑定来源。
+		address.querySelector("input").addEventListener("change", () => { bound = origin(val(url)); });
+		update(val(url));
+		return [address, secret, warning];
+	}
+
+	const editorDialog = () => {
+		const item = editor();
+		const custom = item.custom && !item.builtin;
+		const info = formatInfo(item.format);
+		const main = [
+			slot("picker"),
+			...credentialRows(item, custom ? info.urlPlaceholder : "https://example.com/v1"),
+			textRow({ title: custom ? info.modelTitle : "模型", name: modelName(item), placeholder: item.model || "必填", after: item.format !== "azure" && linkButton("选择", () => pickModel()) }),
+		];
+		const title = "配置供应商";
+		return div("mask bottom editor-mask", h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
+			div("sheet-head", h("strong", {}, title),
+				div("editor-buttons", linkButton("取消", () => finishEditor(true)), linkButton("完成", () => finishEditor(false)))),
+			div("sheet-body", list(main), slot("modes"), slot("name"), slot("test"))));
+	};
+
+	const oldFields = prefix => {
+		const task = prefix || "Chat";
+		const fields = prefix === "Image" ? ["ImageModel"] : [prefix && prefix + "Model", task + "Effort", task + "Speed"];
+		return fields.filter(key => key && val(key));
+	};
+	function assign(prefix, id, deleting = false) {
+		const key = prefix + "Provider";
+		const previous = pickProvider(val, key);
+		if (prefix === "Image" && previous?.image && val("ImageModel") && !val(previous.arg + "ImageModel")) edit(previous.arg + "ImageModel", val("ImageModel"));
+		// 跟随对话的旧任务在换供应商时一起重置，不能把旧模型或加速档带过去。
+		const tasks = !prefix && (deleting || val(key) !== id) ? ["", ...["Compose", "Vision"].filter(task => !val(task + "Provider"))] : [prefix];
+		for (const field of tasks.flatMap(oldFields)) edit(field, "");
+		edit(key, id);
+		if (prefix === "Image" && id) {
+			const item = pickProvider(val, key);
+			if (!item.image.model && !val(item.arg + "ImageModel")) {
+				edit(item.arg + "ImageModel", view.providers.find(p => p.id === "openai").image.model);
+			}
+		}
+	}
+
+	const taskCard = () => {
+		const open = ui.open.tasks;
+		const head = disclosure("card-head click", open, () => {
+			ui.open.tasks = !open;
+			renderOne("tasks");
+		}, grow(h("h2", {}, "任务分配")));
+		if (!open) return h("section", { class: "card" }, head);
+		const rows = [];
+		const tasks = testTasks();
+		const checks = tasks.flatMap(taskChecks);
+		const draw = tasks.includes("Image");
+		const items = configs();
+		const available = items.filter(p => tested.includes(p.id));
+		for (const [prefix, title] of Object.entries(TASKS)) {
+			const assignment = (...content) => h("div", { class: "row assignment", role: "group", "aria-label": title },
+				h("span", { class: "task-name" }, icon(prefix === "Image" ? "image" : FEATURE_ICON[taskId(prefix)], 18), label(title)),
+				...content,
+			);
+			if (!taskEnabled(prefix)) {
+				rows.push(assignment(h("span", { class: "task-off" }, "接管已关闭")));
+				continue;
+			}
+			const name = prefix + "Provider";
+			const first = prefix ? [{ value: "", label: prefix === "Image" ? "不画图" : "跟随对话" }] : [];
+			const options = [...first, ...available.filter(p => prefix !== "Image" || p.image).map(option)];
+			const display = items.find(p => p.id === val(name))?.label || (pickProvider(val, name)?.missing ? "已删除的服务商" : first[0]?.label || "请选择");
+			const change = id => {
+				assign(prefix, id);
+				renderPage();
+				loadModes();
+				return true;
+			};
+			const select = selectRow({ title, name, options, display, inline: true, intercept: id => !options.some(entry => entry.value === id) || change(id) });
+			const legacy = oldFields(prefix).map(key => val(key) === "original" ? "默认" : val(key));
+			const ids = tasks.includes(prefix) ? taskChecks(prefix) : [];
+			rows.push(assignment(
+				select,
+				ids.length > 0 && taskTestButton(title, ids),
+				ids.map(id => ui.checks[id] && checkFeedback(id, ui.checks[id])),
+				prefix !== "Image" && legacy.length > 0 && row(grow("旧版设置" + SEP + legacy.join(SEP)), linkButton("使用供应商设置", () => change(val(name)))),
+			));
+		}
+		return h("section", { class: "card open" }, head,
+			div("list assignments", rows),
+			checks.length > 0 && !available.length && foot("请先测试供应商连接。"),
+			row(button({ text: "一键测试", primary: true, glyph: "play", disabled: !checks.length || !!ui.checking || ui.testBusy, onclick: () => runCheck(checks) }),
+				grow(paragraph("hint", !checks.length ? "请先在概览开启接管。" : draw ? "含实际绘图，可能收费。图片要小于 9 MB。" : "检测可能产生费用。"))),
+		);
+	};
+
+	const cacheSummary = cache => cache?.t ? [
+		cache.status === "stale" ? "刷新失败，保留上次数据" : "",
+		"已缓存 " + cache.count + " 个模型",
+		new Date(cache.t).toLocaleString("zh-CN", { hour12: false }),
+	].filter(Boolean).join(SEP) : "尚未缓存";
+	const MODE_STATUS = { declared: "上游声明", tested: "实测通过", unsupported: "不支持" };
+	const modeCard = () => {
+		const item = editor();
+		const rows = [];
+		for (const [field, title, global, suffix] of [["effort", "思考强度", "ReasoningEffort", "Effort"], ["speed", "响应速度", "Speed", "Speed"]]) {
+			const name = item.arg + suffix;
+			const legacy = (item.id === provider().id && val("Chat" + suffix)) || val(global);
+			const preset = modeInfo?.defaults?.[field];
+			const options = [{ value: "original", label: preset ? "默认（" + modeLabel(preset) + "）" : "默认" }];
+			for (const { value, status } of modeInfo?.[field] || view.modeOptions[field].map(value => ({ value }))) {
+				options.push({ value, label: [modeLabel(value), MODE_STATUS[status]].filter(Boolean).join(SEP), disabled: status === "unsupported" });
+			}
+			rows.push(selectRow({ title, name, options, fallback: legacy || "original" }));
+		}
+		const problem = [modeInfo?.conflict, modeInfo?.warning].filter(Boolean).join("\n");
+		if (problem) rows.unshift(row(grow(paragraph("err", problem))));
+		return list(rows);
+	};
+
+	const testButton = () => button({ text: "测试连接", primary: true, busy: ui.testBusy, disabled: !!ui.checking, glyph: "play", onclick: runTest });
+	const testReply = item => ui.testBusy ? wait("正在等待模型回答，最多 50 秒。") : ui.testResult?.id === item.id ? testResultRow(ui.testResult) : null;
+	const testCard = () => list([
+		actionRow(testButton(), !ui.testBusy && ui.testResult?.id !== editingId && tested.includes(editingId) && badge("已通过", "good")),
+		testReply(editor()),
+	]);
+
+	const CHECKS = { chat: "对话", tools: "绘图工具调用", context: "多轮对话", compose: "写作格式", vision: "图片识别", draw: "实际绘图" };
+	const taskTestButton = (title, ids) => {
+		const busy = ids.includes(ui.checking);
+		return h("button", {
+			class: "link check-action", "aria-label": "测试" + title,
+			"aria-busy": String(busy), disabled: !!ui.checking || ui.testBusy, onclick: () => runCheck(ids),
+		}, busy ? h("span", { class: "spin" }) : "测试");
+	};
+	const checkFeedback = (id, result) => {
+		const status = badge(result.ok ? "通过" : "未通过", result.ok ? "good" : "bad");
+		const model = [result.label, result.model].filter(Boolean).join(SEP);
+		const elapsed = result.ms === undefined ? "" : seconds(result.ms);
+		if (id === "draw") {
+			const size = result.ok ? result.width + "×" + result.height + SEP + Math.round(result.size / 1024) + " KB" : "";
+			const meta = [status, ...[elapsed, model, size].filter(Boolean).map(text => SEP + text)];
+			return resultRow({ ok: result.ok, meta, body: result.error, action: result.ok && viewImage(result) });
+		}
+		return div("check-feedback",
+			status, h("span", {}, CHECKS[id]), elapsed && h("span", {}, elapsed),
+			result.error && paragraph("check-error", result.error),
+			result.metrics ? h("details", { class: "hint" },
+				h("summary", {}, "详情", icon("chevron", 14)),
+				model && h("p", {}, model), modeDiagnostics(result.metrics),
+			) : model && h("span", { class: "hint" }, model),
+		);
+	};
+
+	// ---------- 提示词页 ----------
+
+	/** 三份提示词：每一类请求一份 */
+	const PROMPTS = {
+		SystemPrompt: { feature: "chat", title: "Siri 对话提示词", builtin: () => (val("ImageProvider") ? view.builtin.draw : view.builtin.plain), notes: "每次提问，手机上的当前时间会自动附在最后。" },
+		ComposePrompt: { feature: "compose", title: "写作工具提示词", builtin: () => view.builtin.compose, notes: "给写作工具里的「撰写」用。\n输出格式的要求（正文加三条修改建议）会自动附在后面，不用写。\n每次请求，手机上的当前时间会自动附在最后。" },
+		VisionPrompt: { feature: "vision", title: "视觉智能提示词", builtin: () => view.builtin.vision, notes: "给相机识图用，照片会连同提示词一起交给模型。\n每次请求，手机上的当前时间会自动附在最后。" },
+	};
+
+	/** 一份提示词：折叠着只显示是「内置」还是「自定义」，点开才能看和改。选自定义时先带出内置内容，方便在它的基础上改 */
+	const promptCard = name => {
+		const def = PROMPTS[name];
+		if (!featureOn(def.feature)) return card({ title: def.title, action: badge("接管已关闭") });
+		const builtin = def.builtin();
+		const mode = ui.promptMode[name] || (val(name) ? "custom" : "builtin");
+		const open = Boolean(ui.open[name]);
+		const toggleOpen = () => {
+			ui.open[name] = !open;
+			renderOne("prompt:" + name);
+		};
+		const head = disclosure("card-head click", open, toggleOpen,
+			grow(h("h2", {}, def.title), paragraph("hint", mode === "custom" ? "自定义" + SEP + Array.from(val(name) || builtin).length + " 字" : "使用内置")),
+			badge(mode === "custom" ? "自定义" : "内置", mode === "custom" ? "accent" : ""),
+		);
+		const body = open
+			? [
+					list([
+						row(
+							segmented(
+								[
+									{ value: "builtin", label: "内置" },
+									{ value: "custom", label: "自定义" },
+								],
+								mode,
+								pick => {
+									ui.promptMode[name] = pick;
+									if (pick === "builtin") edit(name, "");
+									renderOne("prompt:" + name);
+								},
+							),
+						),
+						mode === "custom" ? areaRow({ value: val(name) || builtin, rows: 12, oninput: event => edit(name, event.target.value) }) : areaRow({ value: builtin, rows: 9, readonly: true }),
+					]),
+					foot((mode === "custom" ? "上面是内置提示词，可以直接在它的基础上改。\n全部删掉就等于用内置的。\n" : "这是内置提示词。想自己写，点上面的「自定义」。\n") + def.notes),
+				]
+			: [];
+		return h("section", { class: "card" + (open ? " open" : "") }, head, ...body);
+	};
+
+	// ---------- 设置页 ----------
+
+	const generalCard = () => {
+		const levels = [
+			["OFF", "关闭"],
+			["ERROR", "只记错误"],
+			["WARN", "警告（默认）"],
+			["INFO", "信息"],
+			["DEBUG", "调试"],
+			["ALL", "全部"],
+		].map(([value, text]) => ({ value, label: text }));
+		const rows = [
+			textRow({ title: "最多等待（秒）", name: "Timeout", placeholder: String(view.limits.timeout.default), numeric: true }),
+			textRow({ title: "回答长度上限", name: "MaxTokens", placeholder: "不限制", numeric: true }),
+			textRow({ title: "请求策略", name: "Policy", placeholder: "自动" }),
+			textRow({ title: "账号名", name: "AccountText", disabled: !featureOn("account"), placeholder: featureOn("account") ? "{model} · {balance}" : "账号名接管已关闭" }),
+			selectRow({ title: "日志等级", name: "LogLevel", options: levels, fallback: "WARN" }),
+		];
+		const help = [
+			"最多等待：要等模型写完才会显示，范围 " + view.limits.timeout.min + " 到 " + view.limits.timeout.max + "。",
+			"请求策略：连不上时，填你的代理策略组名称。",
+			"账号名：在概览开启「设置页账号名」后可编辑。保存后，iOS 下次请求账号信息时生效。可用 {provider} 服务商、{model} 模型名、{balance} 余额、{status} 状态、{latency} 最近成功耗时、{count} 累计请求数。用「 · 」分段，缺少数据的段会自动隐藏。",
+		].join("\n");
+		return card({ title: "通用" }, list(rows), foot(help));
+	};
+
+	const maintenanceCard = () => {
+		const count = view.saved.filter(name => !name.startsWith("Custom")).length;
+		const customs = idsOf(saved).length;
+		const status = count ? "已保存 " + count + " 项设置" : "当前使用" + source.name;
+		const cleanupRow = (name, onclick) => h("button", {
+			class: "row cleanup-item", "aria-label": "清除" + name, onclick,
+		}, label(name), icon("trash", 18));
+		return card(
+			{
+				title: "维护",
+				hint: customs ? status + SEP + customs + " 个自定义服务商" : status,
+				action: h("button", { class: "link cleanup", onclick: () => clearWithCache(true) }, "一键清除"),
+			},
+			list([
+				cleanupRow("对话记录", clearConversations),
+				cleanupRow("请求统计", clearStats),
+				cleanupRow("模型缓存", () => clearWithCache(false)),
+			]),
+			count > 0 && h("button", { class: "row reset", onclick: resetAll }, "恢复为" + source.name),
+		);
+	};
+
+	const aboutCard = () => card(
+		{ title: "关于" },
+		list([staticRow("版本", view.version || "开发版"), staticRow("运行位置", "你的手机（" + tool + " 本地）")]),
+		div("foot",
+			h("strong", {}, "版权声明"),
+			h("p", {}, "本项目免费分享，仅供学习交流。严禁冒名倒卖或谎称获得官方授权。第三方销售由卖方自行负责，与项目作者及维护者无关。"),
+			paragraph("hint", "Copyright (c) 2026 baby (Yu9191) · MIT License"),
+		),
+	);
+
+	// ---------- 应用壳：页面、头部、导航 ----------
+
+	const PAGES = [
+		{ id: "overview", label: "概览", glyph: "home", cards: ["hero", "stats", "history"] },
+		{ id: "models", label: "模型", glyph: "cpu", cards: ["model", "tasks"] },
+		{ id: "prompts", label: "提示词", glyph: "text", cards: ["prompt:SystemPrompt", "prompt:ComposePrompt", "prompt:VisionPrompt"] },
+		{ id: "settings", label: "设置", glyph: "sliders", cards: ["general", "maintenance", "about"] },
+	];
+
+	const BUILDERS = { hero: heroCard, stats: statsCard, history: historyCard, model: modelCard, picker, name: nameRow, tasks: taskCard, modes: modeCard, test: testCard, general: generalCard, maintenance: maintenanceCard, about: aboutCard };
+
+	const build = id => {
+		if (id.startsWith("prompt:")) return promptCard(id.slice(7));
+		return BUILDERS[id]();
+	};
+
+	const logo = () => h("span", { class: "logo" }, icon("bolt", 20));
+
+	const statusPill = () => {
+		const off = view.features.filter(item => !item.enabled).length;
+		if (!view.config.ok) return { text: "未配置", tone: "bad" };
+		if (!off) return view.status.testOk === false ? { text: "测试失败", tone: "bad" } : { text: "已接管", tone: "good" };
+		return { text: off === view.features.length ? "已全部关闭" : "部分已关闭", tone: "warn" };
+	};
+
+	const headerKids = () => {
+		const pill = statusPill();
+		const page = PAGES.find(item => item.id === ui.page);
+		return [
+			div("brand", logo(), div("brand-text", paragraph("app-name", "Siri 大模型"), paragraph("sub", page.label))),
+			h("h1", { class: "page-title" }, page.label),
+			h("span", { class: "pill " + pill.tone }, pill.text),
+		];
+	};
+
+	const navKids = () => [
+		div("side-brand", logo(), h("span", {}, "Siri 大模型")),
+		...PAGES.map(item => h("button", { class: "tab", "aria-current": item.id === ui.page ? "page" : null, onclick: () => go(item.id) }, h("span", { class: "ico" }, icon(item.glyph, 22)), h("span", { class: "tab-label" }, item.label))),
+	];
+
+	const chrome = {};
+	const slots = new Map();
+
+	function renderAll() {
+		chrome.header = h("header", { class: "appbar" });
+		chrome.nav = h("nav", { class: "tabs", "aria-label": "页面" });
+		chrome.page = div("page");
+		app.replaceChildren(div("shell", chrome.nav, h("main", { class: "main" }, chrome.header, chrome.page)));
+		renderChrome();
+		renderPage();
+	}
+
+	function renderChrome() {
+		chrome.header.replaceChildren(...headerKids());
+		chrome.nav.replaceChildren(...navKids());
+	}
+
+	function renderPage() {
+		slots.clear();
+		chrome.page.replaceChildren(...PAGES.find(item => item.id === ui.page).cards.map(slot));
+	}
+
+	function slot(id) {
+		const node = div("slot", build(id));
+		slots.set(id, node);
+		return node;
+	}
+
+	// 只重画当前卡片，保留其他输入框焦点。
+	function renderOne(id) {
+		if (!view) return;
+		slots.get(id)?.replaceChildren(build(id));
+	}
+
+	function go(id) {
+		ui.before = null;
+		ui.page = id;
+		renderChrome();
+		renderPage();
+		if (typeof window !== "undefined") window.scrollTo(0, 0);
+	}
+
+	// ---------- 保存栏、提示、过期 ----------
+
+	const countEl = h("span", { class: "count" });
+	const saveButton = h("button", { class: "btn primary small", onclick: () => save() }, "保存");
+	const discardButton = h("button", { class: "btn small", onclick: discard }, "放弃");
+	const bar = h("div", { class: "savebar", role: "region", "aria-label": "未保存的修改" }, countEl, discardButton, saveButton);
+	const toastEl = h("div", { class: "toast", role: "status" });
+	const checkStatus = h("span", { class: "check-status", role: "status", "aria-atomic": "true" });
+	layer.append(bar, toastEl, checkStatus);
+
+	function syncBar() {
+		const count = changes();
+		bar.classList.toggle("show", count > 0 && view !== null);
+		countEl.textContent = count + " 项未保存";
+		saveButton.disabled = saving;
+		discardButton.disabled = saving;
+	}
+
+	function toast(message, tone) {
+		toastEl.textContent = message;
+		toastEl.className = "toast show " + (tone || "");
+		clearTimeout(toastTimer);
+		toastTimer = setTimeout(
+			() => {
+				toastEl.className = "toast";
+			},
+			tone === "bad" ? 6000 : 2200,
+		);
+	}
+
+	/** 没有设置数据可以显示时（载入中、过期、连不上）整个页面换成一张说明 */
+	function notice(title, message) {
+		app.replaceChildren(h("main", { class: "notice" }, logo(), h("h1", {}, title), h("p", {}, message)));
+	}
+
+	function expire() {
+		view = null;
+		boot.token = "";
+		draft = {};
+		ui.before = ui.sheet = ui.testResult = modeRequest = null;
+		ui.checks = {};
+		slots.clear();
+		chrome.page?.replaceChildren();
+		layer.replaceChildren(bar);
+		syncBar();
+		notice("链接已过期", "回到 iOS 设置，点千问的「反馈与申诉」。\n会重新打开设置面板。");
+	}
+
+	/** 初次加载、保存和恢复设置都使用接口返回的完整视图。 */
+	function showSettings(result, remaining = {}) {
+		ui.before = null;
+		view = result;
+		revision++;
+		draft = remaining;
+		tested = changes() ? [] : result.testedProviders;
+		modeRequest = null;
+		editingId = editor().id;
+		modeInfo = savedModes();
+		if (!changes()) ui.promptMode = {};
+		ui.checks = {};
+		ui.testResult = null;
+		ui.balanceBusy = false;
+		renderAll();
+		syncBar();
+		if (!modeInfo) loadModes();
+		refreshBalance();
+	}
+
+	async function save() {
+		if (!view || saving) return;
+		const current = view;
+		const submitted = { ...draft };
+		const start = revision;
+		saving = true;
+		syncBar();
+		const result = await api("save", { set: submitted });
+		saving = false;
+		if (current !== view) return;
+		if (!result.ok) {
+			if (result.providerId && start === revision) {
+				ui.open.tasks = !!result.task;
+				go("models");
+				switchEditor(result.providerId);
+			}
+			syncBar();
+			return toast(result.error, "bad");
+		}
+		// 保存过程中可能改回旧值（此时该字段已经从 draft 消失），需比较两边的键。
+		const remaining = {};
+		for (const name of new Set([...Object.keys(submitted), ...Object.keys(draft)])) {
+			if (draft[name] === submitted[name]) continue;
+			if (name.startsWith("Custom_") && !idsOf(val).includes(name.split("_")[1])) continue;
+			if (isSecret(name)) {
+				if (Object.hasOwn(draft, name)) remaining[name] = draft[name];
+			} else if (val(name) !== (result.values[name] ?? "")) remaining[name] = val(name);
+		}
+		showSettings(result, remaining);
+		toast(Object.keys(remaining).length ? "已保存，后续修改尚未保存" : "已保存");
+	}
+
+	function discard() {
+		ui.before = null;
+		revision++;
+		modeRequest = null;
+		draft = {};
+		tested = view.testedProviders;
+		editingId = editor().id;
+		modeInfo = savedModes();
+		ui.checks = {};
+		ui.promptMode = {};
+		ui.testResult = null;
+		renderPage();
+		syncBar();
+		if (ui.page === "models" || !modeInfo) loadModes();
+	}
+
+	// ---------- 模型目录和档位 ----------
+
+	// 目录由多个任务共用。切换任务时仍可读取本地预览。
+	function waitCatalog() {
+		if (catalogBusy) toast("模型缓存更新中，请稍后再试。");
+		return catalogBusy;
+	}
+
+	async function updateCatalog(request) {
+		catalogBusy = true;
+		const result = await request;
+		catalogBusy = false;
+		if (view && result.cache?.status === "fresh") reloadStatus();
+		if (view && result.cache) loadModes();
+		return result;
+	}
+
+	const savedModes = () => !changes() && editingId === provider().id ? view.modes.chat : null;
+
+	async function loadModes() {
+		const request = api("model-capabilities", { editingProvider: editingId, values: draft, cacheOnly: true });
+		modeRequest = request;
+		const result = await request;
+		if (!view || modeRequest !== request) return;
+		modeRequest = null;
+		modeInfo = result;
+		if (result.testedProviders && result.testedProviders.join() !== tested.join()) {
+			tested = result.testedProviders;
+			if (!ui.before) renderOne("model");
+			renderOne("tasks");
+			renderOne("test");
+		}
+		if (result.ok && !changes() && editingId === provider().id) {
+			view.modes.chat = result;
+			renderOne("hero");
+		}
+		renderOne("modes");
+	}
+
+	// ---------- 运行状态与余额 ----------
+
+	/** 只更新已保存的运行信息，保留草稿。 */
+	function applyRuntime(result) {
+		if (result.modes) view.modes = result.modes;
+		Object.assign(view, { status: result.status, config: result.config, stats: result.stats, history: result.history });
+		for (const id of ["hero", "stats", "history"]) renderOne(id);
+		chrome.header.replaceChildren(...headerKids());
+	}
+
+	async function reloadStatus() {
+		const current = view;
+		const start = ++statusRevision;
+		const result = await api("state");
+		if (!result.ok || !view || view !== current || start !== statusRevision) return;
+		applyRuntime(result);
+	}
+
+	async function refreshBalance(force = false) {
+		if (!view || !view.status.balanceSupported) return;
+		const current = view;
+		ui.balanceBusy = force || !view.status.balance;
+		if (ui.balanceBusy) renderOne("hero");
+		const result = await api("balance", { force });
+		if (view !== current) return;
+		ui.balanceBusy = false;
+		if (result.ok) {
+			view.status.balance = result.balance;
+			view.status.balanceInfo = result.balanceInfo;
+		} else {
+			view.status.balanceInfo = { ...view.status.balanceInfo, failed: true, status: "error" };
+			if (force) toast(result.error, "bad");
+		}
+		renderOne("hero");
+		renderOne("stats");
+	}
+
+	// ---------- 连接与任务检测 ----------
+
+	function renderTests() {
+		for (const id of ["hero", "test", "tasks"]) renderOne(id);
+	}
+
+	async function runTest() {
+		const current = view;
+		ui.testBusy = true;
+		ui.testResult = null;
+		delete ui.checks.chat;
+		delete ui.checks.summary;
+		renderTests();
+		const start = revision;
+		const id = editor().id;
+		const result = await api("test", { values: draft, editingProvider: id });
+		ui.testBusy = false;
+		if (!view) return;
+		// 等回复时用户可能已经修改、保存或放弃了草稿。
+		if (start === revision) ui.testResult = { ...result, id, draft: !!changes() };
+		renderTests();
+		if (result.metrics) await loadModes();
+		if (view === current) reloadStatus();
+	}
+
+	async function runCheck(ids, overview = false) {
+		const start = revision;
+		const began = Date.now();
+		let refresh = false;
+		if (overview) ui.testResult = null;
+		delete ui.checks.summary;
+		for (const id of ids) delete ui.checks[id];
+		for (const id of ids) {
+			ui.checking = id;
+			checkStatus.textContent = "正在检测" + CHECKS[id];
+			renderTests();
+			const result = id === "draw" ? await api("draw", { values: draft }) : await api("test", { values: draft, capability: id === "chat" ? undefined : id });
+			if (!view || start !== revision) break;
+			ui.checks[id] = result;
+			if (id === "chat" || result.metrics?.mode) refresh = true;
+		}
+		ui.checking = "";
+		if (!view) return;
+		checkStatus.textContent = start === revision
+			? ids.map(id => CHECKS[id] + (ui.checks[id].ok ? "通过" : "未通过")).join("，")
+			: "配置已更改，检测已停止";
+		if (overview && start === revision) {
+			const count = ids.filter(id => ui.checks[id].ok).length;
+			const now = new Date();
+			const pad = n => String(n).padStart(2, "0");
+			const when = pad(now.getMonth() + 1) + "-" + pad(now.getDate()) + " " + pad(now.getHours()) + ":" + pad(now.getMinutes());
+			const text = (changes() ? "草稿 " : "") + count + "/" + ids.length + " 通过";
+			ui.checks.summary = { test: [text, when, seconds(now - began)].join(SEP), testOk: count === ids.length };
+		}
+		renderTests();
+		if (refresh) {
+			loadModes();
+			reloadStatus();
+		}
+	}
+
+	// ---------- 维护 ----------
+
+	async function clearConversations() {
+		if (!(await ask("清除对话记录", "清除本地追问用的文字和照片？保留设置、统计和生成的图片。", { confirm: "清除", danger: true }))) return;
+		const result = await api("clear-conversations");
+		toast(result.ok ? "已清除对话记录" : result.error, result.ok ? "" : "bad");
+	}
+
+	async function clearStats() {
+		if (!(await ask("清除统计", "清除累计次数、请求记录、上次账号响应和测试结果？", { confirm: "清除", danger: true }))) return;
+		await applyClear(api("clear-stats"), true, "已清除");
+	}
+
+	async function clearWithCache(all) {
+		if (waitCatalog()) return;
+		const message = all
+			? "清除所有对话记录（含追问照片）、请求统计、测试结果和模型缓存？设置和已生成的图片会保留。"
+			: "清除本机所有服务商的模型列表、能力和验证结果？已保存的设置和对话记录会保留。";
+		if (!(await ask(all ? "一键清除" : "清除模型缓存", message, { confirm: "清除", danger: true }))) return;
+		const request = updateCatalog(all ? api("clear-all") : api("clear-model-cache"));
+		await applyClear(request, all, all ? "已清除三项数据" : "已清除模型缓存");
+	}
+
+	async function applyClear(request, stats, message) {
+		const current = view;
+		const result = await request;
+		if (!view || !result.ok) return toast(result.error, "bad");
+		// 清除前发出的状态、能力和测试请求即使迟到，也不能恢复旧记录。
+		statusRevision++;
+		modeRequest = null;
+		if (stats) {
+			revision++;
+			ui.testResult = null;
+			ui.checks = {};
+			tested = view.testedProviders = [];
+		}
+		if (view !== current) {
+			reloadStatus();
+			return loadModes();
+		}
+		if (stats) applyRuntime(result);
+		else {
+			view.modes = result.modes;
+			renderOne("hero");
+		}
+		modeInfo = savedModes();
+		if (!modeInfo) loadModes();
+		else renderOne("modes");
+		toast(message);
+	}
+
+	async function resetAll() {
+		if (saving) return toast("请等待当前保存完成。");
+		if (!(await ask("恢复为" + source.name, "清掉面板里保存的设置，" + source.reset + "？\n自定义服务商会保留。", { confirm: "恢复", danger: true }))) return;
+		const current = view;
+		const result = await api("reset");
+		if (current !== view) return;
+		if (!result.ok) return toast(result.error, "bad");
+		showSettings(result);
+		toast("已恢复");
+	}
+
+	// ---------- 弹层：选择模型、添加服务商、绘图预览 ----------
+
+	function closeSheet() {
+		ui.sheet = null;
+		layer.querySelector(".sheet-mask")?.remove();
+	}
+
+	function openSheet(title, previewTrigger) {
+		const body = div("sheet-body");
+		const dismiss = () => {
+			closeSheet();
+			previewTrigger?.focus({ preventScroll: true });
+		};
+		const close = linkButton(previewTrigger ? "关闭" : "取消", dismiss);
+		const mask = h(
+			"div",
+			{
+				class: "mask sheet-mask " + (previewTrigger ? "center preview" : "bottom"),
+				onclick: event => {
+					if (event.target === mask) dismiss();
+				},
+				onkeydown: event => {
+					if (event.key === "Escape") dismiss();
+					if (previewTrigger && event.key === "Tab") event.preventDefault();
+				},
+			},
+			h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title }, div("sheet-head", h("strong", {}, title), close), body),
+		);
+		layer.querySelector(".sheet-mask")?.remove();
+		layer.append(mask);
+		if (previewTrigger) close.focus({ preventScroll: true });
+		return body;
+	}
+
+	async function pickModel(force = false) {
+		if (waitCatalog()) return;
+		const start = revision;
+		const name = modelName(editor());
+		const sheet = ui.sheet = { target: "chat" };
+		const body = openSheet("选择模型");
+		body.append(wait("正在向服务商获取模型列表……"));
+		const result = await updateCatalog(api("models", { values: draft, editingProvider: editor().id, target: "chat", ...(force && { force: true }) }));
+		if (ui.sheet !== sheet) return;
+		if (revision !== start) return closeSheet();
+		if (!result.ok) return body.replaceChildren(paragraph("sheet-note bad", result.error));
+
+		const { models, hidden = [], features = {}, latest } = result;
+		const keys = { vision: ["eye", "视觉"], thinking: ["thinking", "思考"], tools: ["tools", "工具"], fast: ["bolt", "加速"], image: ["image", "绘图"] };
+		const mark = (key, legend) => {
+			const [glyph, title] = keys[key];
+			return h("span", { class: "cap " + key, title, role: "img", "aria-label": title }, icon(glyph, 16), legend && title);
+		};
+		const used = new Set(Object.values(features).flat());
+		const columns = Object.keys(keys).filter(key => used.has(key));
+		const all = [...models, ...hidden].sort();
+		const items = div("list boxed");
+		let mode = "all";
+		const search = h("input", { type: "search", class: "search", placeholder: "搜索模型", "aria-label": "搜索模型", autocapitalize: "off", autocomplete: "off", spellcheck: "false", oninput: () => fill() });
+		const filter = segmented(choicesOf({ all: "全部", latest: "每系最新" }), mode, value => {
+			mode = value;
+			for (const tab of filter.children) tab.setAttribute("aria-pressed", String(tab.value === mode));
+			fill();
+		});
+		const choose = id => {
+			edit(name, id);
+			closeSheet();
+			renderOne("model");
+			loadModes();
+		};
+		function fill(limit = 200) {
+			const query = search.value.trim().toLowerCase();
+			const pool = mode === "latest" && latest ? latest : all;
+			const shown = query ? pool.filter(id => id.toLowerCase().includes(query)) : pool;
+			const rows = shown.slice(0, limit).map(id => h("button", { class: "row pick", onclick: () => choose(id) },
+				h("span", { class: "grow" }, id), Object.hasOwn(features, id) && h("span", { class: "caps" },
+					columns.filter(key => features[id].includes(key)).map(key => mark(key)))));
+			if (!rows.length) rows.push(div("row wait", all.length ? "没有匹配的模型" : "服务商没有返回任何模型"));
+			if (shown.length > limit) rows.push(h("button", { class: "row link-row", onclick: () => fill(limit + 200) }, "显示更多"));
+			items.replaceChildren(...rows);
+		}
+		const tools = row(grow(paragraph("hint", cacheSummary(result.cache)), result.warning && paragraph("err", result.warning)), linkButton("刷新模型", () => pickModel(true)));
+		body.replaceChildren(div("model-filter", search, filter), tools);
+		if (columns.length) body.append(div("caps legend", columns.map(key => mark(key, true))));
+		body.append(items);
+		fill();
+	}
+
+	function openTemplates() {
+		ui.sheet = { target: "templates" };
+		const body = openSheet("添加服务商");
+		const choose = id => {
+			if (id !== "relay" && configs().some(p => p.id === id)) addCustom({ builtin: id });
+			else {
+				closeSheet();
+				switchEditor(id);
+			}
+		};
+		body.append(div("brands", [...view.providers].sort(byLabel).map(({ id, label }) =>
+			h("button", { class: "brand-pick", "data-id": id, onclick: () => choose(id) }, icon(id, 21), label))));
+		for (const group of ["通用", "常用服务", "本机"]) {
+			const rows = view.templates.filter(t => t.group === group).sort((a, b) => compareNames(a.name, b.name)).map(t => {
+				const format = formatInfo(t.format).label;
+				const hint = [t.name !== format && format, t.note || t.url.replace(/^https?:\/\//, "")].filter(Boolean).join(SEP);
+				return h("button", { class: "row tpl", onclick: () => addCustom(t) },
+					grow(paragraph("l1", t.name), paragraph("l2", hint)), icon("chevron", 16));
+			});
+			body.append(paragraph("group-title", group), div("list boxed", rows));
+		}
+	}
+	/** 先保留打开弹窗前的草稿，取消时一并撤销本次新增。 */
+	function addCustom(template) {
+		const ids = idsOf(val);
+		closeSheet();
+		if (ids.length >= view.limits.custom) return toast("最多添加 " + view.limits.custom + " 个自定义服务商。", "bad");
+		let id = "";
+		while (!id || ids.includes(id) || idsOf(saved).includes(id)) id = (Math.random().toString(36).slice(2) + "000000").slice(0, 6);
+		ui.before ??= { ...draft };
+		edit("CustomIds", [...ids, id].join(","));
+		if (template.id) edit(fieldName(id, "Template"), template.id);
+		if (template.builtin) edit(fieldName(id, "Builtin"), template.builtin);
+		else edit(fieldName(id, "Format"), template.format);
+		if (val("ReasoningEffort")) edit(fieldName(id, "Effort"), "original");
+		if (val("Speed")) edit(fieldName(id, "Speed"), "original");
+		if (template.url) edit(fieldName(id, "URL"), template.url);
+		switchEditor("custom:" + id);
+	}
+
+	async function deleteProvider(p) {
+		if (saving) return toast("请等待当前保存完成。");
+		const base = view.providers[0];
+		const tasks = Object.keys(TASKS).filter(t => val(t + "Provider") === p.id);
+		const impact = tasks.map(t => {
+			if (t === "Image") return "绘图关闭";
+			if (t) return TASKS[t] + "跟随对话";
+			return p.id !== base.id && configured(base) ? "对话改用 " + base.label : "对话需重新配置";
+		});
+		const message = ["从面板删除「" + p.label + "」及其密钥？", impact.join("，"), "保存后生效，放弃可恢复。"].filter(Boolean).join("\n");
+		if (!(await ask("删除服务商", message, { confirm: "删除", danger: true }))) return;
+		for (const t of tasks) assign(t, t ? "" : base.id, true);
+		if (p.custom) {
+			for (const field of view.customFields) delete draft[fieldName(p.cid, field)];
+			edit("CustomIds", idsOf(val).filter(other => other !== p.cid).join(","));
+		} else {
+			// 面板值覆盖模块参数，直接移除设置会使旧密钥重新生效。
+			const key = keyName(p);
+			edit(key, view.secrets[key] ? null : "");
+			for (const name of Object.keys(view.values)) {
+				if (name.startsWith(p.arg)) edit(name, name === modelName(p) ? p.model : name.endsWith("Format") ? "openai" : "");
+			}
+		}
+		tested = tested.filter(id => id !== p.id);
+		editingId = provider().id;
+		finishEditor(false);
+		loadModes();
+	}
+
+	// ---------- 启动 ----------
+
+	notice("正在载入", "稍等一下……");
+	(async () => {
+		const result = await api("state");
+		if (!result.ok) {
+			// 过期的提示已经由 api 画好了，只有还停在「载入中」才换成失败的原因
+			if (view === null && app.querySelector("h1")?.textContent === "正在载入") notice("打不开", result.error || "加载失败。");
+			return;
+		}
+		showSettings(result);
+	})();
+}

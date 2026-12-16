@@ -1,12 +1,12 @@
-import { resolveConfig, resolveImageConfig } from "../config.mjs";
-import { customName, customProviderId, parseIds, parseProviderId } from "../custom.mjs";
-import { isEnabled } from "../features.mjs";
-import { modeView } from "../mode-view.mjs";
-import { TASKS } from "../modes.mjs";
-import { PROVIDERS } from "../providers.mjs";
-import { persistSettings, settingsSnapshot } from "../settings.mjs";
+import { resolveConfig, resolveImageConfig } from "../config/config.mjs";
+import { customName, customProviderId, parseIds, parseProviderId } from "../config/custom.mjs";
+import { isEnabled } from "../features/features.mjs";
+import { modeView } from "../models/mode-view.mjs";
+import { TASKS } from "../models/modes.mjs";
+import { PROVIDERS } from "../config/providers.mjs";
+import { persistSettings, settingsSnapshot } from "../config/settings.mjs";
 import { BLOCKED, ORIGIN_ERROR } from "../security/credentials.mjs";
-import { isSettingName, normalizeValues, validateBalanceSettings } from "../settings-rules.mjs";
+import { isSettingName, normalizeValues, validateBalanceSettings } from "../config/settings-rules.mjs";
 import { modeTarget, providerConfig, ApiError } from "./api-common.mjs";
 import { buildView } from "./view.mjs";
 

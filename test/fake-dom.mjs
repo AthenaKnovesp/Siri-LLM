@@ -1,7 +1,7 @@
 import vm from "node:vm";
 
 /**
- * 一个够用的假网页环境，用来在 Node 里运行设置面板的网页端程序（src/web-client.mjs）。
+ * 一个够用的假网页环境，用来在 Node 里运行设置面板的网页端程序（src/web/web-client.mjs）。
  * 只实现它用到的那几样；没实现的接口（比如 innerHTML）程序一用就会失败，正好当成安全检查。
  */
 

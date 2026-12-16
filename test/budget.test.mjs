@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { secondsLeft } from "../src/budget.mjs";
+import { secondsLeft } from "../src/core/budget.mjs";
 
 test("secondsLeft：刚开始是全部时间，用掉一半剩一半，超时之后是负数；毫秒向下取整", () => {
 	assert.equal(secondsLeft(1000, 60, 1000), 60);

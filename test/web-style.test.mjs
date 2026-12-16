@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { STYLE } from "../src/web-style.mjs";
+import { STYLE } from "../src/web/web-style.mjs";
 
 /** 取样式里 from 之后的第一个 :root 块的内容（这些块里没有嵌套的花括号） */
 const rootBlock = (from = 0) => {

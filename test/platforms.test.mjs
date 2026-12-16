@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { ARGUMENTS } from "../src/arguments.mjs";
+import { ARGUMENTS } from "../src/build/arguments.mjs";
 import { bundleOptions } from "../bundle-options.mjs";
-import { ENTRY_PATH, IMAGE_HOST, OAUTH_HOST, PATTERNS, SIRI_HOST } from "../src/constants.mjs";
-import { DEFAULT_SCRIPT_BASE, renderLoon, renderModule, renderQuanX, renderStash } from "../src/module.mjs";
+import { ENTRY_PATH, IMAGE_HOST, OAUTH_HOST, PATTERNS, SIRI_HOST } from "../src/core/constants.mjs";
+import { DEFAULT_SCRIPT_BASE, renderLoon, renderModule, renderQuanX, renderStash } from "../src/build/module.mjs";
 
 /**
  * 四个工具的配置文件：写法对照用户自己的去广告模块（芒果TV、优酷的 .lpx / .quanx.conf / .stoverride），

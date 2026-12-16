@@ -8,11 +8,11 @@ const { version } = JSON.parse(readFileSync(new URL("./package.json", import.met
  */
 export const bundleOptions = {
 	entryPoints: {
-		"SiriLLM.request": "src/request.entry.mjs",
-		"SiriLLM.account": "src/account.entry.mjs",
-		"SiriLLM.image": "src/image.entry.mjs",
-		"SiriLLM.panel": "src/panel.entry.mjs",
-		"SiriLLM.web": "src/web.entry.mjs",
+		"SiriLLM.request": "src/entries/request.entry.mjs",
+		"SiriLLM.account": "src/entries/account.entry.mjs",
+		"SiriLLM.image": "src/entries/image.entry.mjs",
+		"SiriLLM.panel": "src/entries/panel.entry.mjs",
+		"SiriLLM.web": "src/entries/web.entry.mjs",
 	},
 	outdir: "dist",
 	bundle: true,
@@ -25,6 +25,6 @@ export const bundleOptions = {
 	legalComments: "none",
 	// 固定严格模式，产物不随上级目录里的 tsconfig 变
 	tsconfigRaw: { compilerOptions: { alwaysStrict: true } },
-	// 设置面板的「关于」里显示版本号（src/web-api.mjs 里读它）
+	// 设置面板的「关于」里显示版本号（src/web/web-api.mjs 里读它）
 	define: { __SIRI_LLM_VERSION__: JSON.stringify(version) },
 };

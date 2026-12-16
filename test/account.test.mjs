@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setInput, surge } from "./surge-global.mjs";
-import { accountId, describeAccount, renderAccountName, run } from "../src/account.mjs";
-import { resolveConfig } from "../src/config.mjs";
-import { configId } from "../src/llm.mjs";
-import { readState, recordPass, recordRequest, recordTest, resetStats } from "../src/state.mjs";
+import { accountId, describeAccount, renderAccountName, run } from "../src/panel/account.mjs";
+import { resolveConfig } from "../src/config/config.mjs";
+import { configId } from "../src/llm/index.mjs";
+import { readState, recordPass, recordRequest, recordTest, resetStats } from "../src/core/state.mjs";
 import { argString, startFakeProvider } from "./helpers.mjs";
 
 const ACCOUNT_URL = "https://oauth2-open.qianwen.com/gateway/oauth2/me";

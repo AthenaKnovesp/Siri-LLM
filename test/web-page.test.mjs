@@ -3,10 +3,10 @@ import { test } from "node:test";
 import vm from "node:vm";
 import "./surge-global.mjs";
 import { openPanel } from "./panel-harness.mjs";
-import { ACTION_NAMES } from "../src/web-api.mjs";
-import { client } from "../src/web-client.mjs";
-import { pageHeaders, renderNoticePage, renderPanelPage } from "../src/web-page.mjs";
-import { STYLE } from "../src/web-style.mjs";
+import { ACTION_NAMES } from "../src/web/web-api.mjs";
+import { client } from "../src/web/web-client.mjs";
+import { pageHeaders, renderNoticePage, renderPanelPage } from "../src/web/web-page.mjs";
+import { STYLE } from "../src/web/web-style.mjs";
 
 const NONCE = "0123456789abcdef0123456789abcdef";
 const TOKEN = "a1b2c3d4e5f60718293a4b5c6d7e8f90";

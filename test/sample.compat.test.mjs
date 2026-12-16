@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { SIRI_VISION_MODEL_ID, buildComposeBody, buildSiriBody, buildSiriImageBody } from "../src/siri.mjs";
+import { SIRI_VISION_MODEL_ID, buildComposeBody, buildSiriBody, buildSiriImageBody } from "../src/siri/siri.mjs";
 import { joinDeltas, parseFrames } from "./helpers.mjs";
 
 /**

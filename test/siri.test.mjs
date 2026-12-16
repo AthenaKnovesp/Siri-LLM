@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { IMAGE_GONE, IMAGE_NOTICE, SIRI_IMAGE_MODEL_ID, SIRI_MODEL_ID, buildComposeBody, buildSiriBody, buildSiriImageBody, cleanSpeech, createSiriResponse, deriveSummary, describeShape, newSessionId, parseSiriRequest, sessionIdOf, splitText, stripImages, userText } from "../src/siri.mjs";
+import { IMAGE_GONE, IMAGE_NOTICE, SIRI_IMAGE_MODEL_ID, SIRI_MODEL_ID, buildComposeBody, buildSiriBody, buildSiriImageBody, cleanSpeech, createSiriResponse, deriveSummary, describeShape, newSessionId, parseSiriRequest, sessionIdOf, splitText, stripImages, userText } from "../src/siri/siri.mjs";
 import { joinDeltas, parseFrames } from "./helpers.mjs";
 
 const TEXT_ORDER = [

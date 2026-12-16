@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stubHttp } from "./helpers.mjs";
 import { openPanel } from "./panel-harness.mjs";
-import { readSettings } from "../src/settings.mjs";
-import { recordRequest } from "../src/state.mjs";
-import { handleApi } from "../src/web-api.mjs";
+import { readSettings } from "../src/config/settings.mjs";
+import { recordRequest } from "../src/core/state.mjs";
+import { handleApi } from "../src/web/web-api.mjs";
 
 const args = { Provider: "relay", RelayURL: "https://relay.example/v1", RelayModel: "alias" };
 const card = "模型供应商";

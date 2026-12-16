@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { resolveConfig } from "../src/config.mjs";
-import { UpstreamError, apiRoot, authHeaders } from "../src/llm.mjs";
-import { buildModelsRequest, isChatModel, listModels, parseModels } from "../src/models.mjs";
+import { resolveConfig } from "../src/config/config.mjs";
+import { UpstreamError, apiRoot, authHeaders } from "../src/llm/index.mjs";
+import { buildModelsRequest, isChatModel, listModels, parseModels } from "../src/models/models.mjs";
 import { reply, startUpstream } from "./helpers.mjs";
 
 test("apiRoot：去掉末尾的 /chat/completions 或 /messages 和多余的斜杠，其余原样", () => {

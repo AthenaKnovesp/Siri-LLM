@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ARGUMENTS } from "../src/arguments.mjs";
-import { parseArgument, resolveConfig } from "../src/config.mjs";
-import { ENTRY_PATH, IMAGE_HOST, IMAGE_PATH, OAUTH_HOST, PANEL_PATH, PATTERNS, SIRI_HOST } from "../src/constants.mjs";
-import { renderModule } from "../src/module.mjs";
+import { ARGUMENTS } from "../src/build/arguments.mjs";
+import { parseArgument, resolveConfig } from "../src/config/config.mjs";
+import { ENTRY_PATH, IMAGE_HOST, IMAGE_PATH, OAUTH_HOST, PANEL_PATH, PATTERNS, SIRI_HOST } from "../src/core/constants.mjs";
+import { renderModule } from "../src/build/module.mjs";
 
 const mod = renderModule({ version: "1.2.3", date: "2026-11-05 03:12:00" });
 const lines = mod.split("\n");

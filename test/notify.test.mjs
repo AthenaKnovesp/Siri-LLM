@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { setLogLevel } from "../src/log.mjs";
-import { notify } from "../src/notify.mjs";
+import { setLogLevel } from "../src/core/log.mjs";
+import { notify } from "../src/core/notify.mjs";
 
 /** 运行时把 console.log 收集起来 */
 function captureLogs(action) {

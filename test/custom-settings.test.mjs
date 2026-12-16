@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { IMAGE_PROVIDERS, resolveConfig, resolveImageConfig } from "../src/config.mjs";
-import { USER_AGENT } from "../src/constants.mjs";
-import { TEMPLATES } from "../src/custom.mjs";
-import { buildImageRequest } from "../src/image.mjs";
-import { bytesToBase64 } from "../src/bytes.mjs";
-import { clearSettings, loadArgs, readSettings, saveSettings } from "../src/settings.mjs";
-import { SETTING_NAMES, isSettingName, normalizeValues } from "../src/settings-rules.mjs";
-import { ApiError, handleApi } from "../src/web-api.mjs";
+import { IMAGE_PROVIDERS, resolveConfig, resolveImageConfig } from "../src/config/config.mjs";
+import { USER_AGENT } from "../src/core/constants.mjs";
+import { TEMPLATES } from "../src/config/custom.mjs";
+import { buildImageRequest } from "../src/features/image.mjs";
+import { bytesToBase64 } from "../src/core/bytes.mjs";
+import { clearSettings, loadArgs, readSettings, saveSettings } from "../src/config/settings.mjs";
+import { SETTING_NAMES, isSettingName, normalizeValues } from "../src/config/settings-rules.mjs";
+import { ApiError, handleApi } from "../src/web/web-api.mjs";
 import { argString, fakePng, startFakeProvider } from "./helpers.mjs";
 
 const ID = "ab12cd";

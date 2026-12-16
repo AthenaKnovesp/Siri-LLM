@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { base64ToBytes, bytesToBase64, describeImage, randomHex } from "../src/bytes.mjs";
+import { base64ToBytes, bytesToBase64, describeImage, randomHex } from "../src/core/bytes.mjs";
 import { fakeJpeg, fakePng, fakeWebp } from "./helpers.mjs";
 
 test("base64：各种长度（含补位、跨 3000 字节分段）的编码与 Node 的 Buffer 一致，且能还原", () => {

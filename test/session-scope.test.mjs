@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setInput, surge } from "./surge-global.mjs";
-import { SIRI_HOST } from "../src/constants.mjs";
-import { run } from "../src/main.mjs";
+import { SIRI_HOST } from "../src/core/constants.mjs";
+import { run } from "../src/siri/main.mjs";
 import { argString, parseFrames, siriBody, stubHttp } from "./helpers.mjs";
 
 const relay = { Provider: "relay", RelayURL: "https://a.example/v1", RelayModel: "m1", RelayKey: "fake-key" };

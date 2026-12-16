@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { cachedBalance, cachedBalanceInfo, getBalance, getBalanceInfo, supportsBalance } from "../src/balance.mjs";
-import { resolveConfig } from "../src/config.mjs";
-import { normalizeValues, validateBalanceSettings } from "../src/settings-rules.mjs";
+import { cachedBalance, cachedBalanceInfo, getBalance, getBalanceInfo, supportsBalance } from "../src/features/balance.mjs";
+import { resolveConfig } from "../src/config/config.mjs";
+import { normalizeValues, validateBalanceSettings } from "../src/config/settings-rules.mjs";
 import { startFakeProvider } from "./helpers.mjs";
 
 const deepseek = (key = "sk-ds-1234567890") => resolveConfig({ Provider: "deepseek", DeepSeekKey: key });

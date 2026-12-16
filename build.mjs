@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { build } from "esbuild";
 import { bundleOptions } from "./bundle-options.mjs";
-import { DEFAULT_SCRIPT_BASE, renderLoon, renderModule, renderQuanX, renderStash } from "./src/module.mjs";
+import { DEFAULT_SCRIPT_BASE, renderLoon, renderModule, renderQuanX, renderStash } from "./src/build/module.mjs";
 
 /**
  * 构建：把入口打成各个代理工具都能直接加载的单文件脚本（dist/），

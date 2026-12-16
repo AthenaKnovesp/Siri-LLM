@@ -3,7 +3,7 @@
  *
  *   npm run dev          然后打开 http://localhost:5191/
  *
- * 做法：把浏览器的请求交给真正的 src/web.mjs 脚本处理（假的 Surge 全局环境来自 test/），
+ * 做法：把浏览器的请求交给真正的 src/web/web.mjs 脚本处理（假的 Surge 全局环境来自 test/），
  * 模型、画图、模型列表、余额这些服务商接口由一个本地的假服务代答，所以可在本机测试连接、选择模型和预览绘图结果。
  * 数据只存在内存里，重启就清空。改了样式，刷新页面就能看到，不用重启。
  */
@@ -11,12 +11,12 @@ import { statSync } from "node:fs";
 import { createServer } from "node:http";
 import { crc32, deflateSync } from "node:zlib";
 import { surge } from "../test/surge-global.mjs";
-import { parseArgument, resolveConfig } from "../src/config.mjs";
-import { configId } from "../src/llm.mjs";
-import { ENTRY_PATH, OAUTH_HOST } from "../src/constants.mjs";
-import { PROVIDERS } from "../src/providers.mjs";
-import { recordPass, recordRequest, recordTest } from "../src/state.mjs";
-import { run } from "../src/web.mjs";
+import { parseArgument, resolveConfig } from "../src/config/config.mjs";
+import { configId } from "../src/llm/index.mjs";
+import { ENTRY_PATH, OAUTH_HOST } from "../src/core/constants.mjs";
+import { PROVIDERS } from "../src/config/providers.mjs";
+import { recordPass, recordRequest, recordTest } from "../src/core/state.mjs";
+import { run } from "../src/web/web.mjs";
 import { argString, startUpstream } from "../test/helpers.mjs";
 
 const PORT = Number(process.env.PORT) || 5191;
@@ -25,7 +25,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // 每次出页面都重新读样式，改了刷新就生效
 async function fresh(html) {
-	const file = new URL("../src/web-style.mjs", import.meta.url);
+	const file = new URL("../src/web/web-style.mjs", import.meta.url);
 	const { STYLE } = await import(`${file.href}?v=${statSync(file).mtimeMs}`);
 	return html.replace(/(<style[^>]*>)[\s\S]*?<\/style>/, (_, open) => open + STYLE + "</style>");
 }

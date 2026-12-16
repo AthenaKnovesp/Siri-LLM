@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setInput, surge } from "./surge-global.mjs";
-import { describeAccount } from "../src/account.mjs";
-import { bytesToBase64 } from "../src/bytes.mjs";
-import { BLANK_REFINEMENTS, DEFAULT_COMPOSE_PROMPT, DEFAULT_REFINEMENTS, composeSystem } from "../src/compose.mjs";
-import { defaultSystemPrompt, resolveConfig } from "../src/config.mjs";
-import { IMAGE_HOST, IMAGE_PATH, SIRI_HOST } from "../src/constants.mjs";
-import { MAX_IMAGE_BYTES } from "../src/image.mjs";
-import { run } from "../src/main.mjs";
-import { run as serveImage } from "../src/serve-image.mjs";
-import { IMAGE_GONE, IMAGE_NOTICE, SIRI_VISION_MODEL_ID } from "../src/siri.mjs";
-import { DEFAULT_VISION_PROMPT, noVisionText } from "../src/vision.mjs";
+import { describeAccount } from "../src/panel/account.mjs";
+import { bytesToBase64 } from "../src/core/bytes.mjs";
+import { BLANK_REFINEMENTS, DEFAULT_COMPOSE_PROMPT, DEFAULT_REFINEMENTS, composeSystem } from "../src/features/compose.mjs";
+import { defaultSystemPrompt, resolveConfig } from "../src/config/config.mjs";
+import { IMAGE_HOST, IMAGE_PATH, SIRI_HOST } from "../src/core/constants.mjs";
+import { MAX_IMAGE_BYTES } from "../src/features/image.mjs";
+import { run } from "../src/siri/main.mjs";
+import { run as serveImage } from "../src/features/serve-image.mjs";
+import { IMAGE_GONE, IMAGE_NOTICE, SIRI_VISION_MODEL_ID } from "../src/siri/siri.mjs";
+import { DEFAULT_VISION_PROMPT, noVisionText } from "../src/features/vision.mjs";
 import { AGENTS, argString, composeBody, fakeJpeg, fakePng, joinDeltas, parseFrames, reply, siriBody, startFakeProvider, startUpstream, visionBody } from "./helpers.mjs";
 
 const IMG = { type: "image_url", image_url: { url: "data:image/jpeg;base64,QUJDRA==" } };

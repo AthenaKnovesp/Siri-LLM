@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_ACCOUNT_TEXT, IMAGE_PROVIDERS, TIMEOUT, defaultSystemPrompt, normalizeRelayURL, parseArgument, resolveConfig, resolveImageConfig } from "../src/config.mjs";
-import { DEFAULT_COMPOSE_PROMPT } from "../src/compose.mjs";
-import { DEFAULT_VISION_PROMPT } from "../src/vision.mjs";
-import { resolveProviderName } from "../src/providers.mjs";
+import { DEFAULT_ACCOUNT_TEXT, IMAGE_PROVIDERS, TIMEOUT, defaultSystemPrompt, normalizeRelayURL, parseArgument, resolveConfig, resolveImageConfig } from "../src/config/config.mjs";
+import { DEFAULT_COMPOSE_PROMPT } from "../src/features/compose.mjs";
+import { DEFAULT_VISION_PROMPT } from "../src/features/vision.mjs";
+import { resolveProviderName } from "../src/config/providers.mjs";
 import { argString } from "./helpers.mjs";
 
 test("parseArgument：值里可以放 & = % + 这些字符，不会被截断", () => {

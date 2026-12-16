@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { bytesToBase64 } from "../src/bytes.mjs";
-import { IMAGE_HOST, IMAGE_PATH } from "../src/constants.mjs";
-import { MAX_IMAGE_BYTES, buildImageRequest, generateImage, inspectImage, parseImageResponse, publishImage } from "../src/image.mjs";
-import { loadImage } from "../src/state.mjs";
+import { bytesToBase64 } from "../src/core/bytes.mjs";
+import { IMAGE_HOST, IMAGE_PATH } from "../src/core/constants.mjs";
+import { MAX_IMAGE_BYTES, buildImageRequest, generateImage, inspectImage, parseImageResponse, publishImage } from "../src/features/image.mjs";
+import { loadImage } from "../src/core/state.mjs";
 import { fakeJpeg, fakePng, reply, startFakeProvider, startUpstream, stubHttp } from "./helpers.mjs";
 
 const imageCfg = (baseURL, extra = {}) => ({ ok: true, provider: "relay", label: "中转", baseURL, key: "k-img", model: "img-1", extra });
@@ -213,7 +213,7 @@ test("publishImage：超过一块的大图分块存，上限那么大的图也�
 });
 
 test("设置面板里写的图片大小上限，和代码里的一致", () => {
-	assert.ok(readFileSync(new URL("../src/web-client.mjs", import.meta.url), "utf8").includes(`图片要小于 ${MAX_IMAGE_BYTES / 1e6} MB`));
+	assert.ok(readFileSync(new URL("../src/web/web-client.mjs", import.meta.url), "utf8").includes(`图片要小于 ${MAX_IMAGE_BYTES / 1e6} MB`));
 });
 
 test("inspectImage：给出格式和尺寸；太大、认不出格式时抛出和发布图片时一样的说明，而且不存任何东西", () => {

@@ -3,10 +3,10 @@ import { test } from "node:test";
 import { setInput, surge } from "./surge-global.mjs";
 import { argString, fakePng, siriBody, stubHttp } from "./helpers.mjs";
 import { openPanel } from "./panel-harness.mjs";
-import { run } from "../src/main.mjs";
-import { readSettings } from "../src/settings.mjs";
-import { readState, recordRequest } from "../src/state.mjs";
-import { handleApi } from "../src/web-api.mjs";
+import { run } from "../src/siri/main.mjs";
+import { readSettings } from "../src/config/settings.mjs";
+import { readState, recordRequest } from "../src/core/state.mjs";
+import { handleApi } from "../src/web/web-api.mjs";
 
 const args = { Provider: "relay", RelayURL: "https://relay.example/v1", RelayModel: "m", ImageProvider: "relay", ImageModel: "img" };
 const api = (action, body) => handleApi(action, JSON.stringify(body));

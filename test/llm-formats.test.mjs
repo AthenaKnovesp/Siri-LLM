@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { resolveConfig } from "../src/config.mjs";
-import { USER_AGENT } from "../src/constants.mjs";
-import { IMAGE_TOOL } from "../src/image.mjs";
-import { UpstreamError, apiRoot, authHeaders, buildRequest, callModel, imageRejected, mergeHeaders, parseResponse, requestHeaders, stripThinking } from "../src/llm.mjs";
+import { resolveConfig } from "../src/config/config.mjs";
+import { USER_AGENT } from "../src/core/constants.mjs";
+import { IMAGE_TOOL } from "../src/features/image.mjs";
+import { UpstreamError, apiRoot, authHeaders, buildRequest, callModel, imageRejected, mergeHeaders, parseResponse, requestHeaders, stripThinking } from "../src/llm/index.mjs";
 import { reply, startUpstream } from "./helpers.mjs";
 
 const text = t => ({ role: "user", parts: [{ type: "text", text: t }] });

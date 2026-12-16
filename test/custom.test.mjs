@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CUSTOM_FIELDS, FORMATS, MAX_CUSTOM, TEMPLATES, customName, customProviderId, isCustomId, parseBody, parseCustomName, parseHeaders, parseIds, parseProviderId, readCustom, resolveCustom } from "../src/custom.mjs";
-import { DEFAULT_AZURE_VERSION, normalizeAzureURL, normalizeRelayURL } from "../src/urls.mjs";
+import { CUSTOM_FIELDS, FORMATS, MAX_CUSTOM, TEMPLATES, customName, customProviderId, isCustomId, parseBody, parseCustomName, parseHeaders, parseIds, parseProviderId, readCustom, resolveCustom } from "../src/config/custom.mjs";
+import { DEFAULT_AZURE_VERSION, normalizeAzureURL, normalizeRelayURL } from "../src/config/urls.mjs";
 
 /** 一份自定义服务商的设置（编号 ab12cd），再加上编号清单 */
 const profile = (extra = {}, id = "ab12cd") => ({ CustomIds: id, ...Object.fromEntries(Object.entries(extra).map(([field, value]) => [customName(id, field), value])) });
@@ -185,7 +185,7 @@ test("normalizeAzureURL：只留资源地址；多写的 /openai、/openai/v1、
 });
 
 test("normalizeRelayURL 搬到了 urls.mjs，config.mjs 里仍然能取到同一个函数", async () => {
-	const config = await import("../src/config.mjs");
+	const config = await import("../src/config/config.mjs");
 	assert.equal(config.normalizeRelayURL, normalizeRelayURL);
 	assert.equal(normalizeRelayURL("https://a.test"), "https://a.test/v1");
 });

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setInput, surge } from "./surge-global.mjs";
-import { IMAGE_HOST, IMAGE_PATH } from "../src/constants.mjs";
-import { publishImage } from "../src/image.mjs";
-import { run } from "../src/serve-image.mjs";
+import { IMAGE_HOST, IMAGE_PATH } from "../src/core/constants.mjs";
+import { publishImage } from "../src/features/image.mjs";
+import { run } from "../src/features/serve-image.mjs";
 import { argString, fakeJpeg, fakePng } from "./helpers.mjs";
 
 /** 触发一次图片脚本，返回 $done 的参数 */

@@ -1,14 +1,14 @@
-import { requestSecrets } from "../redact.mjs";
-import { describeAccount } from "../account.mjs";
-import { getBalanceInfo, supportsBalance } from "../balance.mjs";
-import { bytesToBase64 } from "../bytes.mjs";
-import { testCapability } from "../capability.mjs";
-import { resolveConfig, resolveImageConfig } from "../config.mjs";
-import { generateImage, inspectImage } from "../image.mjs";
-import { failureText } from "../llm.mjs";
-import { loadArgs } from "../settings.mjs";
-import { readState, recordTest } from "../state.mjs";
-import { testModel } from "../test-model.mjs";
+import { requestSecrets } from "../security/redact.mjs";
+import { describeAccount } from "../panel/account.mjs";
+import { getBalanceInfo, supportsBalance } from "../features/balance.mjs";
+import { bytesToBase64 } from "../core/bytes.mjs";
+import { testCapability } from "../models/capability.mjs";
+import { resolveConfig, resolveImageConfig } from "../config/config.mjs";
+import { generateImage, inspectImage } from "../features/image.mjs";
+import { failureText } from "../llm/index.mjs";
+import { loadArgs } from "../config/settings.mjs";
+import { readState, recordTest } from "../core/state.mjs";
+import { testModel } from "../models/test-model.mjs";
 import { WAIT, plain, balanceDetails, editorArgs, ApiError } from "./api-common.mjs";
 import { draftArgs } from "./save.mjs";
 

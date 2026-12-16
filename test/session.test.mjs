@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { KEEP_CHARS, KEEP_MESSAGES, KEEP_MS, KEEP_PHOTO_CHARS, KEEP_SESSIONS, clearConversations, conversationScope, recallConversation as recall, rememberConversation as remember } from "../src/session.mjs";
-import { IMAGE_GONE } from "../src/siri.mjs";
+import { KEEP_CHARS, KEEP_MESSAGES, KEEP_MS, KEEP_PHOTO_CHARS, KEEP_SESSIONS, clearConversations, conversationScope, recallConversation as recall, rememberConversation as remember } from "../src/siri/session.mjs";
+import { IMAGE_GONE } from "../src/siri/siri.mjs";
 
 const recallConversation = (id, now) => recall(id, "test", now);
 const rememberConversation = (id, messages, now) => remember(id, messages, "test", now);

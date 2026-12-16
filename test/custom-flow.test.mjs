@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setInput, surge } from "./surge-global.mjs";
-import { bytesToBase64 } from "../src/bytes.mjs";
-import { run } from "../src/main.mjs";
-import { noVisionText } from "../src/vision.mjs";
+import { bytesToBase64 } from "../src/core/bytes.mjs";
+import { run } from "../src/siri/main.mjs";
+import { noVisionText } from "../src/features/vision.mjs";
 import { AGENTS, argString, fakePng, joinDeltas, parseFrames, reply, siriBody, startFakeProvider, startUpstream, visionBody } from "./helpers.mjs";
 
 /**

@@ -1,4 +1,4 @@
-import { EFFORTS, normalizeSpeed } from "../modes.mjs";
+import { EFFORTS, normalizeSpeed } from "../models/modes.mjs";
 import { UpstreamError, errorMessage } from "./errors.mjs";
 
 /**

@@ -1,6 +1,6 @@
-import { customName, customProviderId, parseCustomName, parseProviderId } from "../custom.mjs";
-import { PROVIDERS } from "../providers.mjs";
-import { origin } from "../urls.mjs";
+import { customName, customProviderId, parseCustomName, parseProviderId } from "../config/custom.mjs";
+import { PROVIDERS } from "../config/providers.mjs";
+import { origin } from "../config/urls.mjs";
 
 const keys = new Map(Object.entries(PROVIDERS).map(([id, { arg }]) => [arg + "Key", id]));
 
