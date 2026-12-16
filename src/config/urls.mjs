@@ -45,7 +45,15 @@ export function normalizeAzureURL(raw) {
 
 /** 脚本环境没有统一的 URL 构造器。只接受没有用户信息的 HTTP(S) 主机，按默认端口比较源。 */
 export function origin(url) {
-	if (typeof url !== "string" || /[?&#](?:api[-_]?key|key|(?:access[-_]?|refresh[-_]?)?token|secret|password|authorization)=/i.test(url)) return "";
+	if (typeof url !== "string") return "";
+	const query = url.search(/[?#]/);
+	if (query >= 0) {
+		try {
+			if (/[?&#](?:(?:x[-_])?api[-_]?key|key|(?:access[-_]?|refresh[-_]?)?token|secret|password|authorization)=/i.test(decodeURIComponent(url.slice(query)))) return "";
+		} catch {
+			return "";
+		}
+	}
 	const match = /^(https?):\/\/([a-z0-9.-]+|\[[a-f0-9:]+\])(?::(\d{1,5}))?(?=[/?#]|$)/i.exec(url);
 	if (!match || /[\s\\\u0000-\u001f\u007f]/.test(url)) return "";
 	const scheme = match[1].toLowerCase();

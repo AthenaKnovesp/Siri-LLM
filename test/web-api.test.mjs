@@ -318,6 +318,7 @@ test("save：remove 删掉保存项，这一项重新用模块参数；remove �
 	assert.deepEqual(view.saved, ["Timeout"]);
 	await rejects(api("save", { remove: ["Nope"] }), 400, /要恢复的设置项不对/);
 	await rejects(api("save", { remove: "GrokModel" }), 400, /要恢复的设置项不对/);
+	await rejects(api("save", { remove: [["GrokModel"]] }), 400, /要恢复的设置项不对/);
 	await rejects(api("save", { remove: ["toString"] }), 400, /要恢复的设置项不对/);
 	assert.deepEqual(readSettings(), { Timeout: "80" });
 });

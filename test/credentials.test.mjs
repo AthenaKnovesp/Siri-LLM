@@ -118,7 +118,7 @@ test("编辑供应商只影响本次连接和模型查询，非法编辑对象�
 
 test("接口地址不能包含用户名、口令或认证查询参数，拒绝时不回显原值", async () => {
 	fresh();
-	for (const url of ["https://user:private-value@relay.test", "https://relay.test:65536", "https://relay.test/v1?api_key=private-value", "http://example.test/v1?access_token=private-value"]) {
+	for (const url of ["https://user:private-value@relay.test", "https://relay.test:65536", "https://relay.test/v1?api_key=private-value", "http://example.test/v1?access_token=private-value", "https://relay.test/v1?api%5Fkey=private-value", "https://relay.test/v1?x-api-key=private-value"]) {
 		for (const field of ["RelayURL", "Custom_abc_URL"]) {
 			await assert.rejects(save({ [field]: url }), error => error.status === 400 && !error.message.includes("private-value"));
 		}
@@ -135,4 +135,17 @@ test("面板保存后宿主重读时，模块密钥不能跟随面板改到另�
 	assert.equal(resolveConfig(args).ok, false);
 	assert.equal((await api("reset")).config.ok, true);
 	assert.equal(loadArgs().RelayKey, "new-credential");
+});
+
+test("非标准名称的 Bearer 和 Basic 认证值不能经回答或测试记录回显", async t => {
+	fresh();
+	await save({ ...custom, Custom_abc_Headers: "X-Service: Bearer header-private-value", Custom_abc_Body: '{"nested":{"client":"Basic body-private-value"}}' });
+	stubHttp(t, "post", (_, done, n) => done(null, { status: 200 }, JSON.stringify({
+		choices: [{ message: { content: n === 1 ? "header-private-value" : "body-private-value" } }],
+	})));
+	for (let i = 0; i < 2; i++) {
+		const result = await api("test");
+		assert.equal(result.ok, false);
+		assert.doesNotMatch(JSON.stringify([result, surge.store.get("SiriLLM")]), /private-value/);
+	}
 });
