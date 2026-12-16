@@ -285,9 +285,9 @@ test("对话测试不附带绘图工具，DeepSeek 可以按所选思考强度�
 	assert.equal(feedback.length, 1);
 	const [context] = feedback;
 	assert.equal(context.querySelector("details").querySelector(".check-error"), null);
-	assert.equal(JSON.parse(requests[0].body).tools, undefined);
+	assert.equal(requests.length, 2);
+	for (const request of requests) assert.equal(JSON.parse(request.body).tools, undefined);
 	assert.match(context.textContent, /多轮对话[\s\S]*思考：发送 High · 实际 未确认/);
-	assert.equal(requests.length, 1);
 });
 
 test("连接测试和能力检测的验证结果能同步给正在查看的供应商", async t => {
@@ -304,7 +304,8 @@ test("连接测试和能力检测的验证结果能同步给正在查看的供�
 	panel.row("任务分配", "对话").querySelector("button").click();
 	await panel.settle();
 	const context = panel.row("任务分配", "对话").querySelector(".check-feedback");
-	assert.match(context.textContent, /多轮对话[\s\S]*调用 1 次.*模型 \d+ ms/);
+	assert.match(context.textContent, /普通对话 · 调用 1 次.*模型 \d+ ms/);
+	assert.match(context.textContent, /多轮对话 · 未发送模型请求/);
 	assert.equal(option(panel, "响应速度", "fast").disabled, true);
 	assert.match(chatRow(panel).textContent, /拒绝/);
 	assert.equal(requests.length, 2);

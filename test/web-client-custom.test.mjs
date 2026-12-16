@@ -58,8 +58,8 @@ const pong = { choices: [{ message: { content: "pong" } }] };
 
 /** 只替换上游 HTTP 响应，面板和后端仍走实际的连接测试、参数校验和缓存逻辑。 */
 function stubProvider(t) {
-	return stubHttp(t, "post", ({ url }, done) => {
-		let body = pong;
+	return stubHttp(t, "post", ({ url, body: request }, done) => {
+		let body = request.includes("7319") ? { choices: [{ message: { content: "7319" } }] } : pong;
 		if (url.endsWith("/responses")) body = { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "pong" }] }] };
 		if (url.endsWith("/messages")) body = { content: [{ type: "text", text: "pong" }] };
 		if (url.endsWith("/images/generations")) body = { data: [{ b64_json: bytesToBase64(fakePng(32, 32)) }] };

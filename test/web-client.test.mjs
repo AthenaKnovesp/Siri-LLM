@@ -304,7 +304,7 @@ test("概览：按页面顺序测试对话、绘图、写作和识图，分别�
 		const { model } = JSON.parse(request.body);
 		const reply = model === "writer" ? { content: [{ type: "text", text: "周末快乐\n@@@\n第一\n第二\n第三" }] } :
 			model === "grok-imagine-image-2.0" ? { data: [{ b64_json: bytesToBase64(fakePng(64, 48)) }] } :
-			{ choices: [{ message: { content: model === "eye" ? "红色" : "pong" } }] };
+			{ choices: [{ message: { content: model === "eye" ? "红色" : request.body.includes("7319") ? "7319" : "pong" } }] };
 		done(null, { status: 200 }, JSON.stringify(reply));
 	});
 	assert.match(panel.hero().textContent, /含实际绘图，可能收费/);
@@ -312,10 +312,12 @@ test("概览：按页面顺序测试对话、绘图、写作和识图，分别�
 	assert.equal(panel.button("测试连接").disabled, true);
 	assert.match(panel.hero().textContent, /检测中/);
 	await panel.settle();
-	assert.deepEqual(calls.map(c => JSON.parse(c.body).model), ["m1", "grok-imagine-image-2.0", "writer", "eye"]);
-	assert.match(calls[1].url, /\/images\/generations$/);
-	assert.match(calls[2].body, /写一句周末问候/);
-	assert.match(calls[3].body, /data:image\/png;base64/);
+	assert.deepEqual(calls.map(c => JSON.parse(c.body).model), ["m1", "m1", "grok-imagine-image-2.0", "writer", "eye"]);
+	assert.match(calls[0].body, /只回复：pong/);
+	assert.match(calls[1].body, /只回复刚才的数字/);
+	assert.match(calls[2].url, /\/images\/generations$/);
+	assert.match(calls[3].body, /写一句周末问候/);
+	assert.match(calls[4].body, /data:image\/png;base64/);
 	for (const task of panel.hero().querySelector(".hero").children) {
 		const meta = task.querySelector(".provider-meta");
 		assert.ok(meta.querySelector(".eyebrow"));
@@ -396,7 +398,7 @@ test("清除统计：顶部卡片里显示着的测试结果也一起清掉", as
 	const panel = await openPanel({ args: { Provider: "relay", RelayURL: `${up.url}/v1`, RelayModel: "m1" } });
 	panel.button("测试连接").click();
 	await panel.settle();
-	assert.match(panel.heroValue("最近测试"), /^1\/3 通过/, "同一模型返回 pong 仅表示对话通过");
+	assert.match(panel.heroValue("最近测试"), /^0\/3 通过/, "只返回 pong 无法通过多轮对话检测");
 	panel.cardButton("维护", "请求统计").click();
 	panel.answer("清除");
 	await panel.settle();
@@ -737,7 +739,7 @@ test("模型页只测当前供应商，概览独立判断各项，写作失败�
 	const statuses = () => panel.hero().querySelector(".hero").children.map(r => r.querySelector(".badge")?.textContent);
 	const calls = stubHttp(t, "post", (request, done) => {
 		const model = JSON.parse(request.body).model;
-		const content = request.body.includes("图片的主要颜色") ? "red" : model;
+		const content = request.body.includes("图片的主要颜色") ? "red" : request.body.includes("7319") ? "7319" : model;
 		done(null, { status: 200 }, JSON.stringify({ choices: [{ message: { content } }] }));
 	});
 	panel.choose(panel.select("模型供应商", "供应商"), "grok");
@@ -755,8 +757,8 @@ test("模型页只测当前供应商，概览独立判断各项，写作失败�
 	assert.ok(panel.hero().querySelector(".last-test").querySelector(".value").hasClass("bad"));
 	assert.equal(panel.value("模型供应商", "供应商"), "Grok");
 	assert.equal(panel.section("模型供应商").querySelector(".result"), null);
-	assert.deepEqual(calls.map(call => call.headers.Authorization), ["Bearer " + GROK.GrokKey, "Bearer relay-key", "Bearer relay-key", "Bearer " + GROK.GrokKey]);
-	assert.deepEqual(calls.map(call => JSON.parse(call.body).model), ["grok-4.7", "m1", "writer", "grok-4.7"]);
+	assert.deepEqual(calls.map(call => call.headers.Authorization), ["Bearer " + GROK.GrokKey, "Bearer relay-key", "Bearer relay-key", "Bearer relay-key", "Bearer " + GROK.GrokKey]);
+	assert.deepEqual(calls.map(call => JSON.parse(call.body).model), ["grok-4.7", "m1", "m1", "writer", "grok-4.7"]);
 	assert.deepEqual(readSettings(), {});
 });
 
@@ -979,8 +981,8 @@ test("任务分配：检测与对应配置同组，折叠后重新展开保留�
 	panel.expand(title);
 	assert.deepEqual(panel.row(title, "对话").findAll(el => el.hasClass("badge")).map(el => el.textContent), ["通过"]);
 	assert.doesNotMatch(panel.row(title, "对话").textContent, /绘图工具调用/);
-	assert.equal(post.length, 1);
-	assert.equal(JSON.parse(post[0].body).tools, undefined);
+	assert.equal(post.length, 2);
+	for (const request of post) assert.equal(JSON.parse(request.body).tools, undefined);
 });
 
 test("绘图任务只选择已测试且支持绘图的供应商，启用后才能测试绘图", async t => {

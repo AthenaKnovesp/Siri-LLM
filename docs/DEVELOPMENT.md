@@ -155,7 +155,7 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 
 ## 诊断和性能验证
 
-- `test` 不传 `capability` 时执行普通连接测试。传入 `tools`、`context`、`compose` 或 `vision` 时只运行对应样例，结果不覆盖连接测试。`tools` 检查 `generate_image` 是否带有效描述，不执行绘图。「一键测试」按页面顺序执行 `context`、`draw`、`compose`、`vision`，跳过关闭的任务。批量测试仅在对话接管开启且已分配绘图模型时调用 `draw`。点击预览直接读取本次返回的图片。
+- `test` 不传 `capability` 时执行普通连接测试。传入 `tools`、`context`、`compose` 或 `vision` 时只运行对应样例，结果不覆盖连接测试。`tools` 检查 `generate_image` 是否带有效描述，不执行绘图。概览和任务分配的对话测试依次调用普通连接测试和 `context`，都传入 `temporary: true`。两项都通过才算成功，结果合并到 `ui.checks.chat`。两个入口的批量测试都按对话、绘图、写作、识图的顺序执行，跳过关闭的任务。批量测试仅在对话接管开启且已分配绘图模型时调用 `draw`。点击预览直接读取本次返回的图片。
 - 纯绘图配置在编辑器中单独调用 `draw`，传入 `editingProvider` 和草稿。成功后按实际绘图请求记录连接指纹，不覆盖最近的对话测试，不自动分配任务。普通配置仍沿用独立的 `ImageModel` 或预设图片模型。所有绘图测试按实际请求指纹记录到 `SiriLLM.imageTests`，最多保留 26 条，概览从 `config.image.testOk` 读取匹配的结果。测试图片和上游错误原文不写入这份记录。
 - `history[].metrics` 包括实际 HTTP 次数 `calls` 和按需记录的 `modelMs`、`imageMs`、`downloadMs`、`localMs`。总耗时从进入请求脚本算到组装完响应，含读取和保存前文，不含统计写入和交付给宿主的时间。模型阶段包含构造请求、等待、重发和解析。本地阶段是其余耗时。
 - `performance` 按功能、服务商、模型及发送的思考和速度档位分组。绘图仅按图片模型统计。`samples` 是成功计时样本数，`counted` 是有实际调用数的记录数。`balanceInfo` 提供缓存状态、是否刷新失败、毫秒时间戳和展示时间，原有 `balance` 仍为金额文本或 null。

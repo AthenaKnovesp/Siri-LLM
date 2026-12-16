@@ -91,7 +91,7 @@ You can assign a profile once it passes the relevant test and its settings are c
 
 **每系最新** (Latest in each family) uses dashed outlines to mark the latest models. Older versions remain searchable and selectable. Choose **全部** (All) to hide the outlines. Icons are hints. Effort and speed require a provider declaration, an exact match in official API documentation, or a matching response from a test. API documentation does not apply to subscriptions or relays with the same model name. Tap **刷新模型** (Refresh models) to update the catalog.
 
-You can save settings marked **待验证** (Pending). Tap **测试连接** (Test connection) to try them. With image generation enabled, use **测试工具组合** (Test with tools) to verify the same settings with tools. This checks the tool call without generating an image. Pending combinations stay blocked for new assignments and regular requests. If the provider accepts a Fast request and explicitly reports Standard, the speed check passes. The panel shows **Fast · 实际 Standard** and future requests still ask for Fast.
+You can save settings marked **待验证** (Pending). Tap **测试连接** (Test connection) to try them. With image generation enabled, use **测试工具组合** (Test with tools) to verify the same settings with tools. This checks the tool call without generating an image. Pending combinations stay blocked for new assignments and regular requests. If the provider accepts a Fast request and explicitly reports Standard, the speed check passes. The speed selector still shows **Fast**. Test details show the actual tier, and future requests still ask for Fast.
 
 To find image models for an existing API key or relay, select its profile under **任务分配 → 绘图** and tap **识别绘图模型**. Use the recommendation or pick a model manually. Checking the catalog does not generate an image. ChatGPT can decide when to draw while the selected profile handles image generation.
 
@@ -99,11 +99,11 @@ To use `gpt-image-2`, add a separate GPT profile, select the model, and tap **�
 
 **Test connection** requires a visible answer that finishes normally. Empty replies, reasoning alone, truncated replies, and interrupted streams fail the test. Renaming a profile preserves its test result. Changing the key, endpoint, model, reasoning effort, or speed requires a new test. Only provider profiles retain their test status. Refreshing the page clears test results in Overview and Task assignments.
 
-The image generation selector shows the model that will generate the image. Overview tracks chat and image tests separately, even when they share a profile. In Task assignments, tap **测试** (Test) beside a task to check it individually. The chat test checks only whether the model recalls earlier turns. When chat is off, both **Overview → Test connection** and **一键测试** (Run all tests) skip chat and image generation. **When chat is on and an image model is assigned, testing image generation individually or as part of a batch generates a real image and may incur extra charges.**
+The image generation selector shows the model that will generate the image. Overview tracks chat and image tests separately, even when they share a profile. In Task assignments, tap **测试** (Test) beside a task to check it individually. Overview and Task assignments share one chat result. Each chat test makes two requests, one for a regular reply and one for conversation history. Both must pass. When chat is off, both **Overview → Test connection** and **一键测试** (Run all tests) skip chat and image generation. **When chat is on and an image model is assigned, testing image generation individually or as part of a batch generates a real image and may incur extra charges.**
 
 | Test | Model | Passing result |
 | --- | --- | --- |
-| Conversation history | Chat | Recalls a specific number from a sample conversation |
+| Chat | Chat | Returns a complete answer and recalls a specific number from a sample conversation |
 | Writing format | Writing | Returns the main text and three revision suggestions |
 | Image recognition | Vision | Identifies the color of a built-in test swatch |
 | Image generation, when enabled | Image generation | Creates a test image you can preview with the eye icon |

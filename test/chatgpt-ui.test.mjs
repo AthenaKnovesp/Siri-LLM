@@ -181,7 +181,7 @@ test("QX 刷新后仅供应商保留测试状态，概览与任务分配清空�
 	let fail = false;
 	const mock = t.mock.method($task, "fetch", async ({ body }) => {
 		if (fail) return { statusCode: 400, headers: {}, body: '{"error":{"message":"test failed"}}' };
-		const text = body.includes("input_image") ? "红色" : body.includes("周末问候") ? "周末快乐\n@@@\n一\n二\n三" : "pong";
+		const text = body.includes("input_image") ? "红色" : body.includes("7319") ? "7319" : body.includes("周末问候") ? "周末快乐\n@@@\n一\n二\n三" : "pong";
 		const response = { status: "completed", reasoning: JSON.parse(body).reasoning, service_tier: "priority", output: [{ type: "message", content: [{ type: "output_text", text }] }] };
 		return { statusCode: 200, headers: {}, body: "data: " + JSON.stringify({ type: "response.completed", response }) + "\n\n" };
 	});
@@ -197,7 +197,7 @@ test("QX 刷新后仅供应商保留测试状态，概览与任务分配清空�
 	panel.button("测试连接").click();
 	await panel.settle();
 	assert.deepEqual(statuses(panel), ["测试通过", undefined, "测试通过", "测试通过"]);
-	assert.deepEqual(mock.mock.calls.map(call => JSON.parse(call.arguments[0].body).model), ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-terra"]);
+	assert.deepEqual(mock.mock.calls.map(call => JSON.parse(call.arguments[0].body).model), ["gpt-6-luna", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-terra"]);
 	const fresh = await open();
 	assert.deepEqual(statuses(fresh), Array(4).fill(undefined));
 	assert.equal(fresh.hasHeroRow("最近测试"), false);
@@ -406,7 +406,7 @@ test("QX 面板一次读取账号，订阅同名模型不继承 API 档位，退
 	assert.equal(buildView().config.ok, false);
 });
 
-test("QX 的 Luna 请求 None 和 Fast，回报 None 和 Standard 后面板显示通过及实际速度", async t => {
+test("QX 的 Luna 请求 Fast 收到 Standard 时，响应速度保留 Fast，测试详情显示实际速度", async t => {
 	qx.reset();
 	saveAccounts(account);
 	unrefTimers(t);
@@ -421,7 +421,8 @@ test("QX 的 Luna 请求 None 和 Fast，回报 None 和 Standard 后面板显�
 	await panel.settle();
 	assert.equal(fetch.mock.callCount(), 1);
 	assert.equal(panel.value(CARD, "思考强度"), "None · 实测通过");
-	assert.equal(panel.value(CARD, "响应速度"), "Fast · 实际 Standard");
+	assert.equal(panel.value(CARD, "响应速度"), "Fast");
+	assert.deepEqual(panel.select(CARD, "响应速度").children.map(option => option.textContent), ["默认", "Fast"]);
 	assert.match(panel.section(CARD).textContent, /测试通过/);
 	const details = panel.section(CARD).querySelector(".result").querySelector("details");
 	assert.deepEqual(details.textContent.split("\n").slice(-2), [

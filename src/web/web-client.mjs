@@ -344,8 +344,7 @@ export function client(boot) {
 	const TASKS = { "": "对话", Image: "绘图", Compose: "写作", Vision: "识图" };
 	// 绘图单独选模型，接管开关与对话共用。
 	const taskEnabled = prefix => featureOn(prefix === "Image" ? "chat" : taskId(prefix));
-	const testTasks = () => Object.keys(TASKS).filter(t => taskEnabled(t) && (t !== "Image" || val("ImageProvider")));
-	const taskCheck = prefix => prefix ? taskId(prefix) : "context";
+	const testTasks = () => Object.keys(TASKS).filter(t => taskEnabled(t) && (t !== "Image" || val("ImageProvider"))).map(taskId);
 	const featureSwitch = id => {
 		const item = featureById(id);
 		return h("button", {
@@ -405,9 +404,9 @@ export function client(boot) {
 		const latest = ui.checks.summary;
 		const lastTest = div("last-test",
 			latest && [label("最近测试"), h("span", { class: "value " + (latest.testOk ? "good" : "bad") }, latest.test)],
-			tasks.includes("Image") && paragraph("hint", "含实际绘图，可能收费"));
+			tasks.includes("draw") && paragraph("hint", "含实际绘图，可能收费"));
 		const test = button({ text: "测试连接", primary: true, glyph: "play", busy: !!ui.checking, disabled: ui.testBusy || !tasks.length,
-			onclick: () => runCheck(tasks.map(taskId), true) });
+			onclick: () => runCheck(tasks, "overview") });
 		return card(
 			{ title: "任务模型", action: linkButton("模型设置", () => go("models")) },
 			div("list hero", Object.entries(TASKS).map(taskRow)),
@@ -718,9 +717,8 @@ export function client(boot) {
 		}, grow(h("h2", {}, "任务分配")));
 		if (!open) return h("section", { class: "card" }, head);
 		const rows = [];
-		const tasks = testTasks();
-		const checks = tasks.map(taskCheck);
-		const draw = tasks.includes("Image");
+		const checks = testTasks();
+		const draw = checks.includes("draw");
 		const items = configs();
 		const available = items.filter(p => tested.includes(p.id));
 		const images = items.filter(p => p.image);
@@ -728,9 +726,10 @@ export function client(boot) {
 		const drawName = p => p.label !== p.imageLabel && images.some(other => other !== p && other.imageLabel === p.imageLabel)
 			? p.imageLabel + "（配置 " + p.label + "）" : p.imageLabel;
 		for (const [prefix, title] of Object.entries(TASKS)) {
-			const image = prefix === "Image";
+			const id = taskId(prefix);
+			const image = id === "draw";
 			const assignment = (...content) => h("div", { class: "row assignment" + (image ? " image-task" : ""), role: "group", "aria-label": title },
-				h("span", { class: "task-name" }, icon(image ? "image" : FEATURE_ICON[taskId(prefix)], 18), label(title)),
+				h("span", { class: "task-name" }, icon(image ? "image" : FEATURE_ICON[id], 18), label(title)),
 				...content,
 			);
 			const name = prefix + "Provider";
@@ -753,20 +752,19 @@ export function client(boot) {
 				return true;
 			};
 			const select = selectRow({ title, name, options, display, inline: true, intercept: id => !options.some(entry => !entry.disabled && entry.value === id) || change(id) });
-			const id = tasks.includes(prefix) && taskCheck(prefix);
 			const drawer = image && (current ? selected : choices.length === 1 && choices[0]);
 			const discover = drawer?.image && !imageOnly(drawer) && detectImage(drawer, !selected);
 			rows.push(assignment(
 				select,
-				id && taskTestButton(title, id),
+				checks.includes(id) && taskTestButton(title, id),
 				discover && selected ? actionRow(discover) : discover,
-				id && ui.checks[id] && checkFeedback(id, ui.checks[id]),
+				ui.checks[id] && checkFeedback(id, ui.checks[id]),
 			));
 		}
 		return h("section", { class: "card open" }, head,
 			div("list assignments", rows),
 			checks.length > 0 && !available.length && foot("请先测试供应商连接。"),
-			row(button({ text: "一键测试", primary: true, glyph: "play", disabled: !checks.length || !!ui.checking || ui.testBusy, onclick: () => runCheck(checks) }),
+			row(button({ text: "一键测试", primary: true, glyph: "play", disabled: !checks.length || !!ui.checking || ui.testBusy, onclick: () => runCheck(checks, "batch") }),
 				grow(paragraph("hint", !checks.length ? "请先在概览开启接管。" : draw ? "含实际绘图，可能收费。图片要小于 9 MB。" : "检测可能产生费用。"))),
 		);
 	};
@@ -776,7 +774,7 @@ export function client(boot) {
 		"已缓存 " + cache.count + " 个模型",
 		new Date(cache.t).toLocaleString("zh-CN", { hour12: false }),
 	].filter(Boolean).join(SEP) : "尚未缓存";
-	const MODE_STATUS = { unknown: "待验证", documented: "官方文档", declared: "上游声明", tested: "实测通过", downgraded: "实际 Standard", unsupported: "不支持" };
+	const MODE_STATUS = { unknown: "待验证", documented: "官方文档", declared: "上游声明", tested: "实测通过", unsupported: "不支持" };
 	const modeCard = () => {
 		const p = editor();
 		if (imageOnly(p)) return p.oauth ? foot("请选择对话模型。绘图需另配 API Key 或中转。")
@@ -814,12 +812,12 @@ export function client(boot) {
 		]);
 	};
 
-	const CHECKS = { chat: "对话", context: "多轮对话", compose: "写作格式", vision: "图片识别", draw: "实际绘图" };
+	const CHECKS = { chat: "对话", compose: "写作格式", vision: "图片识别", draw: "实际绘图" };
 	const taskTestButton = (title, id) => {
 		const busy = id === ui.checking;
 		return h("button", {
 			class: "link check-action", "aria-label": "测试" + title,
-			"aria-busy": String(busy), disabled: !!ui.checking || ui.testBusy, onclick: () => runCheck([id]),
+			"aria-busy": String(busy), disabled: !!ui.checking || ui.testBusy, onclick: () => runCheck([id], "single"),
 		}, busy ? h("span", { class: "spin" }) : "测试");
 	};
 	const checkFeedback = (id, result) => {
@@ -832,12 +830,13 @@ export function client(boot) {
 			return resultRow({ ok: result.ok, meta, body: result.error, action: result.ok && viewImage(result) });
 		}
 		const heading = [status, h("span", {}, CHECKS[id]), elapsed && h("span", { class: "check-time" }, elapsed)];
+		const diagnostics = result.diagnostics || modeDiagnostics(result.metrics);
 		return div("check-feedback",
-			result.metrics ? h("details", {},
+			diagnostics ? h("details", {},
 				h("summary", { class: "check-head" }, heading, h("span", { class: "check-more" }, "详情", icon("chevron", 14))),
-				div("hint check-body", model && h("p", {}, model), modeDiagnostics(result.metrics)),
+				div("hint check-body", model && h("p", {}, model), diagnostics),
 			) : div("check-head", heading, model && h("span", { class: "hint" }, model)),
-			(result.error || result.pending) && paragraph("check-error", result.error || result.pending),
+			result.error && paragraph("check-error", result.error),
 		);
 	};
 
@@ -1255,11 +1254,28 @@ export function client(boot) {
 		if (view === current) reloadStatus();
 	}
 
-	async function runCheck(ids, overview = false) {
+	function chatResult(chat, context) {
+		const errors = [], details = [];
+		let ms;
+		for (const [name, result] of [["普通对话", chat], ["多轮对话", context]]) {
+			const error = result.error || result.pending;
+			if (result.ms !== undefined) ms = (ms || 0) + result.ms;
+			if (error) errors.push(name + "：" + error);
+			if (result.metrics) details.push(name + SEP + modeDiagnostics(result.metrics));
+		}
+		return {
+			ok: chat.ok && context.ok && !errors.length,
+			error: errors.join("\n"), diagnostics: details.join("\n\n"),
+			ms, label: chat.label || context.label, model: chat.model || context.model,
+		};
+	}
+
+	async function runCheck(ids, source) {
 		const start = revision;
 		const began = Date.now();
 		let refresh = false;
-		if (overview) ui.testResult = null;
+		const test = capability => api("test", { values: draft, temporary: true, capability });
+		if (source === "overview") ui.testResult = null;
 		delete ui.checks.summary;
 		for (const id of ids) delete ui.checks[id];
 		for (const id of ids) {
@@ -1267,17 +1283,24 @@ export function client(boot) {
 			checkStatus.textContent = "正在检测" + CHECKS[id];
 			renderTests();
 			const result = id === "draw" ? await api("draw", { values: draft, temporary: true })
-				: await api("test", { values: draft, temporary: true, capability: id === "chat" ? undefined : id });
+				: await test(id === "chat" ? undefined : id);
 			if (!view || start !== revision) break;
-			ui.checks[id] = result.pending ? { ...result, ok: false } : result;
 			if (result.metrics?.mode) refresh = true;
+			if (id === "chat") {
+				const context = await test("context");
+				if (!view || start !== revision) break;
+				if (context.metrics?.mode) refresh = true;
+				ui.checks.chat = chatResult(result, context);
+			} else {
+				ui.checks[id] = result;
+			}
 		}
 		ui.checking = "";
 		if (!view) return;
 		checkStatus.textContent = start === revision
 			? ids.map(id => CHECKS[id] + (ui.checks[id].ok ? "通过" : "未通过")).join("，")
 			: "配置已更改，检测已停止";
-		if (overview && start === revision) {
+		if (source !== "single" && start === revision) {
 			const count = ids.filter(id => ui.checks[id].ok).length;
 			const now = new Date();
 			const pad = n => String(n).padStart(2, "0");

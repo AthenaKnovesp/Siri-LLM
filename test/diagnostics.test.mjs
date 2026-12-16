@@ -133,7 +133,7 @@ test("一键清除后，迟到的绘图测试结果不会重新显示", async ()
 	assert.equal(panel.section("任务分配").querySelector(".result"), null);
 });
 
-test("一键测试按页面顺序完成多轮对话检测后出图一次，再测写作和识图，不覆写连接测试", async t => {
+test("一键测试完成普通和多轮对话检测后出图一次，再测写作和识图，不覆写连接测试", async t => {
 	const panel = await openPanel({ args });
 	const card = "模型供应商";
 	panel.expand("任务分配");
@@ -178,7 +178,7 @@ test("一键测试按页面顺序完成多轮对话检测后出图一次，再�
 	assert.equal(panel.button("一键测试").disabled, false);
 	const calls = requests.slice(before);
 	for (const task of ["对话", "写作", "识图", "绘图"]) assert.deepEqual(taskResults(panel, task), ["通过"], task);
-	for (const [task, name] of [["对话", "多轮对话"], ["写作", "写作格式"], ["识图", "图片识别"]]) {
+	for (const [task, name] of [["对话", "对话"], ["写作", "写作格式"], ["识图", "图片识别"]]) {
 		const details = panel.row("任务分配", task).querySelector("details");
 		const summary = details.querySelector("summary");
 		assert.equal(summary.querySelector(".badge").textContent, "通过");
@@ -187,13 +187,16 @@ test("一键测试按页面顺序完成多轮对话检测后出图一次，再�
 		assert.equal(summary.querySelector(".check-body"), null);
 		assert.match(details.querySelector(".check-body").textContent, /调用 1 次/);
 	}
-	assert.deepEqual(calls.map(req => JSON.parse(req.body).model), ["m", "img", "writer", "eye"]);
-	assert.deepEqual(calls.map(req => new URL(req.url).pathname), ["/v1/chat/completions", "/v1/images/generations", "/v1/responses", "/v1/chat/completions"]);
-	const chat = JSON.parse(calls[0].body);
+	assert.deepEqual(calls.map(req => JSON.parse(req.body).model), ["m", "m", "img", "writer", "eye"]);
+	assert.deepEqual(calls.map(req => new URL(req.url).pathname), ["/v1/chat/completions", "/v1/chat/completions", "/v1/images/generations", "/v1/responses", "/v1/chat/completions"]);
+	assert.match(calls[0].body, /只回复：pong/);
+	const chat = JSON.parse(calls[1].body);
 	assert.equal(chat.messages.at(-2).role, "assistant");
 	assert.equal(chat.tools, undefined);
-	assert.match(calls[3].body, /data:image\/png;base64/);
+	assert.match(calls[4].body, /data:image\/png;base64/);
 	assert.deepEqual(readState().test, last);
+	assert.match(panel.heroValue("最近测试"), /^4\/4 通过/);
+	assert.equal(panel.row("任务模型", "对话").querySelector(".badge").textContent, "测试通过");
 	panel.type(panel.input(card, "模型"), "changed");
 	assertIdleCheck(panel, "识图");
 	assert.equal(panel.section("任务分配").querySelector(".view-image"), null);
@@ -203,14 +206,53 @@ test("一键测试按页面顺序完成多轮对话检测后出图一次，再�
 	await assert.rejects(api("models", { target: 123 }), /未知/);
 });
 
-test("未启用绘图时一键测试仅运行多轮对话、写作和识图", async t => {
+test("概览和任务分配共享一条对话结果，两项都通过才算成功，重测时清除旧状态", async t => {
+	const panel = await openPanel({ args: { ...args, ImageProvider: "", EnableCompose: "0", EnableVision: "0" } });
+	const calls = stubHttp(t, "post", (req, done, n) => {
+		const content = req.body.includes("7319") && n !== 4 ? "7319" : "pong";
+		done(null, { status: 200 }, JSON.stringify({ choices: [{ message: { content } }] }));
+	});
+	const overview = () => panel.row("任务模型", "对话");
+	const feedback = () => panel.row("任务分配", "对话").querySelector(".check-feedback");
+	panel.button("测试连接").click();
+	await panel.settle();
+	assert.deepEqual(taskResults(panel, "对话"), ["通过"]);
+	assert.match(feedback().querySelector("summary").textContent, /^通过对话/);
+	assert.match(feedback().querySelector(".check-body").textContent, /普通对话 · 调用 1 次[\s\S]*多轮对话 · 调用 1 次/);
+	assert.match(panel.heroValue("最近测试"), /^1\/1 通过/);
+
+	taskButton(panel, "对话").click();
+	assert.equal(overview().querySelector(".badge").textContent, "检测中");
+	await panel.settle();
+	assert.equal(overview().querySelector(".badge").textContent, "未通过");
+	assert.match(overview().textContent, /未复述测试对话里的数字/);
+	assert.deepEqual(taskResults(panel, "对话"), ["未通过"]);
+	assert.match(feedback().querySelector(".check-error").textContent, /^多轮对话：模型未复述/);
+
+	panel.go("概览");
+	panel.button("测试连接").click();
+	assert.equal(taskButton(panel, "对话").getAttribute("aria-busy"), "true");
+	assert.equal(feedback(), null);
+	await panel.settle();
+	assert.deepEqual(taskResults(panel, "对话"), ["通过"]);
+	assert.equal(feedback().querySelector(".check-error"), null);
+	assert.equal(calls.length, 6);
+	const tests = panel.calls.filter(c => c.action === "test");
+	assert.ok(tests.every(c => c.body.temporary === true));
+	assert.deepEqual(tests.map(c => c.body.capability), [undefined, "context", undefined, "context", undefined, "context"]);
+});
+
+test("未启用绘图时一键测试按三个任务汇总，普通和多轮对话均失败只计一次", async t => {
 	const panel = await openPanel({ args: { ...args, ImageProvider: "" } });
 	stubHttp(t, "post", (_, done) => done(null, { status: 401 }, "{}"));
 	panel.expand("任务分配");
 	panel.button("一键测试").click();
 	await panel.settle();
 	assert.equal(taskButton(panel, "绘图"), null);
-	assert.deepEqual(panel.calls.filter(c => ["test", "draw"].includes(c.action)).map(c => c.body.capability), ["context", "compose", "vision"]);
+	assert.deepEqual(panel.calls.filter(c => ["test", "draw"].includes(c.action)).map(c => c.body.capability), [undefined, "context", "compose", "vision"]);
+	assert.match(panel.row("任务分配", "对话").querySelector(".check-error").textContent, /普通对话：[\s\S]*多轮对话：/);
+	assert.equal(panel.row("任务模型", "对话").querySelector(".badge")?.textContent, "未通过");
+	assert.match(panel.heroValue("最近测试"), /^0\/3 通过/);
 });
 
 test("任务分配：关闭对话时绘图也提示接管已关闭，一键测试跳过出图，重新开启保留分配", async t => {
@@ -248,7 +290,7 @@ test("任务分配：三项接管都关闭时，已有绘图配置也不允许�
 	assert.equal(panel.calls.length, before);
 });
 
-test("一键测试遇到失败仍执行绘图，单独重测对话只检测多轮对话", async t => {
+test("普通对话失败仍检测多轮和绘图，单独重测对话同步更新概览", async t => {
 	const panel = await openPanel({ args });
 	const calls = stubHttp(t, "post", (_, done, n) => {
 		if (n === 1) return done(null, { status: 401 }, '{"error":{"message":"denied"}}');
@@ -260,15 +302,17 @@ test("一键测试遇到失败仍执行绘图，单独重测对话只检测多�
 	await panel.settle();
 	assert.deepEqual(taskResults(panel, "对话"), ["未通过"]);
 	assert.deepEqual(taskResults(panel, "绘图"), ["未通过"]);
-	assert.equal(calls.length, 4);
+	assert.match(panel.row("任务分配", "对话").querySelector(".check-error").textContent, /^普通对话：.*denied$/);
+	assert.equal(calls.length, 5);
 	const before = panel.calls.length;
 	taskButton(panel, "对话").click();
 	await panel.settle();
-	assert.deepEqual(panel.calls.slice(before).filter(c => c.action === "test").map(c => c.body.capability), ["context"]);
+	assert.deepEqual(panel.calls.slice(before).filter(c => c.action === "test").map(c => c.body.capability), [undefined, "context"]);
 	assert.deepEqual(taskResults(panel, "对话"), ["通过"]);
 	assert.deepEqual(taskResults(panel, "绘图"), ["未通过"]);
-	assert.equal(calls.length, 5);
+	assert.equal(calls.length, 7);
 	assert.equal(panel.calls.filter(c => c.action === "draw").length, 1);
+	assert.equal(panel.row("任务模型", "对话").querySelector(".badge")?.textContent, "测试通过");
 });
 
 test("一键测试期间修改配置会停止余下检测并丢弃旧结果", async t => {
@@ -279,10 +323,30 @@ test("一键测试期间修改配置会停止余下检测并丢弃旧结果", as
 	panel.type(panel.input("模型供应商", "模型"), "new");
 	release();
 	await panel.settle();
-	assert.deepEqual(panel.calls.filter(c => c.action === "test").map(c => c.body.capability), ["context"]);
+	assert.deepEqual(panel.calls.filter(c => c.action === "test").map(c => c.body.capability), [undefined]);
 	assert.equal(panel.calls.some(c => c.action === "draw"), false);
 	assertIdleCheck(panel, "对话");
 	assert.equal(panel.button("一键测试").disabled, false);
+});
+
+test("多轮对话返回前不显示普通对话的单项结果，修改配置后丢弃整组结果", async t => {
+	const panel = await openPanel({ args });
+	let finish;
+	const requests = stubHttp(t, "post", (_, done, n) => {
+		if (n === 1) return done(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"}}]}');
+		finish = () => done(null, { status: 200 }, '{"choices":[{"message":{"content":"7319"}}]}');
+	});
+	panel.cardButton("任务分配", "一键测试").click();
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(requests.length, 2);
+	assert.equal(panel.row("任务模型", "对话").querySelector(".badge").textContent, "检测中");
+	assert.deepEqual(taskResults(panel, "对话"), []);
+	panel.type(panel.input("模型供应商", "模型"), "changed");
+	finish();
+	await panel.settle();
+	assertIdleCheck(panel, "对话");
+	assert.equal(panel.hasHeroRow("最近测试"), false);
+	assert.equal(requests.length, 2);
 });
 
 test("上游回显密钥时 Siri、DEBUG 请求结构、历史、模型测试、列表和绘图不泄露明文", async t => {
