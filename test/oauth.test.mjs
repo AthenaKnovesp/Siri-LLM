@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import { build } from "esbuild";
@@ -83,7 +84,7 @@ test("QX Backend 直接接收宿主参数，本机操作同步返回标准 HTTP 
 	const run = body => vm.runInNewContext(
 		"(function($request, $done, $task, $prefs) {\n" + script + "\n})(req, done, task, prefs)",
 		{ req: body, done: response => results.push(response), task: globals.$task, prefs: globals.$prefs,
-			console: undefined, escape: undefined, unescape: undefined },
+			globalThis: Object.freeze({}), console: undefined, escape: undefined, unescape: undefined },
 	);
 	run(request);
 	assert.equal(results.length, 1);
@@ -104,6 +105,31 @@ test("QX Backend 直接接收宿主参数，本机操作同步返回标准 HTTP 
 		headers: { ...request.headers, ...management, "Content-Type": "application/json" }, body: JSON.stringify(params) });
 	assert.equal(results.length, 3);
 	assert.equal(new URL(JSON.parse(results[2].body).url).origin, issuer);
+});
+
+test("QX 独立诊断脚本仅返回能力和匹配结果，不读存储或回显请求", () => {
+	const probe = readFileSync(new URL("../dev/qx-backend-check.js", import.meta.url), "utf8");
+	const replies = [];
+	vm.runInNewContext(probe, {
+		$request: { url: root + "?code=hidden", path: "/siri-llm/oauth/", headers: { Host: "127.0.0.1:9999", Authorization: "hidden" }, body: "hidden" },
+		$done: res => replies.push(res), $prefs: { valueForKey: () => assert.fail("不允许读存储") },
+		$task: { fetch: () => assert.fail("不允许发请求") },
+	});
+	assert.equal(replies.length, 1);
+	assert.equal(replies[0].status, "HTTP/1.1 200 OK");
+	assert.match(replies[0].body, /^Siri-LLM QX CHECK/);
+	assert.doesNotMatch(replies[0].body, /hidden|Authorization|code=|127\.0\.0\.1/);
+});
+
+test("QX 初始化异常会返回固定诊断代号，不把错误和原始请求带到页面", () => {
+	const replies = [];
+	const host = new Proxy({}, { has() { throw new Error("private runtime value"); } });
+	vm.runInNewContext(script, {
+		globalThis: host, $request: { url: root + "callback?code=private" }, $done: value => replies.push(value),
+	});
+	assert.equal(replies.length, 1);
+	assert.equal(replies[0].body, "Siri-LLM QX-INIT");
+	assert.equal(replies[0].headers["Cache-Control"], "no-store");
 });
 
 test("QX 只有路径时校验本机 Host，外部地址不能借本机路径访问", () => {

@@ -1,4 +1,4 @@
-import { Storage, fetch } from "../core/deps.mjs";
+import { Storage, fetch } from "./qx.mjs";
 import { ACCOUNT_KEY, OAUTH_ROOT, activeAccount, hasPlanScope, isSecret, isToken, needsRefresh, validAccountId } from "../security/chatgpt.mjs";
 import { ISSUER, challenge, hash, verifyIdentity } from "./identity.mjs";
 

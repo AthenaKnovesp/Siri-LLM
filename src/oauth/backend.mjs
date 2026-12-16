@@ -1,4 +1,4 @@
-import { Storage } from "../core/deps.mjs";
+import { Storage } from "./qx.mjs";
 import { headerOf } from "../core/headers.mjs";
 import { OAUTH_ROOT, QX_ORIGIN, TICKET_KEY, isSecret, validAccountId } from "../security/chatgpt.mjs";
 import { AuthError, authorize, callback, fresh, logout, refresh, save, summary } from "./accounts.mjs";
@@ -74,7 +74,7 @@ export function handleOAuth(request) {
 		const result = returning
 			? callback(queryValues(suffix.slice("callback?".length))).then(() => page("已授权 ChatGPT 账号。请返回 Siri-LLM 设置面板，选择账号和模型并测试连接。"))
 			: post(suffix, request);
-		return result instanceof Promise ? result.catch(failed) : result;
+		return result.catch ? result.catch(failed) : result;
 	} catch (error) {
 		return failed(error);
 	}

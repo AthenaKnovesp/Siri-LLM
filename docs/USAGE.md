@@ -68,6 +68,7 @@ https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/dist/SiriLLM.oauth
 **故障排查**
 
 - 本机页面打不开时，确认 HTTP Backend 监听 `127.0.0.1:9999`，路径为 `^/siri-llm/oauth/`，远程脚本为上面的 `SiriLLM.oauth.js`。在 HTTP Backend 点「全部更新」，修改监听地址后需重连 VPN。用 Safari 直接打开 `http://127.0.0.1:9999/siri-llm/oauth/` 应显示「本机后端已就绪」。看到 `We got you.` 表示仍在运行 QX 示例脚本。换回项目脚本后，请从设置面板重新打开账号管理。
+- 若出现 `Siri-LLM QX-INIT` 或 `Siri-LLM QX-REQUEST`，分别表示脚本在初始化或处理请求时出错。若只有通用 500 页面，可临时将脚本路径换成[同仓库诊断脚本](https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/dev/qx-backend-check.js)，更新后直接打开上述本机地址。诊断脚本只显示环境检查结果，不读账号存储。记录结果后换回正式脚本再登录。不要分享带有 `#` 票据或授权码的地址。
 - 授权后没有模型或提示权限不足时，检查所选账号、工作空间及套餐使用授权。达到上限时，到 ChatGPT 设置查看用量。程序不会自行切换到 API Key 或其他账号。
 - 如果管理页显示「未授权使用套餐」，说明已确认登录身份，但没有取得套餐使用权限。原有推理凭据已停用。点「重新授权」同意使用套餐，或手动切回 API Key。切到账号模式会丢弃密钥框中未保存的输入，已保存的密钥仍保留。
 - 接近到期时，请求脚本通过 QX 本机后端续期。暂时断网时保留凭据。若授权已撤销或续期令牌失效，请重新授权。切回 API Key 时需自行选择认证方式，先前保存的密钥仍可使用。

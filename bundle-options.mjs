@@ -67,6 +67,8 @@ export const bundleOptions = {
 	platform: "browser",
 	target: "es2022",
 	minify: true,
+	// 给压缩后的长行增加换行机会，避免 OAuth 依赖集中在同一条超长行上。
+	lineLimit: 16384,
 	legalComments: "none",
 	// 固定严格模式，产物不随上级目录里的 tsconfig 变
 	tsconfigRaw: { compilerOptions: { alwaysStrict: true } },
