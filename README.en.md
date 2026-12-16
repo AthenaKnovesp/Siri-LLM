@@ -54,18 +54,18 @@ The panel and detailed guides are in Chinese. The steps below include the labels
 
 ## Screenshots
 
-These screenshots use a browser’s mobile mode with sample profiles, connection tests, and request statistics. Select any image to view it at full size.
+The first screenshot shows the Qianwen extension in iOS Settings. The others show the panel in a mobile browser emulator with sample accounts, model profiles, test results, and request history. Select any image to view it at full size.
 
-| Overview | Models and tasks | Add a provider |
-| :---: | :---: | :---: |
-| [![Task models, feature switches, and request statistics](docs/screenshots/overview.png)](docs/screenshots/overview.png) | [![Separate model assignments for chat, image generation, writing, and vision](docs/screenshots/models.png)](docs/screenshots/models.png) | [![Built-in providers, API protocols, and popular services](docs/screenshots/add-provider.png)](docs/screenshots/add-provider.png) |
+| Qianwen on iOS | Overview | Models and tasks | Settings |
+| :---: | :---: | :---: | :---: |
+| [![Qianwen account name and feedback link in iOS Settings](docs/screenshots/ios-qianwen.jpg)](docs/screenshots/ios-qianwen.jpg) | [![Task models, feature switches, and request statistics](docs/screenshots/overview.png)](docs/screenshots/overview.png) | [![Six profiles and task assignments for chat, image generation, writing, and vision](docs/screenshots/models.png)](docs/screenshots/models.png) | [![Timeout, response length, account name, and log level](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
 
 <details>
-<summary>View provider configuration, prompts, and settings in dark mode</summary>
+<summary>View provider selection, model configuration, and prompts</summary>
 
-| Provider configuration | Prompts | Settings |
+| Add a provider | Provider configuration | Prompts |
 | :---: | :---: | :---: |
-| [![Model selection, reasoning effort, response speed, and connection test](docs/screenshots/configure.png)](docs/screenshots/configure.png) | [![Built-in Siri chat prompt and the option to write a custom prompt](docs/screenshots/prompts.png)](docs/screenshots/prompts.png) | [![Timeout, response length, account name, and log level](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
+| [![Built-in providers, API protocols, and popular services](docs/screenshots/add-provider.png)](docs/screenshots/add-provider.png) | [![ChatGPT account, model, reasoning effort, response speed, and test details](docs/screenshots/configure.png)](docs/screenshots/configure.png) | [![Built-in Siri chat prompt and the option to write a custom prompt](docs/screenshots/prompts.png)](docs/screenshots/prompts.png) |
 
 </details>
 

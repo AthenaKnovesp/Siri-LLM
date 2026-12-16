@@ -42,18 +42,18 @@ Quantumult X 使用**远程重写**，模型和密钥在网页面板里设置。
 
 ## 页面截图
 
-以下截图来自浏览器手机模式，模型配置、连接测试结果和请求统计均为本地示例数据。点击图片可查看原图。
+第一张是 iOS「千问扩展」系统截图。其余截图来自浏览器手机模式，使用本地模拟的账号、模型配置、测试结果和请求记录。点击图片可查看原图。
 
-| 概览 | 模型与任务分配 | 添加服务商 |
-| :---: | :---: | :---: |
-| [![各项任务的模型、开关和请求统计](docs/screenshots/overview.png)](docs/screenshots/overview.png) | [![为对话、绘图、写作和识图分别指定模型](docs/screenshots/models.png)](docs/screenshots/models.png) | [![选择内置服务商、通用协议或常用服务](docs/screenshots/add-provider.png)](docs/screenshots/add-provider.png) |
+| iOS 千问扩展 | 概览 | 模型与任务分配 | 设置 |
+| :---: | :---: | :---: | :---: |
+| [![iOS 千问扩展中的账号名与反馈入口](docs/screenshots/ios-qianwen.jpg)](docs/screenshots/ios-qianwen.jpg) | [![各项任务的模型、开关和请求统计](docs/screenshots/overview.png)](docs/screenshots/overview.png) | [![六份模型配置及对话、绘图、写作和识图的任务分配](docs/screenshots/models.png)](docs/screenshots/models.png) | [![等待时间、回答长度、账号名和日志等级](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
 
 <details>
-<summary>查看深色模式下的服务商配置、提示词和设置</summary>
+<summary>查看添加服务商、配置模型和编辑提示词的界面</summary>
 
-| 服务商配置 | 提示词 | 设置 |
+| 添加服务商 | 服务商配置 | 提示词 |
 | :---: | :---: | :---: |
-| [![选择模型、调整思考强度和响应速度并测试连接](docs/screenshots/configure.png)](docs/screenshots/configure.png) | [![查看 Siri 内置对话提示词或切换到自定义提示词](docs/screenshots/prompts.png)](docs/screenshots/prompts.png) | [![设置等待时间、回答长度、账号名和日志级别](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
+| [![选择内置服务商、通用协议或常用服务](docs/screenshots/add-provider.png)](docs/screenshots/add-provider.png) | [![选择 ChatGPT 账号、模型、思考强度和响应速度，查看测试详情](docs/screenshots/configure.png)](docs/screenshots/configure.png) | [![查看 Siri 内置对话提示词或切换到自定义提示词](docs/screenshots/prompts.png)](docs/screenshots/prompts.png) |
 
 </details>
 
