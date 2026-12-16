@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { surge } from "./surge-global.mjs";
+import { surge, setInput } from "./surge-global.mjs";
 import { stubHttp } from "./helpers.mjs";
 import { resolveConfig } from "../src/config/config.mjs";
-import { buildRequest, configId } from "../src/llm/index.mjs";
+import { buildRequest, configId, callModel } from "../src/llm/index.mjs";
 import { conversationScope } from "../src/siri/scope.mjs";
 import { readVerifications, saveVerification } from "../src/models/model-cache.mjs";
 import { readSettings } from "../src/config/settings.mjs";
@@ -16,30 +16,29 @@ const custom = { Provider: "custom:abc", CustomIds: "abc", Custom_abc_URL: relay
 const body = (args, task) => JSON.parse(buildRequest(resolveConfig(args, task), "system", []).body);
 const option = (list, value) => list.find(entry => entry.value === value).status;
 
-test("任务各字段独立继承，面板参数覆盖高级 JSON，沿用原配置可跳过全局设置", () => {
+test("同一配置的任务共享模型和档位，显式档位覆盖 JSON，不影响独立配置", () => {
 	const args = {
-		...custom, ReasoningEffort: "high", Speed: "fast", ChatEffort: "low", ComposeSpeed: "standard",
-		VisionEffort: "original", VisionSpeed: "original",
+		...custom, Custom_abc_Effort: "low", Custom_abc_Speed: "fast",
 		Custom_abc_Body: JSON.stringify({ reasoning_effort: "medium", service_tier: "priority", temperature: 0.7 }),
 	};
-	for (const [task, effort, speed] of [["chat", "low", "fast"], ["compose", "high", "default"], ["vision", "medium", "priority"]]) {
+	for (const task of ["chat", "compose", "vision"]) {
 		const data = body(args, task);
-		assert.deepEqual([data.reasoning_effort, data.service_tier, data.temperature], [effort, speed, 0.7]);
+		assert.deepEqual([data.reasoning_effort, data.service_tier, data.temperature], ["low", "fast", 0.7]);
 	}
-	const writer = body({ ...args, ComposeProvider: "claude", ClaudeKey: "c" }, "compose");
-	assert.deepEqual([writer.thinking.type, writer.output_config.effort, writer.speed], ["adaptive", "high", "standard"]);
+	const writer = body({ ...args, ComposeProvider: "claude", ClaudeKey: "c", ClaudeEffort: "high" }, "compose");
+	assert.deepEqual([writer.thinking.type, writer.output_config.effort], ["adaptive", "high"]);
 	assert.ok(!("service_tier" in writer) && !("reasoning_effort" in writer));
 });
 
-test("GPT 接口默认不变，Responses 不带 Chat 预设。仅切换档位保持会话隔离范围，旧测试失效", () => {
+test("GPT 默认 Responses，手选 Chat 才使用 Luna 预设。档位改变仅使连接测试失效", () => {
 	const args = { Provider: "openai", OpenAIKey: "key" };
-	assert.equal(body(args).reasoning_effort, "none");
-	const legacy = resolveConfig(args);
-	const responses = resolveConfig({ ...args, OpenAIFormat: "responses" });
+	const chat = resolveConfig({ ...args, OpenAIFormat: "openai" });
+	assert.equal(chat.body.reasoning_effort, "none");
+	const responses = resolveConfig(args);
 	assert.equal(buildRequest(responses, "", []).url, "https://api.openai.com/v1/responses");
 	assert.equal(responses.body, undefined);
-	assert.notEqual(conversationScope(legacy), conversationScope(responses));
-	const next = resolveConfig({ ...args, OpenAIFormat: "responses", ReasoningEffort: "high", Speed: "fast" });
+	assert.notEqual(conversationScope(chat), conversationScope(responses));
+	const next = resolveConfig({ ...args, OpenAIEffort: "high", OpenAISpeed: "fast" });
 	assert.equal(conversationScope(responses), conversationScope(next));
 	assert.notEqual(configId(responses), configId(next));
 	const sent = JSON.parse(buildRequest(next, "", []).body);
@@ -48,32 +47,34 @@ test("GPT 接口默认不变，Responses 不带 Chat 预设。仅切换档位保
 
 test("Responses、Claude、DeepSeek 和 Azure 均按协议生成字段，保留无关嵌套设置", () => {
 	const json = { reasoning: { summary: "auto", effort: "low" }, service_tier: "default", store: true };
-	const responses = body({ ...custom, Custom_abc_Format: "responses", Speed: "ultrafast", ReasoningEffort: "high", Custom_abc_Body: JSON.stringify(json) });
+	const responses = body({ ...custom, Custom_abc_Format: "responses", Custom_abc_Speed: "ultrafast", Custom_abc_Effort: "high", Custom_abc_Body: JSON.stringify(json) });
 	assert.deepEqual(responses.reasoning, { effort: "high", summary: "auto" });
 	assert.deepEqual([responses.service_tier, responses.store], ["ultrafast", false]);
 	const settings = { thinking: { type: "enabled", budget_tokens: 512 }, output_config: { effort: "low", format: { type: "json_schema" } } };
-	const claude = { ...custom, Custom_abc_Format: "anthropic", Custom_abc_Body: JSON.stringify(settings), Speed: "fast" };
-	const thinking = body({ ...claude, ReasoningEffort: "high" });
+	const claude = { ...custom, Custom_abc_Format: "anthropic", Custom_abc_Body: JSON.stringify(settings), Custom_abc_Speed: "fast" };
+	const thinking = body({ ...claude, Custom_abc_Effort: "high" });
 	assert.deepEqual(thinking.thinking, { type: "adaptive" });
 	assert.deepEqual(thinking.output_config, { effort: "high", format: settings.output_config.format });
 	assert.equal(thinking.speed, "fast");
-	const off = body({ ...claude, ReasoningEffort: "none" });
+	const off = body({ ...claude, Custom_abc_Effort: "none" });
 	assert.deepEqual(off.thinking, { type: "disabled" });
 	assert.deepEqual(off.output_config, { format: settings.output_config.format });
 	for (const base of [{ Provider: "deepseek", DeepSeekKey: "k" }, { ...relay, RelayModel: "vendor/deepseek-flash" }, { ...custom, Custom_abc_Profile: "deepseek" }]) {
-		const high = body({ ...base, ReasoningEffort: "high" });
+		const field = { deepseek: "DeepSeekEffort", relay: "RelayEffort" }[base.Provider] || "Custom_abc_Effort";
+		const high = body({ ...base, [field]: "high" });
 		assert.deepEqual([high.thinking.type, high.reasoning_effort], ["enabled", "high"]);
-		const disabled = body({ ...base, ReasoningEffort: "none" });
+		const disabled = body({ ...base, [field]: "none" });
 		assert.deepEqual([disabled.thinking.type, disabled.reasoning_effort], ["disabled", undefined]);
 	}
-	const azure = body({ ...custom, Custom_abc_Format: "azure", ReasoningEffort: "low", Speed: "fast" });
+	const azure = body({ ...custom, Custom_abc_Format: "azure", Custom_abc_Effort: "low", Custom_abc_Speed: "fast" });
 	assert.deepEqual([azure.reasoning_effort, azure.service_tier], ["low", "fast"]);
 });
 
-test("能力接口首次按需获取，草稿预览及保存不联网，已知冲突整批拦截，未声明档位按原值发送", async t => {
+test("未声明配置可保存待验证。仅匹配回执允许正式调用，刷新撤档后再次拦截", async t => {
 	surge.reset();
-	const values = { ...relay, ComposeModel: "writer", ReasoningEffort: "high", Speed: "fast" };
-	let list = [{ id: "m", reasoning_efforts: ["high", "low"] }, { id: "writer", service_tiers: ["default"] }];
+	setInput({ argument: JSON.stringify(relay) });
+	const values = { RelayEffort: "high", RelaySpeed: "fast" };
+	let list = [{ id: "m", reasoning_efforts: ["high", "low"] }];
 	const gets = stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify({ data: list })));
 	const caps = extra => api("model-capabilities", { values, ...extra });
 	assert.equal((await caps({ cacheOnly: true })).cache.status, "empty");
@@ -83,45 +84,47 @@ test("能力接口首次按需获取，草稿预览及保存不联网，已知�
 	assert.equal(option(first.effort, "medium"), "unsupported");
 	assert.equal(option(first.speed, "fast"), "unknown");
 	assert.equal((await caps({ target: "compose" })).cache.status, "cached");
-	assert.equal(gets.length, 1);
-	await assert.rejects(api("save", { set: values }), /写作.*fast/);
-	assert.deepEqual(readSettings(), {});
-	const posts = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"}}]}'));
-	const invalid = await api("test", { values, capability: "compose" });
-	assert.match(invalid.error, /不支持速度/);
-	assert.equal(posts.length, 0, "不测试已知无效的参数");
-	assert.equal((await api("test", { values })).ok, true, "未声明的候选档位允许主动实测");
-	assert.equal(posts.length, 1);
-	assert.equal(JSON.parse(posts[0].body).service_tier, "fast");
-	values.ComposeSpeed = "original";
+	const posts = stubHttp(t, "post", (_, done, n) => done(null, { status: 200 }, JSON.stringify({
+		choices: [{ message: { content: "pong" } }], service_tier: [undefined, "default", "priority"][n - 1],
+	})));
+	const cfg = resolveConfig({ ...relay, ...values });
 	const view = await api("save", { set: values });
-	assert.equal(view.modes.compose.preview.speed, undefined);
-	assert.equal(view.modes.compose.preview.effort, "high");
+	assert.match(view.modes.chat.pending, /待验证/);
+	for (let i = 0; i < 2; i++) {
+		const result = await api("test", { values });
+		assert.ok(result.ok && result.pending);
+		assert.deepEqual((await api("state")).testedProviders, []);
+		await assert.rejects(callModel(cfg, []), /待验证/);
+		await assert.rejects(api("save", { set: { ComposeProvider: "relay" } }), /待验证/);
+		assert.equal(posts.length, i + 1);
+	}
+	assert.equal((await api("test", { values })).pending, undefined);
+	assert.deepEqual((await api("state")).testedProviders, ["relay"]);
+	assert.equal((await callModel(cfg, [])).text, "pong");
 	assert.equal(gets.length, 1);
 	list = [{ id: "m", service_tiers: ["default"] }];
 	const refresh = await caps({ force: true });
-	assert.equal(gets.length, 2);
 	assert.match(refresh.conflict, /fast/);
-	assert.equal(readSettings().Speed, "fast");
-	assert.equal((await api("state")).modes.chat.preview.speed, "fast");
+	assert.deepEqual(refresh.testedProviders, []);
+	assert.equal(readSettings().RelaySpeed, "fast");
+	await assert.rejects(callModel(cfg, []), /不支持/);
 	assert.equal((await api("save", { set: { Timeout: "42" } })).values.Timeout, "42");
-	await assert.rejects(api("save", { set: { Speed: "fast" } }), /不支持/);
+	await assert.rejects(api("save", { set: values }), /不支持/);
 	assert.equal((await api("clear-model-cache")).ok, true);
 	assert.equal((await api("state")).modes.chat.cache.status, "empty");
 	assert.equal(gets.length, 2);
+	assert.equal(posts.length, 4);
 });
 
 test("工具限制只影响携带工具的对话，切换 Responses 或单独关闭思考可解除冲突", async () => {
 	surge.reset();
-	const namespaced = { ...relay, RelayModel: "openai/gpt-6-luna", ImageProvider: "relay", ImageModel: "img", ChatEffort: "high" };
-	await assert.rejects(api("save", { set: namespaced }), /普通对话.*Responses/);
-	const gpt = { Provider: "openai", OpenAIKey: "test-key", ImageProvider: "openai", ReasoningEffort: "high" };
+	const gpt = { Provider: "openai", OpenAIKey: "test-key", OpenAIFormat: "openai", ImageProvider: "openai", OpenAIEffort: "high" };
 	await assert.rejects(api("save", { set: gpt }), /普通对话.*Responses/);
 	const ok = await api("save", { set: { ...gpt, OpenAIFormat: "responses" } });
 	assert.equal(ok.modes.chat.preview.tools, true);
 	assert.equal(ok.modes.vision.preview.tools, false);
-	await assert.rejects(api("save", { set: { Provider: "deepseek", DeepSeekKey: "deep-key" } }), /DeepSeek.*绘图/);
-	const saved = await api("save", { set: { Provider: "deepseek", DeepSeekKey: "deep-key", ChatEffort: "none" } });
+	await assert.rejects(api("save", { set: { Provider: "deepseek", DeepSeekKey: "deep-key", DeepSeekEffort: "high" } }), /DeepSeek.*绘图/);
+	const saved = await api("save", { set: { Provider: "deepseek", DeepSeekKey: "deep-key", DeepSeekEffort: "none", ComposeProvider: "openai" } });
 	assert.deepEqual([saved.modes.chat.preview.effort, saved.modes.compose.preview.effort], ["none", "high"]);
 });
 
@@ -129,13 +132,13 @@ test("思考与速度独立标记，不能因为另一项冲突而禁用所有�
 	surge.reset();
 	const values = { Provider: "claude", ClaudeKey: "key", ClaudeModel: "claude-opus-5-5" };
 	const preview = extra => api("model-capabilities", { values: { ...values, ...extra }, cacheOnly: true });
-	assert.equal(option((await preview({ ChatSpeed: "ultrafast" })).effort, "high"), "unknown");
-	assert.equal(option((await preview({ ChatEffort: "minimal" })).speed, "fast"), "unknown");
+	assert.equal(option((await preview({ ClaudeSpeed: "ultrafast" })).effort, "high"), "documented");
+	assert.equal(option((await preview({ ClaudeEffort: "minimal" })).speed, "fast"), "documented");
 });
 
 test("Claude 明确不支持自适应思考时，不能将只支持手动预算的模型误判为可发送 adaptive", async t => {
 	surge.reset();
-	const values = { ...custom, Custom_abc_Format: "anthropic", ChatEffort: "high" };
+	const values = { ...custom, Custom_abc_Format: "anthropic", Custom_abc_Effort: "high" };
 	const capabilities = {
 		effort: { high: { supported: true } },
 		thinking: { types: { adaptive: { supported: false }, disabled: { supported: true } } },
@@ -146,15 +149,15 @@ test("Claude 明确不支持自适应思考时，不能将只支持手动预算�
 	assert.equal(option(view.effort, "high"), "unsupported");
 	assert.equal(option(view.effort, "none"), "declared");
 	await assert.rejects(api("save", { set: values }), /普通对话.*high/);
-	assert.equal((await api("save", { set: { ...values, ChatEffort: "none" } })).ok, true);
+	assert.equal((await api("save", { set: { ...values, Custom_abc_Effort: "none" } })).ok, true);
 });
 
 test("用户已写的布尔思考开关不能与面板显式选择的档位矛盾", () => {
 	const args = { ...custom, Custom_abc_Body: '{"enable_thinking":false,"temperature":0.3}' };
 	assert.equal(body(args).enable_thinking, false);
-	const enabled = body({ ...args, ChatEffort: "high" });
+	const enabled = body({ ...args, Custom_abc_Effort: "high" });
 	assert.deepEqual([enabled.enable_thinking, enabled.reasoning_effort, enabled.temperature], [true, "high", 0.3]);
-	assert.equal(body({ ...custom, ChatEffort: "low" }).enable_thinking, undefined);
+	assert.equal(body({ ...custom, Custom_abc_Effort: "low" }).enable_thinking, undefined);
 });
 
 test("Azure 用部署名隔离验证，即使两个部署的 JSON 传同名模型", async () => {
@@ -169,7 +172,8 @@ test("Azure 用部署名隔离验证，即使两个部署的 JSON 传同名模�
 
 test("实测结果区分组合、工具、回执与账号。拒绝后不可保存，未回报不能冒充已验证", async t => {
 	surge.reset();
-	const values = { ...relay, Speed: "fast", ReasoningEffort: "high" };
+	setInput({ argument: JSON.stringify(relay) });
+	const values = { ...relay, RelaySpeed: "fast", RelayEffort: "high" };
 	const calls = stubHttp(t, "post", (_, done, count) => {
 		const rejected = count === 2;
 		const response = rejected ? { error: { message: "unsupported service_tier" } } : { choices: [{ message: { content: "pong" } }], service_tier: "priority" };
@@ -184,8 +188,8 @@ test("实测结果区分组合、工具、回执与账号。拒绝后不可保�
 	assert.equal(observed.verification.accepted, true);
 	assert.equal((await check({ RelayKey: "different" })).verification, undefined);
 	assert.equal((await check({ ImageProvider: "relay", ImageModel: "draw" })).verification, undefined);
-	assert.equal(option((await check({ ReasoningEffort: "medium" })).speed, "fast"), "unknown");
-	const rejected = { ...values, Speed: "standard" };
+	assert.equal(option((await check({ RelayEffort: "medium" })).speed, "fast"), "unknown");
+	const rejected = { ...values, RelaySpeed: "standard" };
 	assert.equal((await api("test", { values: rejected })).metrics.mode.accepted, false);
 	await assert.rejects(api("save", { set: rejected }), /拒绝/);
 	assert.equal((await api("save", { set: values })).ok, true);
@@ -198,7 +202,7 @@ test("模型能力与设置输入校验，Azure 只预览，非法参数不得�
 		await assert.rejects(api("model-capabilities", params), /未知|无效/);
 	}
 	await assert.rejects(api("models", { force: "1" }), /布尔/);
-	for (const set of [{ Speed: "priority" }, { ChatEffort: [] }, { OpenAIFormat: "azure" }, { Custom_abc_Body: '{"model":{}}' }]) {
+	for (const set of [{ Speed: "priority" }, { Custom_abc_Effort: [] }, { OpenAIFormat: "azure" }, { Custom_abc_Body: '{"model":{}}' }]) {
 		await assert.rejects(api("save", { set }));
 	}
 	const result = await api("model-capabilities", { values: { ...custom, Custom_abc_Format: "azure" } });
@@ -214,4 +218,72 @@ test("中位耗时按同一模型的发送档位分别汇总，图片不计入�
 	const groups = (await api("state")).performance;
 	assert.equal(groups.length, 3);
 	assert.equal(groups.find(item => item.effort === "low" && item.speed === "fast").medianMs, 15);
+});
+
+test("官方档位只用于完全匹配的 API 和协议，工具模式单独限制", async () => {
+	surge.reset();
+	const preview = values => api("model-capabilities", { values, cacheOnly: true });
+	const gpt = { Provider: "openai", OpenAIKey: "test-key", OpenAIModel: "gpt-6.2-sol" };
+	assert.equal(option((await preview(gpt)).speed, "ultrafast"), "documented");
+	assert.equal(option((await preview({ ...gpt, OpenAIFormat: "openai" })).speed, "ultrafast"), "unsupported");
+	for (const values of [
+		{ ...gpt, OpenAIModel: "gpt-6.2-sol-variant" },
+		{ ...relay, RelayModel: gpt.OpenAIModel },
+		{ ...custom, Custom_abc_Model: gpt.OpenAIModel, Custom_abc_URL: "https://api.openai.com/v1", Custom_abc_Format: "responses" },
+	]) {
+		const info = await preview(values);
+		assert.equal(option(info.speed, "fast"), "unknown");
+		assert.equal(option(info.effort, "high"), "unknown");
+	}
+	const claude = { Provider: "claude", ClaudeKey: "test-key", ClaudeModel: "claude-opus-5", ClaudeSpeed: "fast" };
+	assert.equal(option((await preview(claude)).effort, "none"), "documented");
+	assert.equal(buildRequest(resolveConfig(claude), "", []).headers["anthropic-beta"], "fast-mode-2026-02-01");
+	assert.equal(option((await preview({ Provider: "gemini", GeminiKey: "key" })).effort, "minimal"), "documented");
+	assert.equal(surge.calls.length, 0);
+});
+
+test("目录按项拒绝优先于预设及父级声明，不能试发明确拒绝的 Grok 默认档", async t => {
+	surge.reset();
+	const values = { Provider: "grok", GrokKey: "test-key" };
+	const models = [
+		{ id: "grok-4.7", reasoning_efforts: [{ effort: "low", supported: false }] },
+		{ id: "other", effort: { supported: false, supported_levels: ["max"] }, thinking: true },
+	];
+	stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify({ data: models })));
+	const posts = stubHttp(t, "post", () => assert.fail("不应发出请求"));
+	const list = await api("models", { values });
+	assert.ok(!list.features.other?.includes("thinking"));
+	const info = await api("model-capabilities", { values, cacheOnly: true });
+	assert.equal(option(info.effort, "low"), "unsupported");
+	assert.equal(option(info.effort, "medium"), "documented");
+	assert.match((await api("test", { values })).error, /不支持.*low/);
+	await assert.rejects(callModel(resolveConfig(values), []), /不支持.*low/);
+	assert.equal(posts.length, 0);
+});
+
+test("中转按目录原样发送 priority，验证不可复用于另一个拼写", async t => {
+	surge.reset();
+	const values = { ...relay, RelaySpeed: "fast" };
+	stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify({ data: [{ id: "m", service_tiers: [{ id: "priority" }] }] })));
+	const posts = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, JSON.stringify({ choices: [{ message: { content: "pong" } }], service_tier: "priority" })));
+	await api("models", { values });
+	assert.ok((await api("test", { values })).ok);
+	assert.ok((await api("save", { set: values })).testedProviders.includes("relay"));
+	assert.equal(JSON.parse(posts[0].body).service_tier, "priority");
+	const cfg = resolveConfig(values);
+	assert.equal(readVerifications(cfg)[0].wireSpeed, "priority");
+});
+
+test("额外 JSON 中的有效未知档位可保存，协议错位、类型错误和冲突值无法绕过检查", async () => {
+	surge.reset();
+	setInput({ argument: JSON.stringify(custom) });
+	const set = body => ({ Custom_abc_Body: JSON.stringify(body) });
+	const raw = { ...custom, ...set({ reasoning_effort: "high", service_tier: "priority" }) };
+	assert.match((await api("save", { set: raw })).modes.chat.pending, /high.*fast/);
+	await assert.rejects(callModel(resolveConfig({ ...custom, ...raw }), []), /待验证/);
+	for (const body of [{ reasoning: { effort: "low" } }, { speed: "fast" }, { reasoning_effort: ["low"] }, { enable_thinking: "true" }, { enable_thinking: false, reasoning_effort: "high" }]) {
+		await assert.rejects(api("save", { set: set(body) }), /无效|布尔值/);
+	}
+	assert.equal(readSettings().Custom_abc_Body, raw.Custom_abc_Body);
+	assert.equal(surge.calls.length, 0);
 });

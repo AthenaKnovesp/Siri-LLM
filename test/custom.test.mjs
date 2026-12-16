@@ -84,7 +84,7 @@ test("readCustom：手填名称优先，留空时用模板名称；模板不改�
 	}
 });
 
-test("readCustom：没填的项用默认值；格式、识图、长度字段认不得就退回默认；密钥开头多的 Bearer 去掉；请求头和请求体坏了当作没有", () => {
+test("readCustom：没填的项用默认值；格式、识图、长度字段认不得就退回默认；密钥开头多的 Bearer 去掉；请求头坏了当作没有，无效请求体保留错误", () => {
 	const blank = readCustom({}, "ab12cd");
 	assert.deepEqual(blank, { id: "ab12cd", exists: false, name: "未命名服务商", format: "openai", url: "", key: "", model: "", vision: "auto", userAgent: "", headers: {}, body: {}, tokensField: "" });
 
@@ -97,6 +97,10 @@ test("readCustom：没填的项用默认值；格式、识图、长度字段认�
 	const odd = readCustom(profile({ Format: "gemini", Vision: "maybe", TokensField: "max_foo", Headers: "坏掉", Body: "{坏掉}" }), "ab12cd");
 	assert.deepEqual([odd.format, odd.vision, odd.tokensField, odd.headers, odd.body], ["openai", "auto", "", {}, {}]);
 
+	assert.match(odd.bodyError, /JSON/);
+	const invalid = resolveCustom(profile({ URL: "https://relay.test", Model: "m", Body: '{"reasoning":[]}' }), "ab12cd");
+	assert.equal(invalid.ok, false);
+	assert.match(invalid.error, /reasoning/);
 	assert.equal(readCustom({ CustomIds: "x9y8z7" }, "ab12cd").exists, false, "编号清单里没有就是不存在");
 });
 

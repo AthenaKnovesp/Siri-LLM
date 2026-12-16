@@ -125,18 +125,28 @@ test("看图：deepseek-flash 和 Gemini 收到图片，deepseek-v4-pro 收到�
 	assert.deepEqual(up.requests[2].body.messages[1].content[0], image);
 });
 
-test("GPT：默认的 gpt-6-luna 带 reasoning_effort none 和画图工具；换成 gpt-6.2-sol 就不带 none", async t => {
-	const up = await startUpstream((_, res) => reply(res, openaiReply("ok")));
+test("GPT 默认通过 Responses 携带画图工具，手选 Chat 时检查模型的思考限制", async t => {
+	const up = await startUpstream(({ url }, res) => reply(res, url === "/v1/responses"
+		? { status: "completed", output: [{ type: "message", content: "ok" }] } : openaiReply("ok")));
 	t.after(() => up.close());
 	surge.reset();
 	surge.route = url => url.replace("https://api.openai.com", up.url);
 	const args = { Provider: "openai", OpenAIKey: "sk-o", ImageProvider: "openai" };
 
-	await trigger({ args });
-	assert.deepEqual([up.requests[0].body.model, up.requests[0].body.reasoning_effort, up.requests[0].body.tools?.length], ["gpt-6-luna", "none", 1]);
-
-	await trigger({ args: { ...args, OpenAIModel: "gpt-6.2-sol" } });
-	assert.deepEqual([up.requests[1].body.model, up.requests[1].body.reasoning_effort], ["gpt-6.2-sol", undefined]);
+	for (const model of ["gpt-6-luna", "gpt-6.2-sol"]) {
+		const result = await trigger({ args: model === "gpt-6-luna" ? args : { ...args, OpenAIModel: model } });
+		assert.equal(result.json.content, "ok");
+		const { url, body } = up.requests.at(-1);
+		assert.equal(url, "/v1/responses");
+		assert.deepEqual([body.model, body.reasoning, body.reasoning_effort, body.tools[0].name], [model, undefined, undefined, "generate_image"]);
+	}
+	const chat = { ...args, OpenAIFormat: "openai" };
+	await trigger({ args: chat });
+	assert.equal(up.requests[2].url, "/v1/chat/completions");
+	assert.deepEqual([up.requests[2].body.reasoning_effort, up.requests[2].body.tools[0].function.name], ["none", "generate_image"]);
+	const blocked = await trigger({ args: { ...chat, OpenAIModel: "gpt-6.2-sol" } });
+	assert.match(blocked.json.content, /Responses/);
+	assert.equal(up.requests.length, 3);
 });
 
 test("配置没填好：不发请求，把原因分行显示在 Siri 里，并记为失败", async () => {
@@ -1113,4 +1123,23 @@ test("追问：存储写不进去时照样回答（只是下一次追问没有�
 	} finally {
 		globalThis.$persistentStore.write = write;
 	}
+});
+
+test("Siri 在本机拦截中转的同名 GPT 待验证档位，独立识图配置仍可用", async t => {
+	const up = await startUpstream((_, res) => reply(res, openaiReply("照片里有一只企鹅")));
+	t.after(() => up.close());
+	surge.reset();
+	const args = relayArgs(up, {
+		RelayModel: "gpt-6-luna", RelayEffort: "high", RelaySpeed: "fast",
+		VisionProvider: "custom:eye", CustomIds: "eye", Custom_eye_Model: "eye-model", Custom_eye_URL: up.url + "/v1",
+	});
+	const chat = await trigger({ args });
+	assert.match(chat.json.content, /high.*fast.*待验证/);
+	assert.equal(state().last.metrics.calls, 0);
+	assert.equal(up.requests.length, 0);
+	const vision = await trigger({ args, headers: { "user-agent": AGENTS.vision }, body: visionBody([IMG]) });
+	assert.equal(vision.json.content, "照片里有一只企鹅");
+	assert.deepEqual(up.requests.map(request => request.body.model), ["eye-model"]);
+	assert.equal(up.requests[0].body.service_tier, undefined);
+	assert.equal(up.requests[0].body.reasoning_effort, undefined);
 });

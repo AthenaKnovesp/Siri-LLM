@@ -5,12 +5,17 @@ import { stubHttp } from "./helpers.mjs";
 import { testCapability } from "../src/models/capability.mjs";
 import { resolveConfig } from "../src/config/config.mjs";
 import { UpstreamError, callModel, parseResponse, toolsRejected } from "../src/llm/index.mjs";
-import { readVerifications } from "../src/models/model-cache.mjs";
+import { readVerifications, saveCatalog } from "../src/models/model-cache.mjs";
 import { testModel } from "../src/models/test-model.mjs";
 
 const answer = { choices: [{ message: { content: "pong" } }] };
 const draw = { type: "function_call", name: "generate_image", arguments: '{"prompt":"画一只鸟"}' };
-const relay = { Provider: "relay", RelayURL: "https://relay.example/v1", RelayModel: "chat", ReasoningEffort: "high", Speed: "fast" };
+const relay = { Provider: "relay", RelayURL: "https://relay.example/v1", RelayModel: "chat", RelayEffort: "high", RelaySpeed: "fast" };
+function declaredRelay(overrides = {}) {
+	const cfg = resolveConfig({ ...relay, ...overrides });
+	assert.ok(saveCatalog(cfg, { ids: ["chat"], capabilities: { chat: { effort: ["high"], speed: ["fast"] } }, t: Date.now() }));
+	return cfg;
+}
 const stream = (...frames) => frames.map(frame => "data: " + JSON.stringify(frame) + "\n\n").join("") + "data: [DONE]\n\n";
 
 function compare(json, sse, expected) {
@@ -103,7 +108,7 @@ test("恶意回执、未知档位和无效用量不进统计，缺少回执不�
 
 test("测试连接断线重发时保留面板设置，降档按实际回执记录，工具测试另存", async t => {
 	surge.reset();
-	const cfg = resolveConfig({ Provider: "openai", OpenAIKey: "sk-test-01", OpenAIFormat: "responses", ReasoningEffort: "low", ChatEffort: "high", Speed: "fast" });
+	const cfg = resolveConfig({ Provider: "openai", OpenAIKey: "sk-test-01", OpenAIEffort: "high", OpenAISpeed: "fast" });
 	cfg.body = { reasoning: { effort: "low", summary: "auto" }, service_tier: "default", store: true };
 	const seen = stubHttp(t, "post", (_, callback, count) => {
 		if (count === 1) return callback("Connection reset");
@@ -133,7 +138,7 @@ test("测试连接断线重发时保留面板设置，降档按实际回执记�
 test("拒绝档位时不可去掉工具重试，普通限流、拒答及密钥回显不更新验证结果", async t => {
 	surge.reset();
 	assert.equal(toolsRejected(new UpstreamError("This reasoning model does not support tools", 400)), true);
-	const cfg = resolveConfig({ ...relay, RelayKey: "test-private-key" });
+	const cfg = declaredRelay({ RelayKey: "test-private-key" });
 	const metrics = { calls: 0 };
 	const replies = [
 		[400, { error: { message: "Unsupported parameter: tools with reasoning_effort high" } }],
@@ -169,7 +174,7 @@ test("拒绝档位时不可去掉工具重试，普通限流、拒答及密钥�
 
 test("未提供 param 时仍可识别 Unsupported service_tier: fast，并区分真实拒绝和本地拦截", async t => {
 	surge.reset();
-	const cfg = resolveConfig({ Provider: "openai", OpenAIModel: "gpt-6.1-terra", OpenAIKey: "test-key", OpenAIFormat: "responses", Speed: "fast" });
+	const cfg = resolveConfig({ Provider: "openai", OpenAIModel: "gpt-6.1-terra", OpenAIKey: "test-key", OpenAISpeed: "fast" });
 	stubHttp(t, "post", (_, done) => done(null, { status: 400 }, "Unsupported service_tier: fast"));
 	const first = await testModel(cfg);
 	assert.match(first.error, /400.*Unsupported service_tier: fast/);
@@ -194,16 +199,36 @@ test("结构化拒绝码与字段足以确认档位被拒绝，说明文字可�
 	surge.reset();
 	const error = { code: "unsupported_value", param: "reasoning.effort", message: "Choose a different setting." };
 	stubHttp(t, "post", (_, done) => done(null, { status: 400 }, JSON.stringify({ error })));
-	const cfg = resolveConfig({ Provider: "openai", OpenAIKey: "test", OpenAIFormat: "responses", ReasoningEffort: "high" });
+	const cfg = resolveConfig({ Provider: "openai", OpenAIKey: "test", OpenAIEffort: "high" });
 	const result = await testModel(cfg);
 	assert.match(result.error, /reasoning\.effort/);
 	assert.equal(result.metrics.mode.accepted, false);
 	assert.equal(readVerifications(cfg)[0].effort, "high");
 });
 
+test("HTTP 200 的 SSE 失败事件中仅明确的参数拒绝会写入缓存", async t => {
+	surge.reset();
+	const cfg = declaredRelay();
+	const errors = [
+		{ code: "rate_limit_exceeded", param: "service_tier", message: "Service tier not available" },
+		{ code: "invalid_value", param: "temperature", message: "Invalid temperature with reasoning_effort enabled" },
+		{ code: "unsupported_value", param: "reasoning_effort", message: "Unsupported" },
+	];
+	const seen = stubHttp(t, "post", (_, done, n) => done(null, { status: 200 }, stream(
+		{ type: "response.failed", response: { error: errors[n - 1] } },
+	)));
+	for (const [i, error] of errors.entries()) {
+		await assert.rejects(callModel(cfg, []), cause => cause.message.includes(error.message));
+		assert.equal(readVerifications(cfg).length, i === 2 ? 1 : 0);
+	}
+	assert.equal(readVerifications(cfg)[0].accepted, false);
+	await assert.rejects(callModel(cfg, []), /上游曾拒绝/);
+	assert.equal(seen.length, 3);
+});
+
 test("结构化错误指明其他字段时，即使说明提到思考和速度也不记为档位拒绝", async t => {
 	surge.reset();
-	const cfg = resolveConfig(relay);
+	const cfg = declaredRelay();
 	const errors = [
 		{ param: "temperature", message: "Invalid temperature with reasoning_effort enabled." },
 		{ param: "temperature", message: "Unsupported parameter for this service_tier." },
@@ -220,7 +245,7 @@ test("结构化错误指明其他字段时，即使说明提到思考和速度�
 
 test("未发送档位时提到思考模型的工具错误仍可按原规则重试", async t => {
 	surge.reset();
-	const cfg = resolveConfig({ ...relay, ReasoningEffort: "", Speed: "" });
+	const cfg = resolveConfig({ ...relay, RelayEffort: "", RelaySpeed: "" });
 	stubHttp(t, "post", (_, done) => done(null, { status: 400 }, "This thinking model does not support tools"));
 	await assert.rejects(callModel(cfg, [], { tools: [{ name: "draw" }] }), toolsRejected);
 	assert.deepEqual(readVerifications(cfg), []);
@@ -228,7 +253,7 @@ test("未发送档位时提到思考模型的工具错误仍可按原规则重�
 
 test("检测工具时发现明确冲突，发出请求前拦截", async t => {
 	surge.reset();
-	const cfg = resolveConfig({ Provider: "deepseek", DeepSeekKey: "test", ReasoningEffort: "high" });
+	const cfg = resolveConfig({ Provider: "deepseek", DeepSeekKey: "test", DeepSeekEffort: "high" });
 	const seen = stubHttp(t, "post", (_, callback) => callback("不应请求"));
 	const result = await testCapability(cfg, "tools", 20);
 	assert.match(result.error, /DeepSeek.*工具/);

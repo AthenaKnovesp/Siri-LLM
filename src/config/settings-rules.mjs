@@ -2,7 +2,7 @@ import { validAccountId } from "../security/chatgpt.mjs";
 import { DUPLICABLE_PROVIDERS, IMAGE_PROVIDERS, TIMEOUT, normalizeRelayURL } from "./config.mjs";
 import { FORMATS, MAX_CUSTOM, TEMPLATES, TOKEN_FIELDS, VISION_MODES, isBalancePath, isBalanceURL, isCustomId, parseBalance, parseBody, parseCustomName, parseHeaders, parseIds, parseProviderId } from "./custom.mjs";
 import { FEATURES } from "../features/features.mjs";
-import { EFFORTS, PROFILES, SPEEDS, TASKS } from "../models/modes.mjs";
+import { EFFORTS, PROFILES, SPEEDS } from "../models/modes.mjs";
 import { PROVIDERS, resolveProviderName } from "./providers.mjs";
 
 /**
@@ -93,8 +93,6 @@ const RULES = {
 	OpenAIAccountSpeed: choice("账号响应速度", ["original", "fast"]),
 	OpenAIFormat: choice("GPT 接口", ["openai", "responses"]),
 	RelayProfile: choice("模型规格", PROFILES),
-	ReasoningEffort: choice("思考强度", EFFORTS),
-	Speed: choice("响应速度", SPEEDS),
 	Provider: raw => {
 		if (!raw.trim()) return ok("");
 		const name = resolveProviderName(raw);
@@ -128,8 +126,6 @@ const RULES = {
 		return unique.length > MAX_CUSTOM ? fail(`最多添加 ${MAX_CUSTOM} 个自定义服务商。`) : ok(unique.join(","));
 	},
 	ImageModel: model("绘图的模型名称"),
-	ComposeModel: model("创作的模型名称"),
-	VisionModel: model("视觉智能的模型名称"),
 	SystemPrompt: raw => {
 		const value = raw
 			.replace(/\r\n?/g, "\n")
@@ -151,10 +147,6 @@ RULES.VisionProvider = RULES.Provider;
 const providerName = raw => singleLine(raw, "服务商名称", LIMIT.name);
 const effort = choice("思考强度", ["original", ...EFFORTS]);
 const speed = choice("响应速度", ["original", ...SPEEDS]);
-for (const task of Object.values(TASKS)) {
-	RULES[task + "Effort"] = effort;
-	RULES[task + "Speed"] = speed;
-}
 // 创作提示词和系统提示词一样：保留换行和引号，限制长度；说明里的名字换成自己的
 RULES.ComposePrompt = raw => {
 	const out = RULES.SystemPrompt(raw);

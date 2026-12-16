@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createQuantumultX } from "./platform-env.mjs";
-import { digest } from "../src/security/digest.mjs";
 
 // util 在加载时判断脚本宿主；先注入 QX 全局变量，再加载业务模块。
 const qx = createQuantumultX();
@@ -12,6 +11,7 @@ const { resolveConfig } = await import("../src/config/config.mjs");
 const { IMAGE_TOOL } = await import("../src/features/image.mjs");
 const { buildRequest, callModel, configId, parseResponse } = await import("../src/llm/index.mjs");
 const { getCatalog } = await import("../src/models/models.mjs");
+const { testModel } = await import("../src/models/test-model.mjs");
 const { cachedCatalog } = await import("../src/models/model-cache.mjs");
 const { conversationScope } = await import("../src/siri/scope.mjs");
 
@@ -21,9 +21,9 @@ const account = {
 	secret: "b".repeat(64), accessToken: "example.access.token", refreshToken: "example.refresh.token",
 };
 const save = patch => qx.store.set("SiriLLMOAuthAccounts", JSON.stringify([{ ...account, expiresAt: Date.now() + 3600_000, ...patch }]));
-const cfg = () => resolveConfig({
+const cfg = extra => resolveConfig({
 	Provider: "custom:abc", CustomIds: "abc", Custom_abc_Builtin: "openai", Custom_abc_AuthType: "chatgpt",
-	Custom_abc_AccountId: account.id, Custom_abc_Model: "gpt-a", Custom_abc_Effort: "low", Speed: "fast", MaxTokens: "100",
+	Custom_abc_AccountId: account.id, Custom_abc_Model: "gpt-a", Custom_abc_Speed: "fast", MaxTokens: "100", ...extra,
 });
 const data = event => "data: " + JSON.stringify(event) + "\n\n";
 const completed = output => data({ type: "response.completed", response: { status: "completed", output } });
@@ -35,7 +35,7 @@ const parse = body => parseResponse(200, body, "text/event-stream", [], {}, true
 test("ChatGPT 账号配置只在发送时注入令牌，Responses 使用订阅协议与命名空间，保留识图及追问", async t => {
 	qx.reset();
 	save();
-	const config = cfg();
+	const config = cfg({ Custom_abc_Effort: "low" });
 	assert.equal(config.ok, true);
 	const messages = [
 		{ role: "user", parts: [{ type: "image", mime: "image/png", data: "QUJD" }] },
@@ -57,12 +57,15 @@ test("ChatGPT 账号配置只在发送时注入令牌，Responses 使用订阅�
 	assert.equal(body.tools[0].type, "namespace");
 	assert.equal(body.tools[0].name, tool.namespace);
 	assert.equal(body.tools[0].tools[0].name, tool.name);
-	const fetch = t.mock.method($task, "fetch", async () => ok(completed([tool])));
+	const fetch = t.mock.method($task, "fetch", async req => req.method === "GET"
+		? ok(JSON.stringify({ models: [{ slug: config.model, visibility: "list", supported_reasoning_levels: [{ effort: "low" }] }] }))
+		: ok(completed([tool])));
+	await getCatalog(config);
 	const metrics = {};
 	const reply = await callModel(config, messages, { metrics, tools: [IMAGE_TOOL] });
 	assert.deepEqual(reply.toolCalls, [{ name: "generate_image", arguments: JSON.parse(tool.arguments) }]);
 	assert.equal(metrics.mode.accepted, true);
-	const [sent] = fetch.mock.calls[0].arguments;
+	const [sent] = fetch.mock.calls[1].arguments;
 	assert.equal(sent.url, "https://api.openai.com/v1/responses");
 	assert.equal(sent.headers.Authorization, "Bearer " + account.accessToken);
 	assert.equal(sent.opts.redirection, false);
@@ -70,28 +73,33 @@ test("ChatGPT 账号配置只在发送时注入令牌，Responses 使用订阅�
 	assert.deepEqual((await callModel(config, messages)).toolCalls, [], "无绘图授权时丢弃工具");
 });
 
-test("ChatGPT Fast 不沿用旧 fast 请求的拒绝记录，priority 回执仍显示 Fast", async t => {
+test("ChatGPT 不套用同名官方 API 的 Fast 声明，试测收到 priority 回执后才可正式调用", async t => {
 	qx.reset();
 	save();
-	const config = { ...cfg(), model: "gpt-6.1-terra", effort: undefined, speed: "fast" };
-	const oldAccount = digest(JSON.stringify([config.provider, config.baseURL, config.format, null,
-		["chatgpt", config.accountScope, "tiers"], null, []]));
-	const model = digest(JSON.stringify([config.model, config.profile, null]));
-	qx.store.set("SiriLLMModelChecks", JSON.stringify([{
-		account: oldAccount, model, speed: "fast", tools: false, accepted: false, t: Date.now(),
-	}]));
+	const config = cfg({ Custom_abc_Model: "gpt-6.1-terra", Custom_abc_AccountSpeed: "fast" });
+	let reported;
 	const fetch = t.mock.method($task, "fetch", async request => {
 		const tier = JSON.parse(request.body).service_tier;
-		if (tier === "fast") return { statusCode: 400, headers: {}, body: "Unsupported service_tier: fast" };
+		assert.equal(tier, "priority");
 		return ok(data({ type: "response.completed", response: {
-			status: "completed", service_tier: tier,
+			status: "completed", service_tier: reported,
 			output: [{ type: "message", content: [{ type: "output_text", text: "收到" }] }],
 		} }));
 	});
+	await assert.rejects(callModel(config, []), /待验证/);
+	assert.equal(fetch.mock.callCount(), 0);
+	for (reported of [undefined, "default"]) {
+		const result = await testModel(config);
+		assert.equal(result.ok, true);
+		assert.match(result.pending, /待验证/);
+		await assert.rejects(callModel(config, []), /待验证/);
+	}
+	reported = "priority";
+	assert.equal((await testModel(config)).pending, undefined);
 	const metrics = {};
 	await callModel(config, [], { metrics });
-	assert.equal(fetch.mock.callCount(), 1);
-	assert.equal(JSON.parse(fetch.mock.calls[0].arguments[0].body).service_tier, "priority");
+	await assert.rejects(callModel(config, [], { tools: [IMAGE_TOOL] }), /待验证/);
+	assert.equal(fetch.mock.callCount(), 4);
 	assert.deepEqual([metrics.mode.speed, metrics.mode.reportedSpeed, metrics.mode.accepted], ["fast", "fast", true]);
 });
 
@@ -172,10 +180,12 @@ test("账号请求拒绝改写接口或自定义参数，拦截令牌回显", as
 	save();
 	const config = cfg();
 	const fetch = t.mock.method($task, "fetch", async () => ok(answer(account.accessToken)));
-	for (const patch of [{ baseURL: "https://elsewhere.invalid/v1" }, { format: "openai" }, { headers: { Host: "forged" } }, { body: { stream: false } }, { key: "api-key" }, { speed: "ultrafast" }]) {
+	for (const patch of [{ baseURL: "https://elsewhere.invalid/v1" }, { format: "openai" }, { headers: { Host: "forged" } }, { body: { stream: false } }, { key: "api-key" }]) {
 		await assert.rejects(callModel({ ...config, ...patch }, []), /账号配置/);
 		await assert.rejects(getCatalog({ ...config, ...patch }), /账号配置/);
 	}
+	await assert.rejects(callModel({ ...config, speed: "ultrafast" }, []), /账号仅支持默认速度或 Fast/);
+	await assert.rejects(getCatalog({ ...config, speed: "ultrafast" }), /账号配置/);
 	assert.equal(fetch.mock.callCount(), 0);
 	await assert.rejects(callModel(config, []), /认证信息/);
 	fetch.mock.mockImplementation(async () => ({ statusCode: 401, headers: {}, body: JSON.stringify({ error: { message: account.accessToken } }) }));

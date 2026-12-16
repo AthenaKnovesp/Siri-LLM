@@ -34,6 +34,7 @@ export function client(boot) {
 	let revision = 0;
 	let editingId = "";
 	let tested = [];
+	let toolProviders = [];
 	let imageOnlyPattern;
 	let modeInfo = null;
 	let modeRequest = null;
@@ -135,7 +136,7 @@ export function client(boot) {
 
 	// 输入时清掉旧预览，结束后再读取本地缓存。
 	const shared = ["Timeout", "MaxTokens", "Policy"];
-	const affectsModes = name => shared.includes(name) || /(?:Provider|Model|Format|Profile|URL|Headers|UserAgent|Key|Body|TokensField|Effort|Speed|AuthType|AccountId)$/.test(name);
+	const affectsModes = name => name === "EnableChat" || shared.includes(name) || /(?:Provider|Model|Format|Profile|URL|Headers|UserAgent|Key|Body|TokensField|Effort|Speed|AuthType|AccountId)$/.test(name);
 	const previewOnChange = name => affectsModes(name) ? () => loadModes() : null;
 
 	/** 改回原值就取消修改。密钥留空表示不动，null 表示清除。 */
@@ -325,7 +326,7 @@ export function client(boot) {
 	};
 
 	const testResultRow = result => {
-		const title = result.ok ? (result.draft ? "测试通过，保存后生效" : "测试通过") : (result.draft ? "草稿测试失败" : "失败");
+		const title = result.pending ? "连接正常，档位未确认" : result.ok ? (result.draft ? "测试通过，保存后生效" : "测试通过") : (result.draft ? "草稿测试失败" : "失败");
 		const meta = result.ms === undefined ? title : title + SEP + seconds(result.ms);
 		const model = [result.label, result.model].filter(Boolean).join(SEP);
 		const details = (model || result.metrics || result.reply) && [
@@ -333,7 +334,7 @@ export function client(boot) {
 			result.ok && result.reply && div("reply", result.reply),
 			result.metrics && paragraph("hint", modeDiagnostics(result.metrics)),
 		];
-		return resultRow({ ok: result.ok, meta, body: result.error, details });
+		return resultRow({ ok: result.ok, meta, body: result.error || result.pending, details });
 	};
 
 	const brandChip = p => h("span", { class: "chip" }, icon(p.builtin || (p.custom ? "relay" : p.id)));
@@ -350,6 +351,7 @@ export function client(boot) {
 			"aria-checked": String(featureOn(id)),
 			onclick: () => {
 				edit(item.arg, featureOn(id) ? "0" : "1");
+				if (id === "chat") loadModes();
 				renderOne("hero");
 				chrome.page.querySelector(".feature-" + id).focus({ preventScroll: true });
 			},
@@ -370,11 +372,11 @@ export function client(boot) {
 		const mode = info.preview;
 		const note = [p.brand, p.label !== p.brand && p.label, ...[mode?.effort, mode?.speed].filter(Boolean).map(modeLabel)];
 		const result = !changes() && ui.checks[id];
-		const issue = result?.error || info.conflict || info.warning;
+		const issue = result?.error || info.conflict || info.pending || info.warning;
 		let status;
 		if (ui.checking === id && !changes()) status = badge("检测中");
 		else if (result?.ok === false) status = badge("未通过", "bad");
-		else if (result?.ok && !info.conflict) status = badge("测试通过", "good");
+		else if (result?.ok && !info.conflict && !info.pending) status = badge("测试通过", "good");
 		return row(label(title), brandChip(p), grow(paragraph("big", info.model),
 			div("provider-meta", paragraph("eyebrow", note.filter(Boolean).join(SEP)), status),
 			issue && paragraph("err", issue)), image && result?.ok && viewImage(result), control);
@@ -524,21 +526,18 @@ export function client(boot) {
 
 	const compareNames = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 	const byLabel = (a, b) => compareNames(a.label, b.label);
-	const selectedMode = (item, suffix, global) => {
-		if (suffix === "AccountSpeed") return val(item.arg + suffix) || "original";
-		return val(item.arg + suffix) || (item.id === (val("Provider") || view.providers[0].id) && val("Chat" + suffix)) || val(global) || "original";
-	};
+	const selectedMode = (item, suffix) => val(item.arg + suffix) || "original";
 	const providerInfo = p => {
 		const model = modelTitle(p);
 		const named = val(p.arg + "Name").trim();
 		const title = named || model + (p.suffix || "");
-		const level = (key, global) => {
-			const value = selectedMode(p, key, global);
+		const level = key => {
+			const value = selectedMode(p, key);
 			return value === "original" ? "默认" : modeLabel(value);
 		};
 		const modes = imageOnly(p) ? "仅绘图" : div("provider-modes",
-			h("span", {}, "思考 " + level("Effort", "ReasoningEffort")),
-			h("span", {}, "速度 " + level(speedField(p), "Speed")));
+			h("span", {}, "思考 " + level("Effort")),
+			h("span", {}, "速度 " + level(speedField(p))));
 		return grow(paragraph("l1", title), named && paragraph("l2", model),
 			p.oauth && paragraph("l2 provider-account", p.account?.active ? p.account.label : "未登录"),
 			div("l2 provider-meta", modes, tested.includes(p.id) ? passedBadge(p) : badge("未测试")));
@@ -628,6 +627,7 @@ export function client(boot) {
 		if (!result.ok) return toast(result.error, "bad");
 		view.accounts = result.accounts;
 		view.testedProviders = result.testedProviders;
+		toolProviders = result.toolProviders || [];
 		revision++;
 		ui.testResult = null;
 		ui.checks = {};
@@ -670,6 +670,10 @@ export function client(boot) {
 		const main = [
 			slot("picker"),
 			...(canLogin(item) ? authRows(item) : credentialRows(item, custom ? info.urlPlaceholder : "https://example.com/v1")),
+			!item.oauth && (item.builtin || item.id) === "openai" && selectRow({
+				title: "接口格式", name: item.arg + "Format", fallback: "responses",
+				options: choicesOf({ responses: "Responses", openai: "Chat Completions" }),
+			}),
 			item.oauth && !item.account?.active ? staticRow("模型", "请先登录并选择账号") :
 				textRow({ title: custom ? info.modelTitle : "模型", name: modelName(item), placeholder: !item.oauth && item.model || "必填", after: item.format !== "azure" && linkButton("选择", () => pickModel()) }),
 		];
@@ -680,26 +684,17 @@ export function client(boot) {
 			div("sheet-body", list(main), slot("modes"), slot("name"), slot("test"))));
 	};
 
-	const oldFields = prefix => {
-		const task = prefix || "Chat";
-		const fields = prefix === "Image" ? ["ImageModel"] : [prefix && prefix + "Model", task + "Effort", task + "Speed"];
-		return fields.filter(key => key && val(key));
-	};
 	const defaultImageModel = () => view.providers.find(p => p.id === "openai").image.model;
-	// 旧版全局型号只归当前配置。
+	// 模块中的绘图型号只用于当前配置。
 	const imageLabel = p => {
 		const current = p.id === val("ImageProvider");
 		const model = imageOnly(p) ? val(modelName(p)).trim() : val(p.arg + "ImageModel") ||
 			(current && val("ImageModel")) || p.image.model || (current ? "未指定绘图模型" : defaultImageModel());
 		return (val(p.arg + "Name").trim() || p.brand) + SEP + model;
 	};
-	function assign(prefix, id, deleting = false) {
+	function assign(prefix, id) {
 		const key = prefix + "Provider";
-		const previous = pickProvider(val, key);
-		if (prefix === "Image" && previous?.image && val("ImageModel") && !val(previous.arg + "ImageModel")) edit(previous.arg + "ImageModel", val("ImageModel"));
-		// 跟随对话的旧任务在换供应商时一起重置，不能把旧模型或加速档带过去。
-		const tasks = !prefix && (deleting || val(key) !== id) ? ["", ...["Compose", "Vision"].filter(task => !val(task + "Provider"))] : [prefix];
-		for (const field of tasks.flatMap(oldFields)) edit(field, "");
+		if (prefix === "Image" && val("ImageModel")) edit("ImageModel", "");
 		edit(key, id);
 		if (prefix === "Image" && id) {
 			const item = pickProvider(val, key);
@@ -745,7 +740,7 @@ export function client(boot) {
 			}
 			const first = prefix ? [{ value: "", label: image ? "不画图" : "跟随对话" }] : [];
 			const taskLabel = p => image && p.oauth ? "请选择独立绘图配置" : image && p.image ? drawName(p) : p.label;
-			const choices = available.filter(p => image ? p.image : !imageOnly(p));
+			const choices = available.filter(p => image ? p.image : !imageOnly(p) && (prefix || !draw || toolProviders.includes(p.id)));
 			const options = [...first, ...choices.map(p => ({ value: p.id, label: taskLabel(p) }))];
 			if (image && items.some(p => p.oauth)) options.push({ value: "chatgpt-image", label: "ChatGPT · GPT Image（自动） · 不可用", disabled: true });
 			const display = selected ? taskLabel(selected) : pickProvider(val, name)?.missing ? "已删除的服务商" : first[0]?.label || "请选择";
@@ -756,7 +751,6 @@ export function client(boot) {
 				return true;
 			};
 			const select = selectRow({ title, name, options, display, inline: true, intercept: id => !options.some(entry => !entry.disabled && entry.value === id) || change(id) });
-			const legacy = oldFields(prefix).map(key => val(key) === "original" ? "默认" : val(key));
 			const id = tasks.includes(prefix) && taskCheck(prefix);
 			const drawer = image && (current ? selected : choices.length === 1 && choices[0]);
 			const discover = drawer?.image && !imageOnly(drawer) && detectImage(drawer, !selected);
@@ -765,7 +759,6 @@ export function client(boot) {
 				id && taskTestButton(title, id),
 				discover && selected ? actionRow(discover) : discover,
 				id && ui.checks[id] && checkFeedback(id, ui.checks[id]),
-				!image && legacy.length > 0 && row(grow("旧版设置" + SEP + legacy.join(SEP)), linkButton("使用供应商设置", () => change(current))),
 			));
 		}
 		return h("section", { class: "card open" }, head,
@@ -781,21 +774,22 @@ export function client(boot) {
 		"已缓存 " + cache.count + " 个模型",
 		new Date(cache.t).toLocaleString("zh-CN", { hour12: false }),
 	].filter(Boolean).join(SEP) : "尚未缓存";
-	const MODE_STATUS = { declared: "上游声明", tested: "实测通过", unsupported: "不支持" };
+	const MODE_STATUS = { unknown: "待验证", documented: "官方文档", declared: "上游声明", tested: "实测通过", unsupported: "不支持" };
 	const modeCard = () => {
 		const p = editor();
 		if (imageOnly(p)) return p.oauth ? foot("请选择对话模型。绘图需另配 API Key 或中转。")
 			: row(grow(paragraph("hint", "仅限绘图。测试会生成图片，可能收费。")), detectImage(p));
 		const rows = [];
-		for (const [field, title, global, suffix] of [["effort", "思考强度", "ReasoningEffort", "Effort"], ["speed", "响应速度", "Speed", speedField(p)]]) {
+		for (const [field, title, suffix] of [["effort", "思考强度", "Effort"], ["speed", "响应速度", speedField(p)]]) {
 			const preset = modeInfo?.defaults?.[field];
 			const options = [{ value: "original", label: preset ? "默认（" + modeLabel(preset) + "）" : "默认" }];
 			for (const { value, status } of modeInfo?.[field] || view.modeOptions[field].map(value => ({ value }))) {
 				if (suffix === "AccountSpeed" && value !== "fast") continue;
-				options.push({ value, label: [modeLabel(value), MODE_STATUS[status]].filter(Boolean).join(SEP), disabled: status === "unsupported" });
+				options.push({ value, label: [modeLabel(value), MODE_STATUS[status]].filter(Boolean).join(SEP), disabled: !status || status === "unsupported" });
 			}
-			rows.push(selectRow({ title, name: p.arg + suffix, options, fallback: selectedMode(p, suffix, global) }));
+			rows.push(selectRow({ title, name: p.arg + suffix, options, fallback: selectedMode(p, suffix) }));
 		}
+		if (modeInfo?.pending) rows.push(foot(modeInfo.pending + " 试测可能产生费用。"));
 		const problem = [modeInfo?.conflict, modeInfo?.warning].filter(Boolean).join("\n");
 		if (problem) rows.unshift(row(grow(paragraph("err", problem))));
 		return list(rows);
@@ -810,9 +804,10 @@ export function client(boot) {
 		const item = editor();
 		const draw = imageOnly(item);
 		if (draw && item.oauth) return list([]);
-		const test = button({ text: draw ? "测试绘图" : "测试连接", primary: true, busy: ui.testBusy, disabled: !!ui.checking || item.oauth && !item.account?.active, glyph: draw ? "image" : "play", onclick: runTest });
+		const tools = !draw && val("ImageProvider") && featureOn("chat");
+		const test = button({ text: draw ? "测试绘图" : "测试连接", primary: true, busy: ui.testBusy, disabled: !!ui.checking || item.oauth && !item.account?.active, glyph: draw ? "image" : "play", onclick: () => runTest() });
 		return list([
-			actionRow(test, !ui.testBusy && ui.testResult?.id !== editingId && tested.includes(editingId) && passedBadge(item)),
+			actionRow(test, tools && linkButton("测试工具组合", () => runTest(true)), !ui.testBusy && ui.testResult?.id !== editingId && tested.includes(editingId) && passedBadge(item)),
 			testReply(item, draw),
 		]);
 	};
@@ -840,7 +835,7 @@ export function client(boot) {
 				h("summary", { class: "check-head" }, heading, h("span", { class: "check-more" }, "详情", icon("chevron", 14))),
 				div("hint check-body", model && h("p", {}, model), modeDiagnostics(result.metrics)),
 			) : div("check-head", heading, model && h("span", { class: "hint" }, model)),
-			result.error && paragraph("check-error", result.error),
+			(result.error || result.pending) && paragraph("check-error", result.error || result.pending),
 		);
 	};
 
@@ -1092,6 +1087,7 @@ export function client(boot) {
 		revision++;
 		draft = remaining;
 		tested = changes() ? [] : result.testedProviders;
+		toolProviders = result.toolProviders || [];
 		modeRequest = null;
 		editingId = editor().id;
 		modeInfo = savedModes();
@@ -1143,6 +1139,7 @@ export function client(boot) {
 		modeRequest = null;
 		draft = {};
 		tested = view.testedProviders;
+		toolProviders = view.toolProviders || [];
 		editingId = editor().id;
 		modeInfo = savedModes();
 		ui.checks = {};
@@ -1179,7 +1176,8 @@ export function client(boot) {
 		if (!view || modeRequest !== request) return;
 		modeRequest = null;
 		modeInfo = result;
-		if (result.testedProviders && result.testedProviders.join() !== tested.join()) {
+		if (result.testedProviders && (result.testedProviders.join() !== tested.join() || (result.toolProviders || []).join() !== toolProviders.join())) {
+			toolProviders = result.toolProviders || [];
 			tested = result.testedProviders;
 			if (!ui.before) renderOne("model");
 			renderOne("tasks");
@@ -1235,7 +1233,8 @@ export function client(boot) {
 		for (const id of ["hero", "test", "tasks"]) renderOne(id);
 	}
 
-	async function runTest() {
+	async function runTest(tools = false) {
+		if (ui.testBusy || ui.checking) return;
 		const current = view;
 		const item = editor();
 		const id = item.id;
@@ -1244,7 +1243,7 @@ export function client(boot) {
 		ui.testResult = null;
 		renderTests();
 		const start = revision;
-		const result = await api(draw ? "draw" : "test", { values: draft, editingProvider: id });
+		const result = await api(draw ? "draw" : "test", { values: draft, editingProvider: id, ...(tools && { capability: "tools" }) });
 		ui.testBusy = false;
 		if (!view) return;
 		// 等回复时用户可能已经修改、保存或放弃了草稿。
@@ -1268,7 +1267,7 @@ export function client(boot) {
 			const result = id === "draw" ? await api("draw", { values: draft, temporary: true })
 				: await api("test", { values: draft, temporary: true, capability: id === "chat" ? undefined : id });
 			if (!view || start !== revision) break;
-			ui.checks[id] = result;
+			ui.checks[id] = result.pending ? { ...result, ok: false } : result;
 			if (result.metrics?.mode) refresh = true;
 		}
 		ui.checking = "";
@@ -1337,7 +1336,7 @@ export function client(boot) {
 			renderOne("hero");
 		}
 		modeInfo = savedModes();
-		if (!modeInfo) loadModes();
+		if (!stats || !modeInfo) loadModes();
 		else renderOne("modes");
 		toast(message);
 	}
@@ -1488,8 +1487,6 @@ export function client(boot) {
 		if (template.id) edit(fieldName(id, "Template"), template.id);
 		if (template.builtin) edit(fieldName(id, "Builtin"), template.builtin);
 		else edit(fieldName(id, "Format"), template.format);
-		if (val("ReasoningEffort")) edit(fieldName(id, "Effort"), "original");
-		if (val("Speed")) edit(fieldName(id, "Speed"), "original");
 		if (template.url) edit(fieldName(id, "URL"), template.url);
 		switchEditor("custom:" + id);
 	}
@@ -1505,7 +1502,7 @@ export function client(boot) {
 		});
 		const message = ["从面板删除「" + p.label + "」及其密钥？", impact.join("，"), "保存后生效，放弃可恢复。"].filter(Boolean).join("\n");
 		if (!(await ask("删除服务商", message, { confirm: "删除", danger: true }))) return;
-		for (const t of tasks) assign(t, t ? "" : base.id, true);
+		for (const t of tasks) assign(t, t ? "" : base.id);
 		if (p.custom) {
 			for (const field of view.customFields) delete draft[fieldName(p.cid, field)];
 			edit("CustomIds", idsOf(val).filter(other => other !== p.cid).join(","));
@@ -1514,7 +1511,7 @@ export function client(boot) {
 			const key = keyName(p);
 			edit(key, view.secrets[key] ? null : "");
 			for (const name of Object.keys(view.values)) {
-				if (name.startsWith(p.arg)) edit(name, name === modelName(p) ? p.model : name.endsWith("Format") ? "openai" : "");
+				if (name.startsWith(p.arg)) edit(name, name === modelName(p) ? p.model : name.endsWith("Format") ? p.id === "openai" ? "responses" : "openai" : "");
 			}
 		}
 		tested = tested.filter(id => id !== p.id);

@@ -1,5 +1,5 @@
 import { EFFORTS, normalizeSpeed } from "../models/modes.mjs";
-import { UpstreamError, errorMessage } from "./errors.mjs";
+import { UpstreamError, replyError } from "./errors.mjs";
 
 /**
  * OpenAI 返回 JSON 字符串，Claude 返回对象。坏参数不能当成空对象，否则会把用户原话当绘图提示词。
@@ -17,12 +17,30 @@ export function toolCall(name, raw) {
 	return { name, arguments: raw };
 }
 
+// 有些中转省略结束原因。未知的显式结束原因不能证明回答完整。
+export const normalFinish = reason => reason == null || ["stop", "tool_calls", "function_call", "end_turn", "stop_sequence", "tool_use", "completed"].includes(reason);
+
 export function checkFinish(reason, text, hasTool) {
 	const refused = ["content_filter", "refusal"].includes(reason);
 	const truncated = ["length", "max_tokens", "incomplete"].includes(reason);
 	if (refused && (hasTool || !text)) throw new UpstreamError("上游拒绝了请求，未返回可用内容。");
 	if (truncated && !text) throw new UpstreamError("上游回答被截断，请检查输出长度限制。");
-	return !refused && !truncated;
+	return normalFinish(reason);
+}
+
+export function replyText(value) {
+	if (typeof value !== "string") throw new UpstreamError("上游返回的正文格式错误。");
+	return value;
+}
+
+export function chatText(content) {
+	if (content == null) return "";
+	if (!Array.isArray(content)) return replyText(content);
+	let text = "";
+	for (const part of content) {
+		if (part?.text !== undefined) text += replyText(part.text);
+	}
+	return text;
 }
 
 /** 只留上游实际报告的枚举和计数。流式用量是累计值，后来的有效值覆盖前值。 */
@@ -47,27 +65,39 @@ export const responseFinished = status => status === undefined || status === "co
  * @returns {{text:string,toolCalls:{name:string,arguments:object}[],complete:boolean}} 回答文本、工具调用与是否正常结束
  */
 function extractResponses(json) {
-	const parts = json.output
-		.filter(item => item.type === "message")
-		.flatMap(item => (typeof item.content === "string" ? [{ type: "output_text", text: item.content }] : Array.isArray(item.content) ? item.content : []));
-	const text = parts
-		.filter(part => part.type === "output_text" || part.type === "text")
-		.map(part => part.text ?? "")
-		.join("");
-	const refusal = parts
-		.filter(part => part.type === "refusal")
-		.map(part => part.refusal ?? "")
-		.join("");
-	const answer = text || refusal || (typeof json.output_text === "string" ? json.output_text : "");
-	const calls = json.output.filter(item => item.type === "function_call");
-	const complete = checkFinish(json.status, answer, false) && !refusal && responseFinished(json.status) && calls.every(item => responseFinished(item.status));
+	let text = "", refusal = "";
+	const calls = [];
+	let complete = responseFinished(json.status);
+	for (const item of json.output) {
+		if (typeof item?.type !== "string") throw new UpstreamError("上游返回的回答格式错误。");
+		if (item.type === "function_call") {
+			if (!responseFinished(item.status)) complete = false;
+			calls.push(item);
+		} else if (item.type === "message") {
+			if (!responseFinished(item.status)) complete = false;
+			if (!Array.isArray(item.content)) {
+				text += replyText(item.content);
+				continue;
+			}
+			for (const part of item.content) {
+				if (typeof part?.type !== "string") throw new UpstreamError("上游返回的正文格式错误。");
+				if (part.type === "output_text" || part.type === "text") text += replyText(part.text);
+				if (part.type === "refusal") {
+					refusal += replyText(part.refusal);
+					complete = false;
+				}
+			}
+		}
+	}
+	const answer = text || refusal || replyText(json.output_text ?? "");
+	complete = checkFinish(json.status, answer, false) && complete;
 	const toolCalls = complete ? calls.map(item => toolCall(item.name, item.arguments)) : [];
 	return { text: answer, toolCalls, complete };
 }
 
 /** 中转的错误事件可能同时包含正常格式的 delta，必须先检查错误。 */
 export function checkReplyError(json, secrets) {
-	if (json.type === "error" || json.error || json.type === "response.failed") throw new UpstreamError(`上游报错：${errorMessage(JSON.stringify(json.response?.error ?? json), ...secrets)}`);
+	if (json.type === "error" || json.error || json.type === "response.failed" || json.response?.error) throw replyError(json.response?.error ?? json, secrets);
 	const reason = json.type === "message_delta" ? json.delta?.stop_reason : json.choices?.[0]?.finish_reason ?? json.stop_reason;
 	if (reason != null && (typeof reason !== "string" || !reason.trim())) throw new UpstreamError("上游返回的结束原因格式错误。");
 	if (reason === "error") throw new UpstreamError("上游报错：模型生成失败。");
@@ -80,23 +110,28 @@ export function checkReplyError(json, secrets) {
  * @returns {{text:string,toolCalls:{name:string,arguments:object}[],complete:boolean}} 回答文本、工具调用与是否正常结束
  */
 export function extractReply(json, secrets) {
-	if (!json || typeof json !== "object") throw new UpstreamError("上游返回的回答格式错误。");
+	if (!json || typeof json !== "object" || Array.isArray(json)) throw new UpstreamError("上游返回的回答格式错误。");
 	checkReplyError(json, secrets);
 	if (Array.isArray(json.output)) return extractResponses(json);
 	if (Array.isArray(json.content)) {
-		const text = json.content.filter(block => block.type === "text").map(block => block.text).join("");
-		const calls = json.content.filter(block => block.type === "tool_use");
+		let text = "";
+		const calls = [];
+		for (const block of json.content) {
+			if (typeof block?.type !== "string") throw new UpstreamError("上游返回的回答格式错误。");
+			if (block.type === "text") text += replyText(block.text);
+			if (block.type === "tool_use") calls.push(block);
+		}
 		const complete = checkFinish(json.stop_reason, text, calls.length);
 		return { text, toolCalls: complete ? calls.map(block => toolCall(block.name, block.input)) : [], complete };
 	}
 	// OpenAI：message.content 可能是字符串或分段数组；流式分片是 delta.content
 	const choice = json.choices?.[0];
 	const message = choice?.message ?? choice?.delta;
-	const content = message?.content || message?.refusal;
-	const text = Array.isArray(content) ? content.map(part => part.text ?? "").join("") : typeof content === "string" ? content : "";
+	const text = chatText(message?.content) || replyText(message?.refusal ?? "");
 	const calls = message?.tool_calls ?? [];
+	if (!Array.isArray(calls)) throw new UpstreamError("上游工具调用格式错误。");
 	const complete = checkFinish(choice?.finish_reason, text, calls.length) && !message?.refusal;
-	return { text, toolCalls: complete ? calls.map(call => toolCall(call.function?.name, call.function?.arguments)) : [], complete };
+	return { text, toolCalls: complete ? calls.map(call => toolCall(call?.function?.name, call?.function?.arguments)) : [], complete };
 }
 
 /** 回答开头一整段思考：<think>…</think>（也认 thinking、thought、reasoning），前后的空白一起去掉 */
@@ -110,6 +145,7 @@ const THINK_BLOCK = /^\s*<(think|thinking|thought|reasoning)>[\s\S]*?<\/\1>\s*/i
  */
 export function stripThinking(text) {
 	let rest = text;
-	while (THINK_BLOCK.test(rest)) rest = rest.replace(THINK_BLOCK, "");
+	let match;
+	while ((match = THINK_BLOCK.exec(rest))) rest = rest.slice(match[0].length);
 	return rest;
 }

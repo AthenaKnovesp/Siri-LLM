@@ -3,14 +3,14 @@ import { resolveConfig, resolveImageConfig } from "../config/config.mjs";
 import { customName, customProviderId, parseIds, parseProviderId } from "../config/custom.mjs";
 import { isEnabled } from "../features/features.mjs";
 import { readState } from "../core/state.mjs";
-import { modeView } from "../models/mode-view.mjs";
+import { checkModes, modeContext } from "../models/mode-view.mjs";
 import { TASKS } from "../models/modes.mjs";
 import { PROVIDERS, resolveProviderName } from "../config/providers.mjs";
 import { persistSettings, settingsSnapshot } from "../config/settings.mjs";
 import { BLOCKED, ORIGIN_ERROR } from "../security/credentials.mjs";
 import { isSettingName, normalizeValues, validateBalanceSettings } from "../config/settings-rules.mjs";
 import { modeTarget, providerConfig, ApiError } from "./api-common.mjs";
-import { buildView, testedProviders } from "./view.mjs";
+import { buildView, connectionStatus } from "./view.mjs";
 
 /**
  * 把面板里还没保存的修改盖在当前设置上，得到「现在保存会是什么样」的参数。
@@ -67,35 +67,34 @@ function validateModes(args, previous, changed, cache) {
 	}
 	for (const [id, prefix] of edited) {
 		if (args[prefix + "AuthType"] !== "chatgpt") continue;
-		const cfg = providerConfig(args, id);
+		const cfg = providerConfig(args, id, cache);
 		if (!cfg.ok) throw new ApiError(cfg.error, 400, id);
 	}
-	if (draw && (changed.has("ImageProvider") || edited.has(draw)) && providerConfig(args, draw).imageOnly === "provider" && !testedProviders(args, readState()).includes(draw)) {
+	if (draw && (changed.has("ImageProvider") || edited.has(draw)) && providerConfig(args, draw, cache).imageOnly === "provider" && !connectionStatus(args, readState(), cache).testedProviders.includes(draw)) {
 		throw new ApiError("请先在该配置中通过绘图测试。", 400, draw, "image");
 	}
 	const active = new Set();
 	for (const [task, name] of Object.entries({ chat: "普通对话", compose: "写作", vision: "视觉智能" })) {
-		const cfg = resolveConfig(args, task);
+		const cfg = resolveConfig(args, task, { cache });
 		active.add(cfg.provider);
 		const prefix = TASKS[task];
 		const provider = task === "chat" ? "Provider" : prefix + "Provider";
-		const modelChanged = edited.has(cfg.provider) || changed.has(provider) || changed.has(prefix + "Model") || (!args[provider] && changed.has("Provider"));
-		if (cfg.imageOnly && modelChanged) {
-			throw new ApiError(`${name}：${cfg.error}`, 400, cfg.provider, task);
-		}
-		if (!cfg.ok || (!cfg.effort && !cfg.speed)) continue;
-		const fields = [prefix + "Effort", prefix + "Speed", "ReasoningEffort", "Speed"];
-		const target = modeTarget(args, task);
-		const toolsChanged = target === "chat" && !!cfg.image?.ok !== (isEnabled(previous, "chat") && !!resolveImageConfig(previous)?.ok);
-		if (!modelChanged && !toolsChanged && previous[provider] === args[provider] && !fields.some(field => changed.has(field))) continue;
-		const { conflict } = modeView(cfg, target, undefined, cache);
-		if (conflict) throw new ApiError(`${name}：${conflict}`, 400, cfg.provider, task);
+		const reassigned = changed.has(provider) && args[provider] !== previous[provider];
+		const modelChanged = edited.has(cfg.provider) || reassigned || (!args[provider] && changed.has("Provider"));
+		if (cfg.imageOnly && modelChanged) throw new ApiError(`${name}：${cfg.error}`, 400, cfg.provider, task);
+		if (!cfg.ok) continue;
+		const tools = modeTarget(args, task) === "chat" && !!cfg.image?.ok;
+		const toolsChanged = task === "chat" && tools !== (isEnabled(previous, "chat") && !!resolveImageConfig(previous)?.ok);
+		if (!modelChanged && !toolsChanged) continue;
+		const { conflict, pending } = checkModes(cfg, tools, modeContext(cfg, cache));
+		const issue = conflict || ((reassigned || toolsChanged && tools) && pending);
+		if (issue) throw new ApiError(`${name}：${issue}`, 400, cfg.provider, task);
 	}
-	for (const [id, prefix] of edited) {
-		if (active.has(id) || (!args[prefix + "Effort"] && !args[prefix + "Speed"] && !args[prefix + "AccountSpeed"])) continue;
-		const cfg = providerConfig(args, id);
-		if (!cfg.ok || (!cfg.effort && !cfg.speed)) continue;
-		const { conflict } = modeView(cfg, "test", undefined, cache);
+	for (const id of edited.keys()) {
+		if (active.has(id)) continue;
+		const cfg = providerConfig(args, id, cache);
+		if (!cfg.ok) continue;
+		const { conflict } = checkModes(cfg, false, modeContext(cfg, cache));
 		if (conflict) throw new ApiError(`${cfg.label}：${conflict}`, 400, id);
 	}
 }

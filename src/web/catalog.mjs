@@ -7,11 +7,12 @@ import { cacheSummary, modeView } from "../models/mode-view.mjs";
 import { latestModels } from "../models/model-family.mjs";
 import { isImageOnlyModel } from "../models/image-only.mjs";
 import { getCatalog, isChatModel } from "../models/models.mjs";
+import { officialModes } from "../models/official.mjs";
 import { TASKS } from "../models/modes.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../config/providers.mjs";
 import { readState } from "../core/state.mjs";
 import { WAIT, plain, modeTarget, editorArgs, ApiError } from "./api-common.mjs";
-import { testedProviders } from "./view.mjs";
+import { connectionStatus } from "./view.mjs";
 import { draftArgs } from "./save.mjs";
 
 /**
@@ -43,7 +44,10 @@ export async function modelCapabilities({ values, target = "chat", editingProvid
 	if (typeof force !== "boolean" || typeof cacheOnly !== "boolean" || (force && cacheOnly)) throw new ApiError("能力刷新参数无效。");
 	const args = draftArgs(values);
 	const cfg = resolveConfig(editorArgs(args, editingProvider, target === "chat"), target);
-	const result = catalog => ({ ...modeView(cfg, modeTarget(args, target), catalog), testedProviders: testedProviders(args, readState()) });
+	const result = catalog => {
+		const cache = {}, state = readState();
+		return { ...modeView(cfg, modeTarget(args, target), catalog, cache), ...connectionStatus(args, state, cache) };
+	};
 	if (!cfg.ok || cacheOnly || cfg.format === "azure") return result();
 	try {
 		const catalog = await getCatalog(cfg, { force, timeout: WAIT.models });
@@ -57,27 +61,32 @@ export async function modelCapabilities({ values, target = "chat", editingProvid
 // 只补充图标，不写入账号的档位声明或实测记录。
 function catalogHints(id) {
 	const model = id.split("/").pop().toLowerCase().replace(/-20\d\d-?\d\d-?\d\d$/, "");
-	const fast = /^gpt-(?:4(?:o|\.1)(?:-mini)?|5\.[12456]|5\.3-codex|5\.4-mini|5\.6-(?:luna|sol|terra)|6-(?:luna|sol|astra)|6\.1-(?:terra|sol)|6\.2-(?:sol|astra)|6\.3-astra)$/.test(model)
-		|| /^claude-(?:opus-5(?:-5)?|fable-5-2)$/.test(model);
-	const known = fast || /^(?:chat-latest|gpt-4\.1-nano|gpt-5(?:-mini|-nano|\.4-nano|\.[245]-pro)?|grok-4\.[3567]|deepseek-(?:flash|v4-(?:flash|pro)))$/.test(model)
+	const known = /^gpt-(?:4(?:o|\.1)(?:-mini)?|5\.[12456]|5\.4-mini|5\.6-(?:luna|sol|terra)|6-(?:luna|sol|astra)|6\.1-(?:terra|sol)|6\.2-(?:sol|astra)|6\.3-astra)$/.test(model)
+		|| /^claude-(?:opus-5(?:-5)?|fable-5-2)$/.test(model)
+		|| /^(?:chat-latest|gpt-4\.1-nano|gpt-5(?:-mini|-nano|\.4-nano|\.[245]-pro)?|grok-4\.[3567]|deepseek-(?:flash|v4-(?:flash|pro)))$/.test(model)
 		|| /^gemini-(?:2\.5-(?:flash|flash-lite|pro)|3\.[5-8]-flash|3\.[15]-flash-lite|3\.1-pro-preview|3-flash-preview|4-(?:argon|carbon|neon|hydrogen)|(?:flash|flash-lite|pro)-latest)$/.test(model)
 		|| /^claude-(?:opus-4-[5-8]|sonnet-4-[56]|haiku-4-5|sonnet-5(?:-5)?|haiku-5-5|fable-5(?:-1)?)$/.test(model);
-	return known ? { vision: model !== "deepseek-v4-pro", thinking: !/^(?:gpt-4|chat-latest)/.test(model), tools: true, fast } : {};
+	return known ? { vision: model !== "deepseek-v4-pro", tools: true } : {};
 }
 
 // 中转常见的绘图型号只用于筛选绘图目录，不因此改变对话配置的测试方式。
 const IMAGE_SERIES = /(?:^|\/)(?:chatgpt-image|imagen|flux|stable-diffusion|sdxl|seedream|nano-banana)(?:[-.][\w.-]+)?$/i;
 
-function modelFeatures(catalog, chatgpt, drawing) {
+function modelFeatures(catalog, source, drawing) {
+	const chatgpt = source.authType;
 	const features = {};
 	for (const id of catalog.ids) {
 		const caps = catalog.capabilities[id] ?? {};
 		const hints = catalogHints(id);
+		const official = officialModes(source, id);
 		const names = [];
 		if (caps.vision ?? hints.vision) names.push("vision");
-		if (caps.thinking ?? caps.effort?.some(level => level !== "none") ?? hints.thinking) names.push("thinking");
+		const thinking = (caps.effort ?? official.effort)?.some(level => level !== "none" && !caps.unsupportedEffort?.includes(level)
+			&& (!official.effort || official.effort.includes(level))) ?? caps.thinking;
+		if (thinking && !(source.format === "anthropic" && caps.adaptive === false)) names.push("thinking");
 		if (caps.tools ?? hints.tools) names.push("tools");
-		const fast = chatgpt ? caps.speed?.includes("fast") : caps.speed?.some(level => level === "fast" || level === "ultrafast") ?? (!caps.unsupportedSpeed && hints.fast);
+		const fast = (caps.speed ?? official.speed)?.some(level => (level === "fast" || level === "ultrafast" && source.format === "responses" && !chatgpt)
+			&& !caps.unsupportedSpeed?.includes(level) && (!official.speed || official.speed.includes(level)));
 		if (fast) names.push("fast");
 		const image = caps.image ?? (isImageOnlyModel(id) || drawing && IMAGE_SERIES.test(id));
 		if (!chatgpt && image) names.push("image");
@@ -125,7 +134,7 @@ export async function models({ values, target = "chat", force = false, editingPr
 	try {
 		const catalog = await getCatalog(source, { force, timeout: WAIT.models });
 		const all = source.authType ? catalog.ids.filter(id => !isImageOnlyModel(id)) : catalog.ids;
-		const features = modelFeatures(catalog, source.authType, target === "image");
+		const features = modelFeatures(catalog, source, target === "image");
 		const latest = latestModels(all, catalog.capabilities);
 		return {
 			ok: true,

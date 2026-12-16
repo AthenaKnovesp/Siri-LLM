@@ -84,7 +84,7 @@ test("概览：任务模型直接显示测试入口，未测试的模型不显�
 test("概览：四项任务分别展示实际模型、配置名、供应商和档位，不额外查询模型列表", async () => {
 	const panel = await openPanel({ args: {
 		...GROK, ComposeProvider: "gpt", OpenAIKey: "key", OpenAIName: "长文", OpenAIEffort: "high", OpenAISpeed: "fast",
-		ComposeModel: "writer", VisionProvider: "custom:ab12cd", CustomIds: "ab12cd", Custom_ab12cd_Name: "相机",
+		OpenAIModel: "writer", VisionProvider: "custom:ab12cd", CustomIds: "ab12cd", Custom_ab12cd_Name: "相机",
 		Custom_ab12cd_Builtin: "gemini", Custom_ab12cd_Key: "secret", Custom_ab12cd_Model: "eye",
 		ImageProvider: "relay", RelayURL: RELAY.RelayURL, RelayImageModel: "painter",
 	} });
@@ -97,14 +97,14 @@ test("概览：四项任务分别展示实际模型、配置名、供应商和�
 });
 
 test("概览：不支持识图的模型保留其分配，并提示能力限制", async () => {
-	const panel = await openPanel({ args: { ...GROK, VisionProvider: "deepseek", DeepSeekKey: "key", VisionModel: "deepseek-v4-pro" } });
+	const panel = await openPanel({ args: { ...GROK, VisionProvider: "deepseek", DeepSeekKey: "key", DeepSeekModel: "deepseek-v4-pro" } });
 	const vision = panel.row("任务模型", "识图");
 	assert.equal(vision.querySelector(".big").textContent, "deepseek-v4-pro");
 	assert.equal(vision.querySelector(".err").textContent, "当前模型不支持识图");
 });
 
 test("概览：关闭对话后绘图只显示跟随对话，重新开启恢复原模型", async () => {
-	const panel = await openPanel({ args: { ...GROK, EnableChat: "0", ComposeModel: "writer", VisionProvider: "claude", ImageProvider: "grok" } });
+	const panel = await openPanel({ args: { ...GROK, EnableChat: "0", OpenAIKey: "test", OpenAIModel: "writer", ComposeProvider: "openai", VisionProvider: "claude", ImageProvider: "grok" } });
 	const rows = panel.hero().querySelector(".hero").children;
 	assert.deepEqual(rows.map(r => r.querySelector(".value")?.textContent || r.querySelector(".big").textContent), ["由千问处理", "跟随对话", "writer", "未配置"]);
 	assert.equal(rows[1].textContent, "绘图跟随对话");
@@ -343,7 +343,7 @@ test("概览：「最近请求」的「清除」先问一句，点取消什么�
 		seed: () => {
 			seedHistory();
 			recordAccount("grok-4.7");
-			recordTest({ ok: true, ms: 900, provider: "grok", model: "grok-4.7", configId: configId(resolveConfig(GROK)) });
+			recordTest({ ok: true, ms: 900, provider: "grok", model: "grok-4.7", configId: configId(resolveConfig(GROK)), connectionId: configId(resolveConfig(GROK), { connectionOnly: true }) });
 		},
 	});
 	assert.equal(panel.log().length, 4);
@@ -733,7 +733,7 @@ test("测试连接：把草稿交给 Surge 并使用内置问题，等待时按�
 });
 
 test("模型页只测当前供应商，概览独立判断各项，写作失败仍检测识图", async t => {
-	const panel = await openPanel({ args: { ...GROK, ...RELAY, RelayKey: "relay-key", VisionProvider: "grok", ComposeModel: "writer" } });
+	const panel = await openPanel({ args: { ...GROK, ...RELAY, RelayKey: "relay-key", VisionProvider: "grok", ComposeProvider: "custom:abc", CustomIds: "abc", Custom_abc_Key: "relay-key", Custom_abc_URL: RELAY.RelayURL, Custom_abc_Model: "writer" } });
 	const statuses = () => panel.hero().querySelector(".hero").children.map(r => r.querySelector(".badge")?.textContent);
 	const calls = stubHttp(t, "post", (request, done) => {
 		const model = JSON.parse(request.body).model;

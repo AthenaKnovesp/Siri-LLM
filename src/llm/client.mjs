@@ -2,7 +2,7 @@ import { fetch, wait } from "../core/deps.mjs";
 import { headerOf } from "../core/headers.mjs";
 import { log } from "../core/log.mjs";
 import { saveVerification } from "../models/model-cache.mjs";
-import { modeConflict } from "../models/mode-view.mjs";
+import { assessMode, matchingVerification, modeContext, wireConfig } from "../models/mode-view.mjs";
 import { describeNow } from "../core/now.mjs";
 import { echoesCredentials, requestSecrets } from "../security/redact.mjs";
 import { UpstreamError, failureText, modeRejected, notJsonError, responseError } from "./errors.mjs";
@@ -96,11 +96,11 @@ export function parseResponse(status, body, contentType, secrets = [], mode, cha
  * 调用模型并返回完整回答。连接被对方断开、或上游回 503（太忙）且时间够用时，会自动重发一次（见 fetchWithRetry）。
  * @param {object} cfg resolveConfig 的成功结果
  * @param {{role:string,parts:object[]}[]} messages 内部消息
- * @param {{maxTokens?:number,timeout?:number,tools?:object[],now?:Date,system?:string,metrics?:{calls?:number,modelMs?:number,mode?:object}}} [options] 可覆盖请求配置、注入时间，或累计调用次数和耗时
+ * @param {{maxTokens?:number,timeout?:number,tools?:object[],now?:Date,system?:string,trial?:boolean,metrics?:{calls?:number,modelMs?:number,mode?:object}}} [options] 可覆盖请求配置、注入时间，或累计调用次数和耗时
  * @returns {Promise<{text:string,toolCalls:{name:string,arguments:object}[]}>} 回答文本与工具调用
  * @throws {UpstreamError} 网络失败、非 2xx、上游报错时，message 是可直接给用户看的中文
  */
-export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeout, tools, now = new Date(), system = cfg.system, metrics = {} } = {}) {
+export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeout, tools, now = new Date(), system = cfg.system, metrics = {}, trial = false } = {}) {
 	const started = Date.now();
 	const secrets = [...requestSecrets(cfg), system];
 	for (const message of messages) {
@@ -109,10 +109,12 @@ export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeou
 	try {
 		// 每次请求都在系统提示词最后附上手机上的当前时间（见 src/core/now.mjs）
 		const pending = {};
-		const request = buildRequest(cfg, `${system}\n\n${describeNow(now)}`, messages, { maxTokens, tools, metrics: pending });
+		const context = cfg.effort || cfg.speed || cfg.body || tools?.length ? modeContext(cfg) : null;
+		const request = buildRequest(context ? wireConfig(cfg, context) : cfg, `${system}\n\n${describeNow(now)}`, messages, { maxTokens, tools, metrics: pending });
 		const mode = pending.mode;
-		if (cfg.effort || cfg.speed) {
-			const issue = modeConflict(cfg, mode);
+		if (context) {
+			const { conflict, pending } = assessMode(cfg, mode, context);
+			const issue = conflict || (!trial && pending);
 			if (issue) throw new UpstreamError(issue);
 		}
 		const chatgpt = cfg.authType === "chatgpt";
@@ -134,7 +136,14 @@ export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeou
 			if (!reply.toolCalls.length && !reply.text.trim()) delete report.accepted;
 		}
 		Object.assign(mode, report);
-		if (mode.accepted && (mode.effort || mode.speed)) saveVerification(cfg, mode);
+		// 工具试测还需验证生成的参数，由 testCapability 在检查通过后记录。
+		if (mode.accepted && (mode.effort || mode.speed) && !(trial && tools?.length)) {
+			// 正式请求只写入有变化的回执，避免连续追问反复重写整份实测记录。
+			const last = matchingVerification(context, mode);
+			const changed = mode.reportedEffort && mode.reportedEffort !== last?.reportedEffort ||
+				mode.reportedSpeed && mode.reportedSpeed !== last?.reportedSpeed;
+			if (trial || changed) saveVerification(cfg, mode);
+		}
 		return reply;
 	} catch (error) {
 		if (error instanceof UpstreamError && STREAM_REQUIRED.test(error.message) && isDashScopeChat(cfg)) {

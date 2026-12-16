@@ -20,6 +20,8 @@ const write = (level, parts) => {
 
 /** 不带 emoji 的日志函数，等级由模块参数 LogLevel 决定 */
 export const log = {
+	get infoEnabled() { return RANK[Console.logLevel] >= RANK.INFO; },
+	get debugEnabled() { return RANK[Console.logLevel] >= RANK.DEBUG; },
 	error: (...parts) => write("ERROR", parts),
 	warn: (...parts) => write("WARN", parts),
 	info: (...parts) => write("INFO", parts),

@@ -73,9 +73,6 @@ export function pruneCustom(settings) {
 		const id = parseProviderId(settings[`${task}Provider`]);
 		if (id && !ids.has(id)) {
 			delete settings[`${task}Provider`];
-			delete settings[`${task}Model`];
-			delete settings[`${task}Effort`];
-			delete settings[`${task}Speed`];
 		}
 	}
 	for (const name of Object.keys(settings)) {

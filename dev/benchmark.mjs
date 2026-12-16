@@ -8,8 +8,8 @@ import { saveSettings } from "../src/config/settings.mjs";
 import { recordTest } from "../src/core/state.mjs";
 import { buildView } from "../src/web/web-api.mjs";
 
-// 离线运行，使用与单元测试相同的内存存储。旧版本没有会话归属参数。
-const scope = sessions.conversationScope ? "bench" : undefined;
+// 离线运行，使用与单元测试相同的内存存储。
+const scope = "bench";
 const message = (role, text) => ({ role, parts: [{ type: "text", text }] });
 const turns = Array.from({ length: 24 }, (_, i) => message(i % 2 ? "assistant" : "user", "问题与回答".repeat(100)));
 const photo = [{ role: "user", parts: [{ type: "image", mime: "image/jpeg", data: "A".repeat(2_000_000) }] }];
@@ -44,6 +44,32 @@ conversation("文字", turns.slice(0, 2));
 conversation("多轮", turns);
 conversation("大图", photo);
 conversation("其他会话有大图时的文字", turns.slice(0, 2), true);
+
+// 计数与计时分开，避免统计开销改变中位数。
+function photoAccess() {
+	surge.reset();
+	assert.ok(sessions.rememberConversation("photo", photo, scope));
+	const { read, write } = $persistentStore;
+	let reads = 0, writes = 0;
+	try {
+		$persistentStore.read = key => {
+			if (key === "SiriLLMPhotos") reads++;
+			return read(key);
+		};
+		$persistentStore.write = (data, key) => {
+			if (key === "SiriLLMPhotos") writes++;
+			return write(data, key);
+		};
+		const history = sessions.recallConversation("photo", scope);
+		assert.deepEqual(history, photo);
+		assert.ok(sessions.rememberConversation("photo", [...history, ...turns.slice(0, 2)], scope));
+	} finally {
+		Object.assign($persistentStore, { read, write });
+	}
+	console.log("带图会话文字追问，照片存储读取", reads, "次，写入", writes, "次");
+}
+
+photoAccess();
 measure("SSE 10000 个事件", () => assert.equal(parseResponse(200, stream).text.length, 20000), 3);
 
 surge.reset();

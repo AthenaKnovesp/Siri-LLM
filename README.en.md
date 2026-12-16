@@ -34,14 +34,14 @@ Quantumult X uses a **remote rewrite**. Set your models and keys in the web pane
 
 ### ChatGPT sign-in on Quantumult X
 
-This optional integration still needs iPhone testing. Use a release that includes the matching QX scripts and `SiriLLM.oauth.js`. Only proceed if you trust **all** your QX scripts. Tokens, including the renewable session, are stored in QX `$prefs`, where other scripts may be able to read them.
+The QX ChatGPT sign-in flow has been verified on an iPhone. Use a release that includes the matching QX scripts and `SiriLLM.oauth.js`. Only proceed if you trust **all** your QX scripts. Tokens, including the renewable session, are stored in QX `$prefs`, where other scripts may be able to read them.
 
-1. Keep the remote rewrite. Copy the [HTTP backend snippet](Siri.LLM.oauth.quanx.conf) into the main QX configuration. If `[http_backend]` already exists, add only the script line. No OpenAI domains need MITM.
+1. Keep the remote rewrite. Enable HTTP Backend at `127.0.0.1:9999`. Copy the [HTTP backend snippet](Siri.LLM.oauth.quanx.conf) into the main QX configuration. If `[http_backend]` already exists, add only the script line. No OpenAI domains need MITM.
 2. In 模型 → 添加服务商 → GPT, choose **ChatGPT 账号**. Open account management in Safari and select **Continue with ChatGPT**. Enter credentials only on the official OpenAI site. The callback runs on the phone at `127.0.0.1:9999`.
 3. Return to the original panel, refresh the account list if needed, select your account and model, run 测试连接, then tap 完成. Assign tasks and save. Re-test after signing in again or changing accounts.
 4. To disconnect, open 管理账号 and choose 退出登录. This affects all profiles using that login. If revocation cannot be confirmed, disconnect the app in ChatGPT settings.
 
-[Plan usage](https://developers.openai.com/siwc/token-sharing-open-source) depends on your account and workspace. Supported models can handle chat, writing, and images as input. The output token limit does not apply. You can request Fast separately for an account profile. Check the connection test details for the speed the service reports. [Image generation requires a separate profile](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) and may incur charges. An expired or blocked session will never switch to API billing automatically.
+[Plan usage](https://developers.openai.com/siwc/token-sharing-open-source) depends on your account and workspace. Supported models can handle chat, writing, and images as input. The output token limit does not apply. You can request Fast separately for an account profile. Check the connection test details for the speed the service reports. [Image generation requires a separate profile](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) and may incur charges. An expired or blocked session will never switch to API billing automatically. See the [detailed subscription-mode setup guide (Chinese)](docs/USAGE.md#qx-登录-chatgpt) for backend checks, authorization, model selection, task assignments, and account management.
 
 ### First-time setup
 
@@ -83,11 +83,15 @@ This repository started from a [backup of version 1.6.2 by baby (Yu9191)](https:
 
 ### Model selection and capability tests
 
-You can save several named profiles for the same provider. Each profile has its own model, key, [reasoning effort, and response speed](docs/USAGE.md#思考与速度). For example, a daily GPT profile might use Low and Fast, while a writing profile uses High and the default speed. **Fast and Ultrafast may cost extra.** Upgrading won’t enable them automatically.
+GPT profiles with an API key default to Responses. You can switch to Chat Completions. ChatGPT subscriptions are available only on Quantumult X, use Responses, and have a separate speed setting. Other official providers use API keys. Self-hosted endpoints without authentication can leave the key blank.
 
-Only profiles that pass the connection test appear in Task assignments. You can assign separate profiles to chat, image generation, writing, and vision. New profiles use provider or template defaults. The panel has no editor for extra request headers or request bodies. Image generation is off by default. Before enabling it, check that your provider supports the [default image model](docs/USAGE.md#画图).
+Each profile has its own model, credentials, [reasoning effort, and response speed](docs/USAGE.md#思考与速度). Create separate profiles for chat and writing if you want different settings. The panel ignores old global and per-task settings for effort and speed, along with per-task model overrides. **Fast and Ultrafast may cost extra.**
 
-By default, **每系最新** (Latest in each family) marks the latest models with dashed outlines. Older versions remain visible and selectable. Switch to **全部** (All) to hide the outlines. Icons indicate vision, reasoning, tools, faster responses, and image generation. The panel uses provider declarations first and fills gaps with local model information. Icons don’t confirm account access. Tap **刷新模型** (Refresh models) to update the cache for the current account and endpoint.
+You can assign a profile once it passes the relevant test and its settings are confirmed. Chat, writing, and vision can share a profile. Image generation is off by default. Before enabling it, check that the provider supports the [default image model](docs/USAGE.md#画图). The panel has no editor for extra request headers or bodies.
+
+**每系最新** (Latest in each family) uses dashed outlines to mark the latest models. Older versions remain searchable and selectable. Choose **全部** (All) to hide the outlines. Icons are hints. Effort and speed require a provider declaration, an exact match in official API documentation, or a matching response from a test. API documentation does not apply to subscriptions or relays with the same model name. Tap **刷新模型** (Refresh models) to update the catalog.
+
+You can save settings marked **待验证** (Pending). Tap **测试连接** (Test connection) to try them. With image generation enabled, use **测试工具组合** (Test with tools) to verify the same settings with tools. This checks the tool call without generating an image. Pending combinations stay blocked for new assignments and regular requests until the provider confirms the requested values.
 
 To find image models for an existing API key or relay, select its profile under **任务分配 → 绘图** and tap **识别绘图模型**. Use the recommendation or pick a model manually. Checking the catalog does not generate an image. ChatGPT can decide when to draw while the selected profile handles image generation.
 
@@ -123,7 +127,7 @@ Tests use built-in samples and don’t read your personal conversations or photo
 - The parser combines tool call fragments from OpenAI Chat Completions, OpenAI Responses, and Claude server-sent events (SSE). If a provider reports an error, Siri shows the error and skips image generation. If the stream ends without a completion marker, Siri can show the text received so far. Unfinished tool calls never run.
 - On the [official DashScope endpoint](docs/USAGE.md#自定义服务商), `qwen3.5-122b-a10b` and `qwen3.5-27b` use streaming by default and keep your reasoning settings.
 - Errors distinguish concurrency limits, insufficient credit, refusals, and truncated replies. The script retries without tools only when the provider explicitly reports that tools are unsupported. The retry limit is unchanged.
-- Follow-up photos and text are stored separately, so text conversations don’t repeatedly load and save large photos from other sessions. The SSE parser reads one line at a time to reduce temporary arrays.
+- Text-only conversations skip photos from other sessions. Text follow-ups in a conversation with photos reuse the stored images. The SSE parser reads one line at a time to reduce temporary arrays.
 
 These measurements compare the [earlier version](https://github.com/AthenaKnovesp/Siri-LLM/commit/10d542e) with the [storage and parsing update](https://github.com/AthenaKnovesp/Siri-LLM/commit/5f75c31). They come from a simulated Node.js environment on Windows. They exclude network and model generation time and can’t predict response times on a phone.
 

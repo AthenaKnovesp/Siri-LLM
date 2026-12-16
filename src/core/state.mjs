@@ -32,7 +32,7 @@ export function readState() {
  * @param {object} [state] 当前同步操作已读取的状态
  */
 function patchState(patch, state = readState()) {
-	Storage.setItem(KEY, { ...state, ...patch });
+	return Storage.setItem(KEY, { ...state, ...patch });
 }
 
 /**
@@ -67,24 +67,19 @@ export function recordPass(feature) {
 	patchState({ passed: (state.passed ?? 0) + 1, history: pushHistory(state.history, { pass: true, feature, t: Date.now() }) }, state);
 }
 
-/** 各配置通过的连接指纹。旧版只保存了一次测试，需用当时的完整配置指纹匹配。 */
-export function passedConnections({ connections, test }) {
-	if (Array.isArray(connections)) return connections.slice(0, KEEP_CONNECTIONS).filter(entry => typeof entry?.provider === "string" && typeof entry.id === "string");
-	if (test?.ok === true && typeof test.provider === "string" && typeof test.configId === "string") return [{ provider: test.provider, id: test.configId, legacy: true }];
-	return [];
+/** 各配置通过的连接指纹。 */
+export function passedConnections({ connections }) {
+	if (!Array.isArray(connections)) return [];
+	return connections.slice(0, KEEP_CONNECTIONS).filter(entry => typeof entry?.provider === "string" && typeof entry.id === "string");
 }
 
 /** 记录对话连接测试，不保存模型回答，也不计入累计次数。 */
-export function recordTest({ ok, ms, provider, model, configId, connectionId, error }) {
-	const test = { ok, ms, provider, model, configId, t: Date.now(), error: error?.slice(0, 200) };
+export function recordTest({ ok, ms, provider, model, configId, connectionId, error, pending }) {
+	const test = { ok, ms, provider, model, configId, t: Date.now(), ...(pending && { pending: true }), error: error?.slice(0, 200) };
 	const state = readState();
-	const connections = passedConnections(state).filter(entry => {
-		if (entry.provider !== provider) return true;
-		// 新的成功替换旧记录。失败只撤销本次测试的连接，避免错误草稿影响已保存的配置。
-		return !ok && entry.id !== (entry.legacy ? configId : connectionId);
-	});
+	// 新的成功替换旧记录。失败只撤销本次测试的连接，避免错误草稿影响已保存的配置。
+	const connections = passedConnections(state).filter(entry => entry.provider !== provider || (!ok && entry.id !== connectionId));
 	if (ok && provider && connectionId) connections.unshift({ provider, id: connectionId });
-	else if (ok && provider && configId) connections.unshift({ provider, id: configId, legacy: true });
 	patchState({ test, connections: connections.slice(0, KEEP_CONNECTIONS) }, state);
 }
 
@@ -105,8 +100,8 @@ export function recordImageTest(id, ok, editingProvider) {
 }
 
 /** 只留上次账号响应的显示名和时间，不记录身份信息，也不计入模型请求。 */
-export function recordAccount(name) {
-	patchState({ lastAccount: { name, t: Date.now() } });
+export function recordAccount(name, state) {
+	patchState({ lastAccount: { name, t: Date.now() } }, state);
 }
 
 /** 清除统计、请求记录、账号响应和测试结果（余额缓存和已生成的图片不动） */
@@ -129,27 +124,38 @@ const chunkKey = (id, index) => `${IMAGE_PREFIX}${id}${index ? `_${index}` : ""}
 /** 把图片按块存进 Surge 本地存储（有一块写失败就撤回已写的），再按张数和块数淘汰最旧的 */
 export function saveImage({ id, mime, b64 }) {
 	const parts = Math.max(1, Math.ceil(b64.length / CHUNK_CHARS));
+	const state = readState();
+	const kept = [];
+	for (const value of Array.isArray(state.images) ? state.images : []) {
+		const entry = typeof value === "string" ? { id: value, n: 1 } : value;
+		if (typeof entry?.id === "string" && /^[a-f0-9]{32}$/.test(entry.id) && Number.isInteger(entry.n) && entry.n > 0 && entry.n <= MAX_CHUNKS) kept.push(entry);
+	}
+	kept.push({ id, n: parts });
+	let chunks = kept.reduce((sum, entry) => sum + entry.n, 0);
+	const removed = [];
+	while (kept.length > 1 && (kept.length > KEEP_IMAGES || chunks > KEEP_CHUNKS)) {
+		const old = kept.shift();
+		chunks -= old.n;
+		removed.push(old);
+	}
 	const written = [];
+	const failure = `图片没能写进 ${APP} 本地存储。`;
 	try {
 		for (let index = 0; index < parts; index++) {
 			const key = chunkKey(id, index);
 			const piece = b64.slice(index * CHUNK_CHARS, (index + 1) * CHUNK_CHARS);
 			written.push(key);
-			if (Storage.setItem(key, index ? { b64: piece } : { mime, b64: piece, ...(parts > 1 && { parts }) }) === false) throw new Error(`图片没能写进 ${APP} 本地存储。`);
+			if (Storage.setItem(key, index ? { b64: piece } : { mime, b64: piece, ...(parts > 1 && { parts }) }) === false) throw new Error(failure);
 		}
-	} catch (error) {
+		if (patchState({ images: kept }, state) === false) throw new Error(failure);
+	} catch {
 		for (const key of written) Storage.removeItem(key);
-		throw error;
+		throw new Error(failure);
 	}
-	const state = readState();
-	const kept = [...(state.images ?? []).map(entry => (typeof entry === "string" ? { id: entry, n: 1 } : entry)), { id, n: parts }];
-	let chunks = kept.reduce((sum, entry) => sum + entry.n, 0);
-	while (kept.length > 1 && (kept.length > KEEP_IMAGES || chunks > KEEP_CHUNKS)) {
-		const old = kept.shift();
-		chunks -= old.n;
+	// 旧图仍在原索引内，必须等新索引写入成功才能清理。
+	for (const old of removed) {
 		for (let index = 0; index < old.n; index++) Storage.removeItem(chunkKey(old.id, index));
 	}
-	patchState({ images: kept }, state);
 }
 
 /** 读回之前存的图片（把各块拼起来）；找不到、缺块或内容坏了返回 null */

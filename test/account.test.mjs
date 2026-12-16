@@ -82,10 +82,12 @@ test("账号信息：余额查不到时不显示余额，也不会卡住", async
 	assert.equal(json.name, "deepseek-flash");
 });
 
-test("账号信息：模板不用余额时跳过查询，没有请求记录时显示已配置和零次计数", async () => {
+test("账号信息：模板不用余额时跳过查询，读取计数和记录显示名共用一次状态读取", async t => {
 	surge.reset();
+	const read = t.mock.method($persistentStore, "read");
 	const args = { Provider: "deepseek", DeepSeekKey: "sk-ds-1234567890", AccountText: "{model} · {status} · {latency} · 累计 {count} 次" };
 	assert.equal((await ask({ args })).json.name, "deepseek-flash · 已配置 · 累计 0 次");
+	assert.equal(read.mock.calls.filter(call => call.arguments[0] === "SiriLLM").length, 1);
 	assert.equal(surge.calls.length, 0);
 });
 

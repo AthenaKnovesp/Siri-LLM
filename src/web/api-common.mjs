@@ -40,13 +40,13 @@ export const modeTarget = (args, task) => task === "chat" && !isEnabled(args, "c
 
 export const providerIds = args => [...Object.keys(PROVIDERS), ...parseIds(args.CustomIds).map(customProviderId)];
 
-/** 未分配给对话的配置独立测试，不带入当前对话的旧档位和绘图工具。 */
+/** 未分配给对话的配置独立测试，不带入当前对话的绘图工具。 */
 function isolatedArgs(args, id) {
 	if (id === resolveProviderName(args.Provider || DEFAULT_PROVIDER)) return args;
-	return { ...args, Provider: id, ChatEffort: "", ChatSpeed: "", ImageProvider: "" };
+	return { ...args, Provider: id, ImageProvider: "" };
 }
 
-export const providerConfig = (args, id) => resolveConfig(isolatedArgs(args, id));
+export const providerConfig = (args, id, cache) => resolveConfig(isolatedArgs(args, id), "chat", { cache });
 
 // 使用实际绘图接口、模型和请求头核对连接，不与同一供应商的文本测试混用。
 export const imageConnectionId = (image, policy) => digest(JSON.stringify(["draw", image.provider, policy || "", buildImageRequest(image, "")]));

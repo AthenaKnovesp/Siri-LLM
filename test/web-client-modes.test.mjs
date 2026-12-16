@@ -26,7 +26,7 @@ test("Grok 默认显示预设 Low，手动改档不改变默认项，切换模�
 	choose(panel, "思考强度", "high");
 	await panel.settle();
 	assert.equal(option(panel, "思考强度", "original").textContent, "默认（Low）");
-	assert.equal(panel.value(card, "思考强度"), "High");
+	assert.equal(panel.value(card, "思考强度"), "High · 官方文档");
 	choose(panel, "思考强度", "original");
 	await panel.settle();
 	assert.equal(panel.value(card, "思考强度"), "默认（Low）");
@@ -47,7 +47,7 @@ test("自定义参数的默认档位显示预设而非当前覆盖值", async ()
 	} });
 	assert.equal(panel.value(card, "思考强度"), "默认（Medium）");
 	assert.equal(option(panel, "响应速度", "original").textContent, "默认（Fast）");
-	assert.equal(panel.value(card, "响应速度"), "Standard");
+	assert.equal(panel.value(card, "响应速度"), "Standard · 待验证");
 	choose(panel, "响应速度", "original");
 	await panel.settle();
 	assert.equal(panel.value(card, "响应速度"), "默认（Fast）");
@@ -61,8 +61,8 @@ test("模型、能力共享缓存，手动刷新更新选项，刷新失败保�
 		const model = { id: "alias", reasoning_efforts: n === 1 ? ["high"] : ["low"], service_tiers: ["priority", "default"] };
 		done(null, { status: 200 }, JSON.stringify({ data: [model, { id: "other" }] }));
 	});
-	assert.equal(option(panel, "思考强度", "high").textContent, "High");
-	assert.equal(option(panel, "响应速度", "fast").textContent, "Fast");
+	assert.equal(option(panel, "思考强度", "high").textContent, "High · 待验证");
+	assert.equal(option(panel, "响应速度", "fast").textContent, "Fast · 待验证");
 	assert.equal(requests.length, 0);
 	panel.cardButton(card, "选择").click();
 	await panel.settle();
@@ -96,7 +96,7 @@ test("模型、能力共享缓存，手动刷新更新选项，刷新失败保�
 	await panel.settle();
 	assert.equal(requests.length, 3);
 	assert.equal(panel.select(card, "思考强度").value, "high");
-	assert.equal(option(panel, "思考强度", "high").textContent, "High");
+	assert.equal(option(panel, "思考强度", "high").textContent, "High · 待验证");
 	panel.button("放弃").click();
 	await panel.settle();
 	assert.equal(panel.select(card, "思考强度").value, "original");
@@ -106,7 +106,7 @@ test("模型、能力共享缓存，手动刷新更新选项，刷新失败保�
 });
 
 test("同一账号更新模型，取消选择也会同步当前能力和已保存对话的冲突", async t => {
-	const panel = await openPanel({ args: { ...args, ChatEffort: "high" } });
+	const panel = await openPanel({ args: { ...args, RelayEffort: "high" } });
 	const requests = stubHttp(t, "get", (_, done, n) => {
 		done(null, { status: 200 }, JSON.stringify({ data: [{ id: "alias", reasoning_efforts: [n === 1 ? "high" : "low"] }] }));
 	});
@@ -151,7 +151,7 @@ test("获取模型时取消选择后能切供应商，但需等同一面板的�
 	panel.cardButton("维护", "模型缓存").click();
 	panel.answer("清除");
 	await panel.settle();
-	assert.equal(option(panel, "思考强度", "low").textContent, "Low");
+	assert.equal(option(panel, "思考强度", "low").textContent, "Low · 待验证");
 	assert.equal(requests.length, 1);
 });
 
@@ -160,7 +160,7 @@ test("清除缓存后不采用迟到的旧状态，清除期间保存的新模�
 	const status = new Promise(resolve => { releaseStatus = resolve; });
 	const clear = new Promise(resolve => { releaseClear = resolve; });
 	let states = 0, clears = 0;
-	const panel = await openPanel({ args: { ...args, ChatEffort: "high" }, transport: async (action, init) => {
+	const panel = await openPanel({ args: { ...args, RelayEffort: "high" }, transport: async (action, init) => {
 		const data = await handleApi(action, init.body);
 		if (action === "state" && ++states === 2) await status;
 		if (action === "clear-model-cache" && ++clears === 2) await clear;
@@ -177,7 +177,7 @@ test("清除缓存后不采用迟到的旧状态，清除期间保存的新模�
 	releaseStatus();
 	await panel.settle();
 	assert.match(chatRow(panel).textContent, /High/);
-	assert.equal(chatRow(panel).querySelector(".err"), null);
+	assert.match(chatRow(panel).querySelector(".err").textContent, /待验证/);
 	panel.cardButton("维护", "模型缓存").click();
 	panel.answer("清除");
 	await new Promise(resolve => setImmediate(resolve));
@@ -191,10 +191,10 @@ test("清除缓存后不采用迟到的旧状态，清除期间保存的新模�
 });
 
 test("按供应商选择独立档位，分配写作保留已有 Responses 接口，不改变对话", async t => {
-	const panel = await openPanel({ args: { ...args, OpenAIKey: "key", OpenAIFormat: "responses", ReasoningEffort: "high", Speed: "fast", ComposeModel: "old", ComposeSpeed: "original" } });
+	const panel = await openPanel({ args: { ...args, OpenAIKey: "key", OpenAIFormat: "responses", OpenAIEffort: "high", RelaySpeed: "fast" } });
 	choose(panel, "思考强度", "low");
 	choose(panel, "供应商", "openai");
-	assert.equal(panel.hasRow(card, "接口格式"), false);
+	assert.equal(panel.hasRow(card, "接口格式"), true);
 	choose(panel, "响应速度", "standard");
 	await panel.settle();
 	assert.match(panel.value(card, "思考强度"), /High/);
@@ -206,13 +206,13 @@ test("按供应商选择独立档位，分配写作保留已有 Responses 接口
 	assert.equal(sent.reasoning.effort, "high");
 	assert.equal(sent.service_tier, "default");
 	panel.expand("任务分配");
-	assert.match(panel.section("任务分配").textContent, /旧版设置.*old/);
+	assert.doesNotMatch(panel.section("任务分配").textContent, /旧版设置/);
 	panel.choose(panel.select("任务分配", "写作"), "openai");
 	await panel.settle();
-	assert.equal(panel.value("任务分配", "对话"), "中转 · alias · Low");
+	assert.equal(panel.value("任务分配", "对话"), "中转 · alias · Low · Fast");
 	panel.button("保存").click();
 	await panel.settle();
-	assert.deepEqual(readSettings(), { RelayEffort: "low", ComposeProvider: "openai", OpenAISpeed: "standard", ComposeModel: "", ComposeSpeed: "" });
+	assert.deepEqual(readSettings(), { RelayEffort: "low", ComposeProvider: "openai", OpenAISpeed: "standard" });
 	choose(panel, "供应商", "relay");
 	await panel.settle();
 	assert.equal(panel.select(card, "思考强度").value, "low");
@@ -226,7 +226,7 @@ test("更换对话配置时，跟随对话的旧任务不带入旧模型与档�
 		VisionProvider: "grok", VisionModel: "legacy-eye", GrokKey: "key",
 	} });
 	panel.expand("任务分配");
-	assert.match(panel.section("任务分配").textContent, /legacy-writer/);
+	assert.doesNotMatch(panel.section("任务分配").textContent, /legacy-writer/);
 	stubHttp(t, "post", (_, done) => done(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"}}]}'));
 	choose(panel, "供应商", "openai");
 	panel.cardButton(card, "测试连接").click();
@@ -234,8 +234,9 @@ test("更换对话配置时，跟随对话的旧任务不带入旧模型与档�
 	panel.choose(panel.select("任务分配", "对话"), "openai");
 	panel.button("保存").click();
 	await panel.settle();
-	assert.deepEqual(readSettings(), { Provider: "openai", ComposeModel: "", ComposeEffort: "", ComposeSpeed: "" });
-	assert.match(panel.section("任务分配").textContent, /legacy-eye/);
+	assert.deepEqual(readSettings(), { Provider: "openai" });
+	assert.doesNotMatch(panel.section("任务分配").textContent, /legacy-eye/);
+	assert.match(panel.value("任务分配", "识图"), /Grok/);
 });
 
 test("中转切换账号和模型后自动识别规格，晚到的上一个账号能力不覆盖新草稿", async () => {
@@ -266,15 +267,15 @@ test("中转切换账号和模型后自动识别规格，晚到的上一个账�
 	release();
 	await panel.settle();
 	assert.doesNotMatch(panel.section(card).textContent, /旧账号的能力/);
-	assert.equal(option(panel, "思考强度", "medium").disabled, true);
-	assert.equal(option(panel, "响应速度", "fast").disabled, true);
+	assert.match(option(panel, "思考强度", "medium").textContent, /待验证/);
+	assert.match(option(panel, "响应速度", "fast").textContent, /待验证/);
 	panel.button("保存").click();
 	await panel.settle();
 	assert.deepEqual(readSettings(), { RelayKey: "another-key", RelayModel: "deepseek-flash" });
 });
 
 test("对话测试不附带绘图工具，DeepSeek 可以按所选思考强度发起多轮对话", async t => {
-	const panel = await openPanel({ args: { ...args, RelayProfile: "deepseek" } });
+	const panel = await openPanel({ args: { Provider: "deepseek", DeepSeekKey: "key" } });
 	const requests = stubHttp(t, "post", (_, done) => done(null, { status: 400 }, "{}"));
 	choose(panel, "思考强度", "high");
 	panel.expand("任务分配");
@@ -290,7 +291,7 @@ test("对话测试不附带绘图工具，DeepSeek 可以按所选思考强度�
 });
 
 test("连接测试和能力检测的验证结果能同步给正在查看的供应商", async t => {
-	const panel = await openPanel({ args: { ...args, Speed: "fast" } });
+	const panel = await openPanel({ args: { ...args, RelaySpeed: "fast" } });
 	const requests = stubHttp(t, "post", (_, done, n) => {
 		if (n === 2) return done(null, { status: 400 }, '{"error":{"param":"service_tier","message":"unsupported value"}}');
 		done(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"}}],"service_tier":"priority"}');
@@ -338,6 +339,31 @@ test("连接测试和最近请求分别展示指定、发送和回报档位，�
 	assert.match(text, /面板 High.*发送 High.*上游 未确认/);
 	assert.match(text, /面板 Fast.*发送 Fast.*上游 Fast/);
 	assert.match(option(panel, "响应速度", "fast").textContent, /实测通过/);
-	assert.equal(option(panel, "思考强度", "high").textContent, "High");
+	assert.equal(option(panel, "思考强度", "high").textContent, "High · 待验证");
 	assert.equal(requests.length, 1);
+});
+
+test("工具组合试测需要有效工具调用和匹配回执，试测本身不画图", async t => {
+	const panel = await openPanel({ args: { ...args, RelayEffort: "high", ImageProvider: "relay", ImageModel: "draw" } });
+	const calls = stubHttp(t, "post", (_, done, n) => {
+		const tool_calls = [{ function: { name: "generate_image", arguments: '{"prompt":"企鹅"}' } }];
+		const message = n <= 2 ? { content: "pong" } : { tool_calls };
+		done(null, { status: 200 }, JSON.stringify({ choices: [{ message }], reasoning_effort: n === 3 ? "low" : "high" }));
+	});
+	const trial = async title => {
+		panel.cardButton(card, title).click();
+		await panel.settle();
+		return handleApi("state", "{}");
+	};
+	const first = await trial("测试连接");
+	assert.deepEqual(first.testedProviders, ["relay"]);
+	assert.deepEqual(first.toolProviders, []);
+	assert.deepEqual((await trial("测试工具组合")).toolProviders, []);
+	assert.match(panel.section(card).textContent, /未收到带绘图描述/);
+	assert.deepEqual((await trial("测试工具组合")).toolProviders, []);
+	assert.match(panel.section(card).textContent, /档位未确认/);
+	assert.deepEqual((await trial("测试工具组合")).toolProviders, ["relay"]);
+	assert.match(panel.value(card, "思考强度"), /实测通过/);
+	assert.deepEqual(calls.map(request => !!JSON.parse(request.body).tools), [false, true, true, true]);
+	assert.ok(calls.every(request => request.url.endsWith("/chat/completions")));
 });

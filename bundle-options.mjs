@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { transformSync } from "esbuild";
+import { client } from "./src/web/web-client.mjs";
 import { STYLE } from "./src/web/web-style.mjs";
 
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
@@ -36,9 +38,18 @@ function unpack(data) {
 	return text.join("");
 }
 
+// 面板函数本身就是独立网页脚本。仅在生成页面时解包，面板 API 请求不用处理它。
+const panelScript = transformSync(client.toString(), { minify: true, charset: "ascii", target: "es2022" }).code.trim();
+if (/<\/script|<!--/i.test(panelScript)) throw new Error("面板脚本包含不安全的 HTML 结束标记");
+const packedScript = pack(panelScript);
+if (unpack(packedScript) !== panelScript) throw new Error("面板脚本压缩校验失败");
+
 const panelStyle = {
-	name: "panel-style",
+	name: "panel-assets",
 	setup(build) {
+		build.onLoad({ filter: /\/web-client\.mjs$/ }, () => ({
+			contents: `export const client = { toString: () => (${unpack})(${JSON.stringify(packedScript)}) };`,
+		}));
 		build.onLoad({ filter: /\/web-style\.mjs$/ }, () => ({
 			contents: `export const STYLE = (${unpack})(${JSON.stringify(pack(STYLE))});`,
 		}));

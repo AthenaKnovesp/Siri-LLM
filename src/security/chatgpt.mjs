@@ -5,24 +5,27 @@ import { ACCOUNT_KEY, OAUTH_ROOT, activeAccount, needsRefresh, validAccountId } 
 export { TICKET_KEY, isSecret, validAccountId } from "../oauth/shared.mjs";
 export const isQX = $app === "Quantumult X";
 
-function accounts() {
+function accounts(cache) {
+	if (cache?.accounts) return cache.accounts;
 	const saved = isQX && Storage.getItem(ACCOUNT_KEY);
-	return Array.isArray(saved) ? saved.filter(a => validAccountId(a?.id) && typeof a.label === "string") : [];
+	const items = Array.isArray(saved) ? saved.filter(a => validAccountId(a?.id) && typeof a.label === "string") : [];
+	if (cache) cache.accounts = items;
+	return items;
 }
 
 // 只有这三个字段可以返回网页。退出清除会话，新授权生成新 secret，普通续期不变。
-export const accountList = () => accounts().map(a => ({ id: a.id, label: a.label, active: activeAccount(a) }));
+export const accountList = cache => accounts(cache).map(a => ({ id: a.id, label: a.label, active: activeAccount(a) }));
 const scope = a => digest(JSON.stringify([a.id, a.clientId, a.sub, a.secret]));
-const find = id => accounts().find(a => a.id === id);
+const find = (id, cache) => accounts(cache).find(a => a.id === id);
 
-export function accountScope(id) {
-	const a = find(id);
+export function accountScope(id, cache) {
+	const a = find(id, cache);
 	if (activeAccount(a)) return scope(a);
 }
 
 // 千问账户只显示已脱敏的邮箱，去掉管理页用来区分账号的短编号。
-export function maskedAccountEmail(id) {
-	const a = find(id);
+export function maskedAccountEmail(id, cache) {
+	const a = find(id, cache);
 	if (!activeAccount(a)) return;
 	const mail = /^([^@\s\x00-\x1f\x7f])\*{3}@([\w.-]+)(?: \u00b7 [a-f0-9]{6})?$/.exec(a.label);
 	if (mail) return mail[1] + "...@" + mail[2];

@@ -54,7 +54,7 @@ const notifyPassThrough = (subtitle, body) => notify("Siri 大模型", subtitle,
 function readRequest(raw, headers) {
 	try {
 		const body = typeof raw === "string" ? JSON.parse(raw) : raw;
-		log.debug("Siri 请求结构：", JSON.stringify(describeShape(body)));
+		if (log.debugEnabled) log.debug("Siri 请求结构：", JSON.stringify(describeShape(body)));
 		const format = detectRequest(body);
 		format.feature = identifyFeature(headerOf(headers, "user-agent"), body, format.mode);
 		// 只有 Siri 的话是语音转写出来的，才需要去掉「问千问」这类唤起说法；写作工具里是打字输入的要求，视觉智能是照片
@@ -177,16 +177,20 @@ async function converse(cfg, messages, started, metrics) {
  * @param {string|undefined} url `$request.url`
  * @param {object[]} asked 请求里的内部消息
  * @param {string|null} scope 当前服务商、地址和身份对应的会话范围
+ * @param {boolean} vision 当前模型是否识图
  * @returns {{session:{id:string,resumed:boolean},messages:object[]}} 会话，以及要发给模型的完整消息
  */
-function openSession(url, asked, scope) {
+function openSession(url, asked, scope, vision) {
 	const id = sessionIdOf(url);
 	if (!id) return { session: { id: newSessionId(), resumed: false }, messages: asked };
 	// 请求里已经带着之前的回答，说明发来的就是完整的对话，不用再接
-	const before = !scope || asked.some(message => message.role === "assistant") ? [] : recallConversation(id, scope);
-	const photos = before.flatMap(message => message.parts).filter(part => part.type === "image").length;
-	if (before.length) log.info(`追问：带上前文 ${before.length} 条，照片 ${photos} 张`);
-	else log.warn("追问：没找到这段对话的前文（已过期或没存下来），只按这一句回答");
+	const before = !scope || asked.some(message => message.role === "assistant") ? [] : recallConversation(id, scope, Date.now(), vision);
+	if (!before.length) log.warn("追问：没找到这段对话的前文（已过期或没存下来），只按这一句回答");
+	else if (log.infoEnabled) {
+		let photos = 0;
+		for (const message of before) for (const part of message.parts) if (part.type === "image") photos++;
+		log.info(`追问：带上前文 ${before.length} 条，照片 ${photos} 张`);
+	}
 	return { session: { id, resumed: true }, messages: [...before, ...asked] };
 }
 
@@ -233,7 +237,7 @@ export async function run() {
 		}
 		const cfg = resolveConfig(args, feature);
 		const scope = cfg.ok ? conversationScope(cfg) : null;
-		const { session, messages } = openSession(globalThis.$request?.url, request.messages, scope);
+		const { session, messages } = openSession(globalThis.$request?.url, request.messages, scope, cfg.vision);
 		const metrics = { calls: 0 };
 		const started = Date.now();
 		const outcome = cfg.ok ? await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started, metrics) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };

@@ -86,7 +86,7 @@ test("resolveConfig：默认 Grok，密钥必填，模型名留空用默认值",
 test("创作和视觉智能默认跟随对话，可分别选模型和服务商，只使用所选服务商的密钥", () => {
 	const chat = { Provider: "grok", GrokKey: "g", GrokModel: "grok-4.7" };
 	for (const feature of ["compose", "vision"]) assert.deepEqual(resolveConfig(chat, feature), resolveConfig(chat));
-	const args = { ...chat, ComposeProvider: "claude", ClaudeKey: "c", ClaudeModel: "claude-a", VisionProvider: "deepseek", DeepSeekKey: "d", VisionModel: "deepseek-v4-pro" };
+	const args = { ...chat, ComposeProvider: "claude", ClaudeKey: "c", ClaudeModel: "claude-a", VisionProvider: "deepseek", DeepSeekKey: "d", DeepSeekModel: "deepseek-v4-pro" };
 	assert.deepEqual(resolveConfig(args), resolveConfig(chat));
 	const writer = resolveConfig(args, "compose");
 	assert.deepEqual([writer.format, writer.key, writer.model], ["anthropic", "c", "claude-a"]);
@@ -94,13 +94,13 @@ test("创作和视觉智能默认跟随对话，可分别选模型和服务商�
 	assert.deepEqual([vision.provider, vision.model, vision.key, vision.vision], ["deepseek", "deepseek-v4-pro", "d", false]);
 	assert.equal(resolveConfig({ ...args, ClaudeKey: "" }, "compose").ok, false);
 	const same = resolveConfig({ ...chat, VisionModel: "grok-3" }, "vision");
-	assert.deepEqual([same.provider, same.model, same.key, same.body], ["grok", "grok-3", "g", undefined]);
+	assert.deepEqual([same.provider, same.model, same.key, same.body], ["grok", "grok-4.7", "g", { reasoning_effort: "low" }]);
 });
 
-test("任务指定的模型可直接用于没有默认模型的中转、自定义服务商及 Azure 部署", () => {
-	const relay = resolveConfig({ Provider: "relay", RelayURL: "https://relay.test", ComposeModel: "writer" }, "compose");
+test("任务读取指定配置的型号，支持中转、自定义服务商及 Azure 部署", () => {
+	const relay = resolveConfig({ Provider: "relay", RelayURL: "https://relay.test", RelayModel: "writer" }, "compose");
 	assert.deepEqual([relay.ok, relay.model], [true, "writer"]);
-	const options = { CustomIds: "abc", Custom_abc_URL: "https://r.test", Custom_abc_Key: "a", VisionProvider: "custom:abc", VisionModel: "viewer" };
+	const options = { CustomIds: "abc", Custom_abc_URL: "https://r.test", Custom_abc_Key: "a", VisionProvider: "custom:abc", Custom_abc_Model: "viewer" };
 	for (const format of ["azure", "responses", "openai"]) {
 		const cfg = resolveConfig({ ...options, Custom_abc_Format: format }, "vision");
 		assert.deepEqual([cfg.ok, cfg.model, cfg.format, cfg.key], [true, "viewer", format, "a"]);
@@ -111,7 +111,7 @@ test("任务指定的模型可直接用于没有默认模型的中转、自定�
 test("resolveConfig：每家官方服务商的接口、格式、默认模型、是否识图", () => {
 	const table = {
 		claude: ["anthropic", "https://api.anthropic.com/v1", "claude-sonnet-5-5", true],
-		openai: ["openai", "https://api.openai.com/v1", "gpt-6-luna", true],
+		openai: ["responses", "https://api.openai.com/v1", "gpt-6-luna", true],
 		gemini: ["openai", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-3.5-flash-lite", true],
 		deepseek: ["openai", "https://api.deepseek.com/v1", "deepseek-flash", true],
 	};
@@ -128,11 +128,11 @@ test("resolveConfig：DeepSeek 只有 deepseek-v4-pro 不能识图（按型号�
 	assert.deepEqual([vision(), vision("deepseek-flash"), vision("deepseek-v4-flash"), vision("deepseek-v4-pro"), vision("DeepSeek-V4-Pro")], [true, true, true, false, false]);
 });
 
-test("resolveConfig：预设里固定带的请求参数（Grok 降推理强度、DeepSeek 关思考、GPT 默认模型 reasoning_effort none）；别的模型和别的服务商没有", () => {
+test("resolveConfig：预设里固定带的请求参数（Grok 降推理强度、DeepSeek 关思考、GPT 默认 Responses 不传强度）；别的模型和别的服务商没有", () => {
 	const pick = (provider, key, model) => resolveConfig({ Provider: provider, [key]: "k", ...(model && { [key.replace("Key", "Model")]: model }) }).body;
 	assert.deepEqual(pick("deepseek", "DeepSeekKey"), { thinking: { type: "disabled" } });
 	assert.deepEqual(pick("deepseek", "DeepSeekKey", "deepseek-v4-pro"), { thinking: { type: "disabled" } });
-	assert.deepEqual(pick("openai", "OpenAIKey"), { reasoning_effort: "none" });
+	assert.equal(pick("openai", "OpenAIKey"), undefined);
 	assert.equal(pick("openai", "OpenAIKey", "gpt-6.2-sol"), undefined, "gpt-6.2-sol 拒收 none");
 	const low = { reasoning_effort: "low" };
 	assert.deepEqual([pick("grok", "GrokKey"), pick("grok", "GrokKey", "grok-4.3"), pick("grok", "GrokKey", "grok-4.5")], [low, low, low]);

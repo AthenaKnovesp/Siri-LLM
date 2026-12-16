@@ -55,15 +55,18 @@ export function renderAccountName(template, values) {
 /** 历史记录从新到旧排列，状态看最近一次，耗时只看最近一次成功的请求。 */
 function requestDetails(cfg, args, state) {
 	if (!["chat", "compose", "vision"].some(id => isEnabled(args, id))) return { status: "已关闭接管" };
-	const id = configId(cfg);
 	const history = Array.isArray(state.history) ? state.history : [];
-	const requests = history.filter(entry => entry?.configId === id && !entry.pass && typeof entry.ok === "boolean");
-	if (!requests.length) return { status: "已配置" };
-	const ms = requests.find(entry => entry.ok)?.ms;
-	return {
-		status: requests[0].ok ? "上次请求成功" : "上次请求失败",
-		latency: Number.isFinite(ms) && ms >= 0 ? `${(ms / 1000).toFixed(1)} 秒` : undefined,
-	};
+	if (!history.length) return { status: "已配置" };
+	const id = configId(cfg);
+	let status, latency;
+	for (const entry of history) {
+		if (entry?.configId !== id || entry.pass || typeof entry.ok !== "boolean") continue;
+		status ??= entry.ok ? "上次请求成功" : "上次请求失败";
+		if (!entry.ok) continue;
+		if (Number.isFinite(entry.ms) && entry.ms >= 0) latency = `${(entry.ms / 1000).toFixed(1)} 秒`;
+		break;
+	}
+	return { status: status ?? "已配置", latency };
 }
 
 /**
@@ -73,11 +76,11 @@ function requestDetails(cfg, args, state) {
  * @param {{args?:Record<string,string>,state?:object}} [context] 当前生效的参数和请求记录
  * @returns {string} 按 AccountText 模板生成，全部为空时退回服务商名称，没配好显示简短原因
  */
-export function describeAccount(cfg, balance, { args = {}, state = {} } = {}) {
+export function describeAccount(cfg, balance, { args = {}, state = {}, cache } = {}) {
 	if (!cfg.ok) return cfg.issue ? `${cfg.label}${SEPARATOR}${cfg.issue}` : "请检查模型设置";
 	const chatgpt = cfg.authType === "chatgpt";
 	const values = { provider: chatgpt ? "ChatGPT" : cfg.label, model: cfg.model, balance };
-	if (chatgpt && cfg.accountText.includes("{account}")) values.account = maskedAccountEmail(cfg.accountId);
+	if (chatgpt && cfg.accountText.includes("{account}")) values.account = maskedAccountEmail(cfg.accountId, cache);
 	if (USES_HISTORY.test(cfg.accountText)) Object.assign(values, requestDetails(cfg, args, state));
 	if (cfg.accountText.includes("{count}")) values.count = String((state.ok ?? 0) + (state.fail ?? 0));
 	return renderAccountName(cfg.accountText, values) || values.provider;
@@ -102,7 +105,7 @@ export async function run() {
 		const name = describeAccount(cfg, balance, { args, state });
 		log.info("已生成账号显示名");
 		// 手动访问 /me?check=1 核对配置时，不覆盖待排查的账号响应。
-		if (!/[?&]check=1(?:&|$)/.test(globalThis.$request?.url)) recordAccount(name);
+		if (!/[?&]check=1(?:&|$)/.test(globalThis.$request?.url)) recordAccount(name, state);
 		// 账号地址固定，保存模型或修改模板后不应复用先前的账号名。
 		const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 		complete({ response: { status: 200, headers, body: JSON.stringify({ id: accountId(globalThis.$request?.headers), name }) } });

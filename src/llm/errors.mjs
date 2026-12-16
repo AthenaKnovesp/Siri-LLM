@@ -10,16 +10,29 @@ export class UpstreamError extends Error {
 	}
 }
 
-const EFFORT_FIELD = /\b(?:reasoning(?!\s+models?\b)(?:[._]effort)?|thinking(?!\s+models?\b)(?:\.type)?|output_config(?:\.effort)?|effort)\b|\u601d\u8003|\u63a8\u7406\u5f3a\u5ea6/i;
+const EFFORT_FIELD = /\b(?:reasoning(?!\s+models?\b)(?:[._]effort)?|thinking(?!\s+models?\b)(?:\.type)?|enable_thinking|output_config\.effort|effort)\b|\u601d\u8003|\u63a8\u7406\u5f3a\u5ea6/i;
 const SPEED_FIELD = /\b(?:service_tier|speed)\b|\u901f\u5ea6\u6863\u4f4d/i;
+const PARAMETER_CODE = /^(?:unsupported|invalid|unknown|unrecognized)_(?:parameter|value)$/;
+const REJECTED = /unsupported|unknown|unrecognized|invalid|not (?:supported|available|allowed|permitted)|does(?: not|n't) support|must be|incompatible|\u4e0d\u652f\u6301|\u4e0d\u53ef\u7528|\u4e0d\u517c\u5bb9|\u65e0\u6548|\u4e0d\u5141\u8bb8/i;
 
 /** 仅把明确的参数拒绝写入检测缓存。限流、鉴权等错误不能说明该档位不受支持。 */
 export function modeRejected(error, mode) {
-	if (!(error instanceof UpstreamError) || ![400, 422].includes(error.status)) return false;
-	// 例如 temperature 的错误说明也可能提到 reasoning_effort，优先采用被拒的字段。
-	const field = error.param ?? error.message;
-	if (!(mode.effort && EFFORT_FIELD.test(field)) && !(mode.speed && SPEED_FIELD.test(field))) return false;
-	return /unsupported|unknown|unrecognized|invalid|not (?:supported|available|allowed|permitted)|does(?: not|n't) support|must be|incompatible|\u4e0d\u652f\u6301|\u4e0d\u53ef\u7528|\u4e0d\u517c\u5bb9|\u65e0\u6548|\u4e0d\u5141\u8bb8/i.test(error.message);
+	if (!mode || !(error instanceof UpstreamError) || (!error.parameterRejected && ![400, 422].includes(error.status))) return false;
+	const reason = REJECTED.exec(error.message);
+	if (!error.parameterRejected && !reason) return false;
+	// 没有结构化 param 时只匹配相邻的档位和拒绝原因，避免误判 Invalid temperature with reasoning_effort enabled。
+	const applies = pattern => {
+		if (error.param) return pattern.test(error.param);
+		const field = pattern.exec(error.message);
+		if (!field || !reason) return false;
+		if (field.index < reason.index) {
+			const gap = error.message.slice(field.index + field[0].length, reason.index);
+			return /^['"`]?\s*(?:is\s+)?$/i.test(gap);
+		}
+		const gap = error.message.slice(reason.index + reason[0].length, field.index);
+		return /^\s*(?:(?:parameter|field|value|argument)\s*(?:for)?\s*[:\uff1a]?\s*)?(?:tools? with )?['"`]?$/i.test(gap);
+	};
+	return !!((mode.effort && applies(EFFORT_FIELD)) || (mode.speed && applies(SPEED_FIELD)));
 }
 
 /**
@@ -54,19 +67,19 @@ export const failureText = (error, ...secrets) => safeError(error?.message ?? er
 
 /** 错误码仅用于分类，错误对象只携带脱敏说明和可识别的参数名。 */
 function errorDetails(body, secrets) {
-	let message = body.trim();
+	let message = typeof body === "string" ? body.trim() : "";
 	let code, param;
 	try {
-		const json = JSON.parse(body);
-		const error = json?.error ?? json?.message ?? json?.detail ?? json;
+		const json = typeof body === "string" ? JSON.parse(body) : body;
+		const error = json?.error ?? (json?.param !== undefined ? json : json?.message ?? json?.detail ?? json);
 		code = error?.code ?? json?.code;
 		message = typeof error === "string" ? error : error?.message ?? error?.code ?? "";
 		// 有些上游只在 param 里说明被拒绝的字段，message 仅写「Invalid value」。
 		const field = error?.param;
 		if (typeof field === "string" && field) {
-			param = /^(?:reasoning_effort|reasoning|reasoning\.effort|thinking|thinking\.type|output_config\.effort|service_tier|speed|tools|functions)$/.test(field) ? field : "other";
+			param = /^(?:reasoning_effort|reasoning|reasoning\.effort|thinking|thinking\.type|enable_thinking|output_config\.effort|service_tier|speed|tools|functions)$/.test(field) ? field : "other";
 			if (param !== "other") {
-				if (typeof code === "string" && /^(?:unsupported|invalid|unknown|unrecognized)_(?:parameter|value)$/.test(code) && !String(message).includes(code)) message = code + "：" + message;
+				if (typeof code === "string" && PARAMETER_CODE.test(code) && !String(message).includes(code)) message = code + "：" + message;
 				if (!String(message).includes(param)) message = param + "：" + message;
 			}
 		}
@@ -80,6 +93,14 @@ function errorDetails(body, secrets) {
 	if (code === "subscription_sharing_invalid_user") message = "请检查 ChatGPT 账号授权。";
 	if (code === "subscription_sharing_usage_unavailable" || code === "subscription_sharing_user_unavailable") message = "ChatGPT 暂不可用，请稍后再试。";
 	return { code, param, message: safeError(message, ...secrets).replace(/\s+/g, " ").slice(0, 200) || "（没有内容）" };
+}
+
+/** 已经成功建立连接的流仍可能明确拒绝参数。只保留白名单字段和拒绝标记。 */
+export function replyError(json, secrets) {
+	const { code, message, param } = errorDetails(json, secrets);
+	const error = new UpstreamError(`上游报错：${message}`, undefined, param);
+	if (param && param !== "other" && typeof code === "string" && PARAMETER_CODE.test(code)) error.parameterRejected = true;
+	return error;
 }
 
 /** 对话、绘图和目录共用。429 也可能是额度或消费上限，不能只凭状态码判断。 */

@@ -9,21 +9,21 @@ import { readSettings, saveSettings } from "../src/config/settings.mjs";
 
 const body = cfg => JSON.parse(buildRequest(cfg, "system", []).body);
 
-test("同一服务商供多项任务复用，思考和速度分别覆盖旧设置，任务模型继续生效", () => {
+test("同一服务商供多项任务复用，只使用该配置的模型和档位", () => {
 	const args = {
 		Provider: "openai", OpenAIName: "主账号", OpenAIKey: "a", OpenAIModel: "base", OpenAIEffort: "high", OpenAISpeed: "fast",
 		ReasoningEffort: "medium", Speed: "ultrafast", ChatEffort: "none", ComposeSpeed: "standard", VisionEffort: "original",
 		ComposeProvider: "openai", VisionProvider: "openai", ComposeModel: "writer", VisionModel: "viewer",
 	};
-	for (const [task, model] of [["chat", "base"], ["compose", "writer"], ["vision", "viewer"]]) {
+	for (const [task, model] of [["chat", "base"], ["compose", "base"], ["vision", "base"]]) {
 		const cfg = resolveConfig(args, task);
 		const sent = body(cfg);
-		assert.deepEqual([cfg.label, sent.model, sent.reasoning_effort, sent.service_tier], ["主账号", model, "high", "fast"]);
+		assert.deepEqual([cfg.label, sent.model, sent.reasoning.effort, sent.service_tier], ["主账号", model, "high", "fast"]);
 	}
 	const writer = resolveConfig({ ...args, OpenAISpeed: "" }, "compose");
-	assert.deepEqual([writer.effort, writer.speed], ["high", "standard"]);
+	assert.deepEqual([writer.effort, writer.speed], ["high", undefined]);
 	const chat = resolveConfig({ ...args, OpenAIEffort: "", OpenAISpeed: "" });
-	assert.deepEqual([chat.effort, chat.speed], ["none", "ultrafast"]);
+	assert.deepEqual([chat.effort, chat.speed], [undefined, undefined]);
 });
 
 test("自定义服务商 original 跳过任务和全局参数，保留原 JSON；独立指定的字段优先", () => {
@@ -45,7 +45,7 @@ const accounts = {
 
 test("同品牌多份配置独立使用密钥、地址、模型及协议，副本缺密钥或删除后不能使用主账号", () => {
 	const chat = resolveConfig(accounts);
-	assert.deepEqual([chat.label, chat.key, chat.model, chat.format], ["主账号", "main", "old", "openai"]);
+	assert.deepEqual([chat.label, chat.key, chat.model, chat.format], ["主账号", "main", "old", "responses"]);
 	const writer = resolveConfig({
 		...accounts, Custom_abc_URL: "https://other.test", Custom_abc_UserAgent: "custom", Custom_abc_Profile: "deepseek",
 		Custom_abc_Headers: "X-Test: foo", Custom_abc_Body: '{"model":"wrong"}',

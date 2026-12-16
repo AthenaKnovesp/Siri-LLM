@@ -52,6 +52,10 @@ test("renderPanel：颜色跟最新的一条走，只有配置一致时才显示
 	assert.equal(rows(renderPanel(GOOD, { last, test })).at(-1), "测试  成功 · 11-05 03:13 · 1.2 秒");
 	assert.equal(rows(renderPanel(GOOD, { test: { ...test, ok: false, error: "超时" } })).at(-1), "测试  失败 · 11-05 03:13 · 1.2 秒 · 超时");
 
+	const pending = renderPanel(GOOD, { test: { ...test, pending: true } });
+	assert.equal(pending.style, "alert");
+	assert.match(pending.content, /档位待验证/);
+
 	const other = resolveConfig({ GrokKey: "xai-abcdefghijkl", GrokModel: "grok-3" });
 	assert.equal(rows(renderPanel(other, { test })).at(-1), "测试  点刷新按钮试一下");
 	assert.equal(rows(renderPanel({ ...GOOD, key: "new-key" }, { test })).at(-1), "测试  点刷新按钮试一下");

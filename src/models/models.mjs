@@ -50,20 +50,23 @@ export function buildModelsRequest(source) {
 function levels(raw, options, normalize = value => value) {
 	if (raw === false || raw?.supported === false) return { values: [] };
 	const list = raw?.supported_levels ?? raw;
-	if (Array.isArray(list)) {
-		const values = [...new Set(list.map(normalize).filter(value => options.includes(value)))];
-		return values.length || !list.length ? { values } : {};
-	}
 	if (!list || typeof list !== "object") return {};
-	const yes = new Set();
-	const no = new Set();
+	const yes = new Set(), no = new Set();
+	const wire = {};
+	const array = Array.isArray(list);
 	for (const [name, info] of Object.entries(list)) {
-		const value = normalize(name);
+		const id = array ? (options === SPEEDS ? info?.id : info?.effort) ?? info : name;
+		const value = normalize(id);
 		if (!options.includes(value)) continue;
-		if (info === true || info?.supported === true) yes.add(value);
-		if (info === false || info?.supported === false) no.add(value);
+		const supported = declared(info);
+		if (supported === false) no.add(value);
+		else if (supported === true || (array && info?.supported === undefined)) {
+			yes.add(value);
+			if (options === SPEEDS && (!wire[value] || id === value)) wire[value] = id;
+		}
 	}
-	if (yes.size) return { values: [...yes] };
+	for (const value of no) yes.delete(value);
+	if (yes.size || (array && !list.length)) return { values: [...yes], wire };
 	return no.size ? { excluded: [...no] } : {};
 }
 
@@ -80,12 +83,12 @@ const declared = value => typeof value === "boolean" ? value : typeof value?.sup
 const lists = (values, name) => Array.isArray(values) && values.every(value => typeof value === "string") ? values.includes(name) : undefined;
 
 /** DeepSeek 的 effort 仅列出开启思考时的档位，Claude 单独声明能否关闭，Gemini 有时只返回布尔值。 */
-function modelCapabilities(item) {
+function modelCapabilities(item, deepseek) {
 	const caps = item.capabilities ?? {};
 	const thinking = caps.thinking ?? item.thinking ?? item.reasoning;
 	const disabled = thinking?.types?.disabled?.supported;
 	const active = item.effort?.supported_levels;
-	const raw = active ?? caps.effort ?? caps.reasoning_efforts ?? caps.reasoning_effort ?? item.reasoning_efforts ?? item.supported_reasoning_efforts ?? item.supported_reasoning_levels ?? item.reasoning_effort ?? item.effort;
+	const raw = caps.effort ?? caps.reasoning_efforts ?? caps.reasoning_effort ?? item.reasoning_efforts ?? item.supported_reasoning_efforts ?? item.supported_reasoning_levels ?? item.reasoning_effort ?? item.effort;
 	const tiers = caps.speed ?? caps.speeds ?? caps.service_tiers ?? caps.service_tier ?? item.service_tiers ?? item.supported_service_tiers ?? item.speeds ?? item.supported_speeds ?? item.service_tier ?? item.speed;
 	const result = {};
 	const created = createdTime(item);
@@ -102,19 +105,21 @@ function modelCapabilities(item) {
 	const supported = declared(thinking);
 	if (supported !== undefined) result.thinking = supported;
 	if (thinking?.types?.adaptive?.supported === false) result.adaptive = false;
-	const effort = levels(raw, EFFORTS, value => value?.effort ?? value);
+	const effort = levels(raw, EFFORTS);
 	if (supported === false) result.effort = [];
 	else if (effort.values) {
 		const values = effort.values;
-		if ((disabled === true || (Array.isArray(active) && values.length)) && !values.includes("none")) values.unshift("none");
+		if ((disabled === true || (deepseek && Array.isArray(active) && values.length)) && !values.includes("none")) values.unshift("none");
 		result.effort = disabled === false ? values.filter(value => value !== "none") : values;
 	} else {
 		const excluded = effort.excluded ?? [];
 		if (disabled === false && !excluded.includes("none")) excluded.push("none");
 		if (excluded.length) result.unsupportedEffort = excluded;
 	}
-	const speed = levels(tiers, SPEEDS, value => normalizeSpeed(value?.id ?? value));
+	const speed = levels(tiers, SPEEDS, normalizeSpeed);
 	if (speed.values) result.speed = speed.values;
+	if (speed.wire?.fast === "priority") result.priority = true;
+	if (speed.wire?.standard === "standard") result.standard = true;
 	if (speed.excluded) result.unsupportedSpeed = speed.excluded;
 	return result;
 }
@@ -125,11 +130,12 @@ function modelCapabilities(item) {
  * @param {number} status HTTP 状态码
  * @param {string} body 响应体文本
  * @param {string} [contentType] 响应的 Content-Type（只用在「内容是空的」的报错里）
- * @param {boolean} chatgpt 订阅账号保留服务端顺序，区分显示名和实际调用的 slug。
+ * @param {object|null} source 订阅账号保留服务端顺序，区分显示名和实际调用的 slug。
  * @returns {{ids:string[],capabilities:object,labels?:object,after?:unknown,token?:unknown}|undefined} 游标只供翻页，不写入缓存
  * @throws {UpstreamError} 状态码不是 2xx、内容不是 JSON、或上游返回了错误信息时
  */
-function parseCatalog(status, body, contentType, chatgpt, ...secrets) {
+function parseCatalog(status, body, contentType, source, ...secrets) {
+	const chatgpt = source?.authType === "chatgpt";
 	if (status < 200 || status >= 300) throw responseError(status, body, secrets);
 	let json;
 	try {
@@ -161,12 +167,12 @@ function parseCatalog(status, body, contentType, chatgpt, ...secrets) {
 	const capabilities = {};
 	for (const id of ids) {
 		const item = byId.get(id);
-		const info = modelCapabilities(item);
+		const info = modelCapabilities(item, (source?.builtin ?? source?.provider) === "deepseek");
 		if (chatgpt) {
 			const label = item.display_name;
 			if (validLabel(label) && safeError(label, ...longSecrets) === label) labels[id] = label;
 			if (!info.speed && !info.unsupportedSpeed && Array.isArray(item.additional_speed_tiers)) {
-				info.speed = item.additional_speed_tiers.some(tier => normalizeSpeed(tier) === "fast") ? ["fast"] : [];
+				info.speed = levels(item.additional_speed_tiers, SPEEDS, normalizeSpeed).values?.filter(value => value === "fast") ?? [];
 			}
 		}
 		if (Object.keys(info).length) capabilities[id] = info;
@@ -176,7 +182,7 @@ function parseCatalog(status, body, contentType, chatgpt, ...secrets) {
 }
 
 export function parseModels(status, body, contentType, ...secrets) {
-	return parseCatalog(status, body, contentType, false, ...secrets)?.ids ?? [];
+	return parseCatalog(status, body, contentType, null, ...secrets)?.ids ?? [];
 }
 
 async function fetchCatalog(source, timeout) {
@@ -201,7 +207,7 @@ async function fetchCatalog(source, timeout) {
 		} catch (error) {
 			throw new UpstreamError(`连不上模型服务：${failureText(error, ...secrets)}`);
 		}
-		const page = parseCatalog(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"), chatgpt, ...secrets);
+		const page = parseCatalog(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"), source, ...secrets);
 		if (!page || chatgpt) return page;
 		for (const id of page.ids) {
 			models.add(id);

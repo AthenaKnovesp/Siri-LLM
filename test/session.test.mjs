@@ -150,6 +150,40 @@ test("照片跟着存：追问时原样取回，位置和内容不变，不改�
 	assert.equal(messages[0].parts[0].type, "image");
 });
 
+test("带图会话连续文字追问只读一次照片，不重写，活跃时间和照片索引各自更新", t => {
+	surge.reset();
+	rememberConversation("other", [withPhoto(128)], 1);
+	const initial = [withPhoto(32), ...TALK, withPhoto(64)];
+	rememberConversation("chat", initial, 2);
+	const read = t.mock.method($persistentStore, "read");
+	const write = t.mock.method($persistentStore, "write");
+	for (const now of [3, 4]) {
+		const history = recallConversation("chat", now);
+		assert.deepEqual(history.slice(0, initial.length), initial);
+		assert.ok(rememberConversation("chat", [...history, ...TALK], now));
+	}
+	assert.equal(read.mock.calls.filter(call => call.arguments[0] === "SiriLLMPhotos").length, 2);
+	assert.equal(write.mock.calls.filter(call => call.arguments[1] === "SiriLLMPhotos").length, 0);
+	assert.deepEqual(recallConversation("chat", KEEP_MS + 3), [...initial, ...TALK, ...TALK]);
+	assert.deepEqual(recallConversation("chat", KEEP_MS + 4), []);
+});
+
+test("替换相同尺寸的照片或新增照片时写回实际内容，裁剪后清除被淘汰的照片", () => {
+	surge.reset();
+	rememberConversation("chat", [withPhoto(8)], 1);
+	const history = recallConversation("chat", 2);
+	history[0].parts[0].data = "BBBBBBBB";
+	rememberConversation("chat", history, 2);
+	assert.deepEqual(recallConversation("chat", 3), history);
+	const next = [...recallConversation("chat", 3), ...TALK, withPhoto(8)];
+	rememberConversation("chat", next, 3);
+	assert.deepEqual(recallConversation("chat", 4), next);
+	const cropped = [...recallConversation("chat", 4), ...Array.from({ length: KEEP_MESSAGES - 1 }, () => TALK[0])];
+	rememberConversation("chat", cropped, 4);
+	assert.deepEqual(recallConversation("chat", 5), cropped.slice(-KEEP_MESSAGES));
+	assert.deepEqual(Object.values(JSON.parse(surge.store.get("SiriLLMPhotos"))), ["AAAAAAAA"]);
+});
+
 test("照片合计有上限：从最新的往回留，放不下的换成一句说明；各段对话合起来算，纯文字的对话不占额度", () => {
 	surge.reset();
 	const size = Math.floor(KEEP_PHOTO_CHARS / 3) + 1;

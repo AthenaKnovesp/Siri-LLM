@@ -208,6 +208,24 @@ test("saveImage：有一块写不进去时撤回已经写的，不留残块、�
 	assert.deepEqual(readState().images, [{ id: kept, n: 1 }]);
 });
 
+test("saveImage：图片索引写入失败时保留原来的五张图，撤掉新分块", t => {
+	surge.reset();
+	for (let i = 0; i < 5; i++) saveImage({ id: String(i).repeat(32), mime: "image/png", b64: "QUJD" });
+	const before = new Map(surge.store);
+	const { write } = $persistentStore;
+	t.mock.method($persistentStore, "write", (value, key) => key !== "SiriLLM" && write(value, key));
+	assert.throws(() => saveImage({ id: ID, mime: "image/png", b64: fakeB64(2) }), /没能写进 Surge 本地存储/);
+	assert.deepEqual(surge.store, before);
+});
+
+test("saveImage：跳过损坏的旧索引，不按异常分块数清理图片", () => {
+	surge.reset();
+	const kept = "b".repeat(32);
+	surge.store.set("SiriLLM", JSON.stringify({ images: [null, { id: kept, n: 1 }, { id: kept, n: 12 }, { id: "bad-id", n: 2 }] }));
+	saveImage({ id: ID, mime: "image/png", b64: "QUJD" });
+	assert.deepEqual(readState().images, [{ id: kept, n: 1 }, { id: ID, n: 1 }]);
+});
+
 test("saveImage：淘汰旧图时把它的所有块一起删掉；所有图加起来超过 6 块也淘汰最旧的", () => {
 	surge.reset();
 	const [a, b, c] = ["a", "b", "c"].map(char => char.repeat(32));

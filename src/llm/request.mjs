@@ -1,3 +1,4 @@
+import { PROVIDERS } from "../config/providers.mjs";
 import { USER_AGENT } from "../core/constants.mjs";
 import { digest } from "../security/digest.mjs";
 import { applyModes, describeMode } from "../models/modes.mjs";
@@ -149,7 +150,11 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 		}
 		// ChatGPT 套餐要求本地函数置于命名空间内。面板测试和 Siri 的工具白名单仍按函数名匹配。
 		if (chatgpt && final.tools) final.tools = [{ type: "namespace", name: "siri", description: "Siri tools", tools: final.tools }];
-		return { ...modelEndpoint(cfg, chatgpt || (dashScopeStream && final.stream === true)), body: JSON.stringify(final) };
+		const request = modelEndpoint(cfg, chatgpt || (dashScopeStream && final.stream === true));
+		if ((cfg.builtin || cfg.provider) === "claude" && cfg.baseURL === PROVIDERS.claude.baseURL && cfg.model === "claude-opus-5" && final.speed === "fast") {
+			request.headers["anthropic-beta"] = "fast-mode-2026-02-01";
+		}
+		return { ...request, body: JSON.stringify(final) };
 	};
 	if (cfg.format === "anthropic") {
 		const body = {

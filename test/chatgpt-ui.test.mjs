@@ -182,9 +182,15 @@ test("QX 刷新后仅供应商保留测试状态，概览与任务分配清空�
 	const mock = t.mock.method($task, "fetch", async ({ body }) => {
 		if (fail) return { statusCode: 400, headers: {}, body: '{"error":{"message":"test failed"}}' };
 		const text = body.includes("input_image") ? "红色" : body.includes("周末问候") ? "周末快乐\n@@@\n一\n二\n三" : "pong";
-		const response = { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text }] }] };
+		const response = { status: "completed", reasoning: JSON.parse(body).reasoning, service_tier: "priority", output: [{ type: "message", content: [{ type: "output_text", text }] }] };
 		return { statusCode: 200, headers: {}, body: "data: " + JSON.stringify({ type: "response.completed", response }) + "\n\n" };
 	});
+	const { saveCatalog } = await import("../src/models/model-cache.mjs");
+	const { resolveConfig } = await import("../src/config/config.mjs");
+	for (const task of ["chat", "compose"]) {
+		const cfg = resolveConfig(readSettings(), task);
+		saveCatalog(cfg, { t: Date.now(), ids: [cfg.model], capabilities: { [cfg.model]: { effort: ["none"], speed: ["fast"] } } });
+	}
 	const open = () => openPanel({ app: "Quantumult X" });
 	const statuses = page => page.hero().querySelector(".hero").children.map(row => row.querySelector(".badge")?.textContent);
 	const panel = await open();
@@ -199,11 +205,8 @@ test("QX 刷新后仅供应商保留测试状态，概览与任务分配清空�
 	fresh.cardButton(CARD, "测试连接").click();
 	await fresh.settle();
 	fresh.button("完成").click();
-	const { status, testedProviders } = buildView();
+	const { testedProviders } = buildView();
 	assert.deepEqual(testedProviders, ["openai"]);
-	assert.deepEqual(status.testedTasks, [], "旧面板也不能把供应商记录当成对话通过");
-	assert.equal(status.test, "", "旧面板也不能恢复最近测试");
-	assert.equal(status.testOk, null);
 	const reopened = await open();
 	assert.doesNotMatch(reopened.hero().textContent, /测试通过|最近测试/);
 	assert.match(reopened.section(CARD).textContent, /对话通过/);
@@ -320,7 +323,7 @@ test("QX 旧 GPT 绘图配置切换账号模式后需重新选择绘图供应商
 	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({
 		set: { Provider: "openai", OpenAIKey: "original-key", ImageProvider: "openai", OpenAISpeed: "fast" },
 	}) });
-	assert.equal(panel.value(CARD, "响应速度"), "Fast");
+	assert.equal(panel.value(CARD, "响应速度"), "Fast · 官方文档");
 	panel.button("ChatGPT 账号").click();
 	panel.choose(panel.select(CARD, "账号"), account.id);
 	assert.match(panel.section(CARD).textContent, /回答长度上限不生效/);
@@ -330,7 +333,7 @@ test("QX 旧 GPT 绘图配置切换账号模式后需重新选择绘图供应商
 	assert.equal(panel.value("任务分配", "绘图"), "请选择独立绘图配置");
 	panel.button("放弃").click();
 	assert.match(panel.value("任务分配", "绘图"), /gpt-image/);
-	assert.equal(panel.value(CARD, "响应速度"), "Fast");
+	assert.equal(panel.value(CARD, "响应速度"), "Fast · 官方文档");
 	assert.equal(readSettings().OpenAIKey, "original-key");
 });
 
@@ -388,4 +391,17 @@ test("QX 首次登录选择与 API 预设同名的模型，模型名仍会进入
 	panel.button("保存").click();
 	await panel.settle();
 	assert.equal(readSettings().OpenAIModel, "gpt-6-luna");
+});
+
+test("QX 面板一次读取账号，订阅同名模型不继承 API 档位，退出后重新检查", t => {
+	qx.reset();
+	saveAccounts(account);
+	saveSettings({ set: { ...settings, OpenAIModel: "gpt-6-luna", OpenAIEffort: "high", OpenAIAccountSpeed: "fast" } });
+	const read = t.mock.method($prefs, "valueForKey");
+	const view = buildView();
+	assert.equal(read.mock.calls.filter(call => call.arguments[0] === "SiriLLMOAuthAccounts").length, 1);
+	assert.match(view.modes.chat.pending, /high.*fast/);
+	assert.doesNotMatch(JSON.stringify(view), /mock-access-token|mock-refresh-token/);
+	saveAccounts();
+	assert.equal(buildView().config.ok, false);
 });

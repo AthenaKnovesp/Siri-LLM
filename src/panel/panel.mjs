@@ -43,7 +43,7 @@ export function describeLast(last, cfg) {
  * @param {{ok:boolean,t:number,ms:number,error?:string}} test 测试记录
  * @returns {string} 一行文字
  */
-export const describeTest = test => outcomeLine(test, []);
+export const describeTest = test => outcomeLine(test, test.pending ? ["档位待验证"] : []);
 
 /**
  * 累计次数的说明。
@@ -89,7 +89,7 @@ export function renderPanel(cfg, state, balance) {
 	const newest = [last, test].filter(Boolean).sort((a, b) => b.t - a.t)[0];
 	let style = "info";
 	if (!cfg.ok) style = "error";
-	else if (newest) style = newest.ok ? "good" : "alert";
+	else if (newest) style = newest.ok && !newest.pending ? "good" : "alert";
 	return { title: TITLE, content: rows.join("\n"), style };
 }
 

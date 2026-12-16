@@ -13,21 +13,21 @@ function check(name, raw) {
 }
 
 test("固定规则覆盖模块参数及面板独有的服务商和任务设置", () => {
-	const modes = ["OpenAIAuthType", "OpenAIAccountId", "OpenAIAccountSpeed", "OpenAIFormat", "RelayProfile", "ReasoningEffort", "Speed", "ChatEffort", "ChatSpeed", "VisionEffort", "VisionSpeed", "ComposeEffort", "ComposeSpeed"];
+	const modes = ["OpenAIAuthType", "OpenAIAccountId", "OpenAIAccountSpeed", "OpenAIFormat", "RelayProfile"];
 	const providers = Object.values(PROVIDERS).flatMap(({ arg, image }) => [arg + "Name", arg + "Effort", arg + "Speed", ...(image ? [arg + "ImageModel"] : [])]);
-	assert.deepEqual([...SETTING_NAMES].sort(), [...ARGUMENTS.map(item => item.name), "CustomIds", "ComposeProvider", "VisionProvider", "ComposeModel", "VisionModel", ...modes, ...providers].sort());
+	assert.deepEqual([...SETTING_NAMES].sort(), [...ARGUMENTS.map(item => item.name), "CustomIds", "ComposeProvider", "VisionProvider", ...modes, ...providers].sort());
 	for (const field of [...modes, "Custom_abc_Profile"]) {
 		assert.ok(check(field, "invalid").error);
 		assert.deepEqual(check(field, ""), { value: "" });
 	}
 	assert.ok(check("Speed", "original").error);
-	assert.deepEqual(check("ChatSpeed", "original"), { value: "original" });
+	assert.deepEqual(check("RelaySpeed", "original"), { value: "original" });
 	for (const task of ["Compose", "Vision"]) {
 		assert.deepEqual(check(`${task}Provider`, " GPT "), { value: "openai" });
 		assert.deepEqual(check(`${task}Provider`, "Custom:ABC"), { value: "custom:abc" });
 		assert.match(check(`${task}Provider`, "unknown").error, /不认识/);
-		assert.deepEqual(check(`${task}Model`, "  "), { value: "" });
-		assert.match(check(`${task}Model`, "invalid model").error, /空格/);
+		assert.ok(check(`${task}Model`, "  ").error);
+		assert.ok(check(`${task}Speed`, "fast").error);
 	}
 });
 

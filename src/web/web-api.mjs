@@ -5,7 +5,7 @@ import { clearConversations } from "../siri/session.mjs";
 import { clearSettings, loadArgs } from "../config/settings.mjs";
 import { readState, resetStats } from "../core/state.mjs";
 import { ApiError } from "./api-common.mjs";
-import { taskPreviews, buildView, testedProviders } from "./view.mjs";
+import { taskPreviews, buildView, connectionStatus } from "./view.mjs";
 import { save } from "./save.mjs";
 import { modelCapabilities, models } from "./catalog.mjs";
 import { test, draw, balance } from "./diagnostics.mjs";
@@ -22,7 +22,10 @@ const ACTIONS = {
 	state: () => buildView(),
 	oauth: ({ ticket }) => {
 		if (!isQX) throw new ApiError("仅支持 Quantumult X。");
-		if (ticket === undefined) return { ok: true, accounts: accountList(), testedProviders: testedProviders(loadArgs(), readState()) };
+		if (ticket === undefined) {
+			const cache = {};
+			return { ok: true, accounts: accountList(cache), ...connectionStatus(loadArgs(), readState(), cache) };
+		}
 		if (!isSecret(ticket)) throw new ApiError("授权参数无效。");
 		try {
 			if (Storage.setItem(TICKET_KEY, { ticket, t: Date.now() })) return { ok: true };

@@ -1,3 +1,4 @@
+import { checkModes, modeContext, wireConfig } from "./mode-view.mjs";
 import { callModel, configId } from "../llm/index.mjs";
 
 /** 最简单的测试问题：回答越短越快、越省钱 */
@@ -16,14 +17,16 @@ export const matchingTest = (cfg, test) => cfg.ok && test?.configId && test.conf
 export async function testModel(cfg, { text = PING, timeout = cfg.timeout } = {}) {
 	const started = Date.now();
 	const metrics = { calls: 0 };
-	const base = { provider: cfg.provider, model: cfg.model, configId: configId(cfg), connectionId: configId(cfg, { connectionOnly: true }), metrics };
+	const sent = cfg.thirdParty && cfg.speed ? wireConfig(cfg, modeContext(cfg)) : cfg;
+	const base = { provider: cfg.provider, model: cfg.model, configId: configId(cfg), connectionId: configId(sent, { connectionOnly: true }), metrics };
 	try {
-		const result = await callModel(cfg, [{ role: "user", parts: [{ type: "text", text }] }], { timeout, metrics });
+		const result = await callModel(cfg, [{ role: "user", parts: [{ type: "text", text }] }], { timeout, metrics, trial: true });
 		const reply = result.text.trim();
 		const ms = Date.now() - started;
 		if (!reply) return { ...base, ok: false, ms, error: "模型没有返回内容。" };
 		if (!metrics.mode.accepted) return { ...base, ok: false, ms, error: "模型没有返回完整回答。" };
-		return { ...base, ok: true, ms, reply };
+		const { pending, conflict } = checkModes(cfg, false);
+		return { ...base, ok: true, ms, reply, ...((pending || conflict) && { pending: pending || conflict }) };
 	} catch (error) {
 		return { ...base, ok: false, ms: Date.now() - started, error: error?.message ?? String(error) };
 	}

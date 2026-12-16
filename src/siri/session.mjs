@@ -21,20 +21,27 @@ function readSessions() {
 	return sessions && typeof sessions === "object" && !Array.isArray(sessions) ? sessions : {};
 }
 
-const charsOf = messages => messages.reduce((sum, message) => sum + message.parts.reduce((count, part) => count + (part.text?.length ?? 0), 0), 0);
-
 /** 太长就从最早的开始丢，并保证开头是用户说的话 */
 function fit(messages) {
-	let kept = messages.slice(-KEEP_MESSAGES);
-	while (kept.length && (kept[0].role !== "user" || charsOf(kept) > KEEP_CHARS)) kept = kept.slice(1);
-	return kept;
+	let start = messages.length;
+	let room = KEEP_CHARS;
+	const limit = Math.max(0, start - KEEP_MESSAGES);
+	for (let i = start - 1; i >= limit; i--) {
+		for (const part of messages[i].parts) room -= part.text?.length ?? 0;
+		if (room < 0) break;
+		if (messages[i].role === "user") start = i;
+	}
+	return messages.slice(start);
 }
 
 const gone = () => ({ type: "text", text: IMAGE_GONE });
-const photoKey = (entry, id, index) => `${entry.scope}:${entry.t}:${id}:${index}`;
+const photoKey = (entry, id, index) => `${entry.scope}:${entry.photoTime ?? entry.t}:${id}:${index}`;
+// 只跟踪本次读取的照片对象。即使新图片大小相同，也不能据此复用旧内容。
+const recalled = new WeakMap();
 
 function live(entry, now) {
 	if (typeof entry?.scope !== "string" || !entry.scope || !Number.isFinite(entry.t) || now < entry.t || now - entry.t >= KEEP_MS || !Array.isArray(entry.messages)) return false;
+	if (entry.photoTime !== undefined && !Number.isFinite(entry.photoTime)) return false;
 	let photos = 0;
 	for (const message of entry.messages) {
 		if ((message?.role !== "user" && message?.role !== "assistant") || !Array.isArray(message.parts)) return false;
@@ -52,7 +59,7 @@ function write(key, value) {
 }
 
 /** 从最新一段、最新一条往回留照片。旧照片只需按索引中的大小扣额度。 */
-function savePhotos(entries, oldCount) {
+function savePhotos(entries, oldCount, previous) {
 	let room = KEEP_PHOTO_CHARS;
 	const photos = new Map();
 	let added = false;
@@ -69,7 +76,10 @@ function savePhotos(entries, oldCount) {
 				room -= size;
 				const index = part.index ?? entry.photos;
 				entry.photos++;
-				if (part.data !== undefined) added = true;
+				if (part.data !== undefined && !added) {
+					const source = recalled.get(part);
+					added = !source || source.data !== part.data || previous?.scope !== entry.scope || source.key !== photoKey(previous, id, index);
+				}
 				photos.set(photoKey(entry, id, index), part.data);
 				return { type: "image", mime: part.mime, size, index };
 			});
@@ -77,12 +87,16 @@ function savePhotos(entries, oldCount) {
 		}
 	}
 	// 没有新增或淘汰照片时不碰照片存储；只要写入的全是新照片，也省下读取旧值。
-	if (!added && photos.size === oldCount) return;
-	let previous;
+	if (!added && photos.size === oldCount) {
+		// 文字追问只更新会话的活跃时间，照片仍按原来的时间和序号查找。
+		if (previous?.photos) entries.at(-1)[1].photoTime = previous.photoTime ?? previous.t;
+		return;
+	}
+	let storedPhotos;
 	for (const [key, data] of photos) {
 		if (data !== undefined) continue;
-		previous ??= Storage.getItem(PHOTOS, {});
-		photos.set(key, previous?.[key]);
+		storedPhotos ??= Storage.getItem(PHOTOS, {});
+		photos.set(key, storedPhotos?.[key]);
 	}
 	write(PHOTOS, Object.fromEntries(photos));
 }
@@ -92,18 +106,23 @@ function savePhotos(entries, oldCount) {
  * @param {string} id 会话号
  * @param {string|null} scope 当前配置的会话归属；没有归属的旧记录不能续聊
  * @param {number} [now] 现在的时间（毫秒），供测试注入
+ * @param {boolean} [vision] 关闭识图时只取回图片位置，供请求和存储分别替换提示文字
  * @returns {{role:string,parts:object[]}[]} 前文；没存过或已过期时是空数组
  */
-export function recallConversation(id, scope, now = Date.now()) {
+export function recallConversation(id, scope, now = Date.now(), vision = true) {
 	const entry = readSessions()[id];
 	if (!scope || entry?.scope !== scope || !live(entry, now)) return [];
-	if (!entry.photos) return entry.messages;
+	if (!entry.photos || !vision) return entry.messages;
 	const photos = Storage.getItem(PHOTOS, {});
 	for (const message of entry.messages) {
 		message.parts = message.parts.map(part => {
 			if (part.type !== "image") return part;
-			const data = photos?.[photoKey(entry, id, part.index)];
-			return typeof data === "string" && data.length === part.size ? { type: "image", mime: part.mime, data } : gone();
+			const key = photoKey(entry, id, part.index);
+			const data = photos?.[key];
+			if (typeof data !== "string" || data.length !== part.size) return gone();
+			const image = { type: "image", mime: part.mime, data };
+			recalled.set(image, { key, data });
+			return image;
 		});
 	}
 	return entry.messages;
@@ -123,13 +142,14 @@ export function rememberConversation(id, messages, scope, now = Date.now()) {
 	if (!scope) return false;
 	try {
 		const kept = fit(messages);
-		const saved = Object.entries(readSessions());
+		const sessions = readSessions();
+		const saved = Object.entries(sessions);
 		const oldCount = saved.reduce((sum, [, entry]) => sum + (Number.isInteger(entry?.photos) ? entry.photos : 0), 0);
 		const others = saved.filter(([key, entry]) => key !== id && live(entry, now));
 		if (kept.length) others.push([id, { scope, t: now, messages: kept }]);
 		const entries = others.slice(-KEEP_SESSIONS);
 		try {
-			savePhotos(entries, oldCount);
+			savePhotos(entries, oldCount, kept.length ? sessions[id] : undefined);
 		} catch {
 			// 图片存不进去时仍保留文字，避免把旧图当作这次的问题。
 			if (oldCount) write(PHOTOS, {});

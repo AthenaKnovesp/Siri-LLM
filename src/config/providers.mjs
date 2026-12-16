@@ -25,8 +25,8 @@ export const PROVIDERS = {
 		baseURL: "https://api.x.ai/v1",
 		model: "grok-4.7",
 		vision: true,
-		// 默认强度 high 很慢（官方示例 15 到 47 秒，low 只要 2 到 9 秒）；grok-4.3 到 4.7 都认 reasoning_effort
-		body: model => (/^grok-4\.[3-7]$/i.test(model) ? { reasoning_effort: "low" } : {}),
+		// 默认强度 high 很慢（官方示例 15 到 47 秒，low 只要 2 到 9 秒）；grok-4.3、4.5、4.6 和 4.7 都认 reasoning_effort
+		body: model => (/^grok-4\.[3567]$/.test(model) ? { reasoning_effort: "low" } : {}),
 		site: "https://grok.com",
 		// max_tokens 已弃用；max_completion_tokens 只限可见的回答，不把推理算进去
 		maxTokensField: "max_completion_tokens",
@@ -36,12 +36,12 @@ export const PROVIDERS = {
 	openai: {
 		label: "GPT",
 		arg: "OpenAI",
-		format: "openai",
+		format: "responses",
 		baseURL: "https://api.openai.com/v1",
 		model: "gpt-6-luna",
 		vision: true,
 		// Chat Completions 里 GPT-6 系列只有 reasoning_effort 为 none 才能带工具（画图要用）；gpt-6.2-sol 等拒收 none，所以只给 luna 带
-		body: model => (/^gpt-6-luna$/i.test(model) ? { reasoning_effort: "none" } : {}),
+		body: model => (model === "gpt-6-luna" ? { reasoning_effort: "none" } : {}),
 		site: "https://chatgpt.com",
 		maxTokensField: "max_completion_tokens",
 		// gpt-image 系列默认返回很大的 PNG，改成 JPEG 才放得进 Surge 的本地存储
@@ -66,7 +66,7 @@ export const PROVIDERS = {
 		vision: true,
 		textOnly: /^deepseek-v4-pro/i,
 		// 默认开思考，而带工具的请求要回传全部历史思考内容，否则 400；关掉思考，和原来的 deepseek-chat 一样
-		body: () => ({ thinking: { type: "disabled" } }),
+		body: model => /^deepseek-(?:flash|v4-(?:flash|pro))$/.test(model) ? { thinking: { type: "disabled" } } : {},
 		site: "https://chat.deepseek.com",
 	},
 	// 地址、格式、模型名都由用户在模块参数里填

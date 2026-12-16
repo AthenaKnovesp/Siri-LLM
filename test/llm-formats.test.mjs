@@ -5,6 +5,7 @@ import { resolveConfig } from "../src/config/config.mjs";
 import { USER_AGENT } from "../src/core/constants.mjs";
 import { IMAGE_TOOL } from "../src/features/image.mjs";
 import { UpstreamError, apiRoot, authHeaders, buildRequest, callModel, imageRejected, mergeHeaders, parseResponse, requestHeaders, stripThinking } from "../src/llm/index.mjs";
+import { modeRejected } from "../src/llm/errors.mjs";
 import { reply, startUpstream } from "./helpers.mjs";
 
 const text = t => ({ role: "user", parts: [{ type: "text", text: t }] });
@@ -205,6 +206,69 @@ const streamed = (...events) => parseResponse(200, events.map(event => "data: " 
 const chatChunk = (delta, finish_reason = null) => ({ choices: [{ delta, finish_reason }] });
 const draw = { name: "generate_image", arguments: JSON.stringify({ prompt: "熊猫" }) };
 
+test("SSE：多行 JSON 可在嵌套对象后断行，连续单行 JSON 仍可省略空行", () => {
+	const multi = 'data: {"choices":[{"delta":{"content":"甲"}}\r\ndata: ]}\r\n\r\n';
+	const adjacent = ["乙", "丙"].map(content => "data: " + JSON.stringify(chatChunk({ content }))).join("\n");
+	assert.equal(parseResponse(200, multi + adjacent + "\ndata: [DONE]").text, "甲乙丙");
+	assert.throws(() => parseResponse(200, multi.replace("\r\ndata:", "\r\n\r\ndata:")), /SSE/);
+});
+
+test("Responses：最终 output 明确为空或只有文字时清除旧工具，未完成消息不能通过验证", () => {
+	const call = { type: "function_call", ...draw };
+	const done = { type: "response.output_item.done", output_index: 1, item: call };
+	const completed = output => ({ type: "response.completed", response: { status: "completed", output } });
+	for (const output of [[], [{ type: "message", content: "只回复" }]]) {
+		assert.deepEqual(streamed(done, completed(output)).toolCalls, []);
+	}
+	const end = completed([{ type: "message", status: "incomplete", content: "半句" }, call]);
+	for (const body of [JSON.stringify(end.response), "data: " + JSON.stringify(end)]) {
+		const mode = {};
+		assert.deepEqual(parseResponse(200, body, "", [], mode), { text: "半句", toolCalls: [] });
+		assert.equal(mode.accepted, undefined);
+	}
+	assert.deepEqual(streamed(done, { type: "response.output_item.done", item: end.response.output[0] }, "[DONE]").toolCalls, []);
+});
+
+test("SSE：后续正常结束标记不得覆盖截断、拒绝或异常结束", () => {
+	const delta = { content: "半句", tool_calls: [{ function: draw }] };
+	for (const reason of ["length", "cancelled"]) {
+		assert.deepEqual(streamed(chatChunk(delta, reason), chatChunk({}, "stop"), "[DONE]"), { text: "半句", toolCalls: [] });
+	}
+	assert.throws(() => streamed(chatChunk(delta, "content_filter"), chatChunk({}, "stop"), "[DONE]"), /拒绝/);
+	const stop = stop_reason => ({ type: "message_delta", delta: { stop_reason } });
+	const tool = { type: "content_block_start", index: 0, content_block: { type: "tool_use", name: draw.name, input: {} } };
+	assert.throws(() => streamed(tool, stop("max_tokens"), stop("end_turn"), { type: "message_stop" }), /截断/);
+});
+
+test("无效的正文不能转成字符串或放行同一响应的工具", () => {
+	const block = { type: "text", text: { bad: "secret" } };
+	const invalid = [
+		{ content: [block, { type: "tool_use", name: draw.name, input: {} }] },
+		{ output: [message({ ...block, type: "output_text" }), { type: "function_call", ...draw }] },
+		{ choices: [{ message: { content: [block], tool_calls: [{ function: draw }] } }] },
+	];
+	for (const body of [...invalid.map(item => JSON.stringify(item)), "data: " + JSON.stringify(chatChunk({ content: [block] }, "stop"))]) {
+		assert.throws(() => parseResponse(200, body), error => error instanceof UpstreamError && !error.message.includes("secret"));
+	}
+});
+
+test("档位拒绝仅归因于明确的参数错误，包含 HTTP 200 的 Responses 失败事件", () => {
+	const mode = { speed: "fast", effort: "low" };
+	const failure = (param, code = "unsupported_value") => ({ code, param, message: "Choose a different setting. test-secret" });
+	for (const event of [
+		{ type: "response.failed", response: { error: failure("reasoning.effort") } },
+		{ type: "error", ...failure("service_tier") },
+	]) {
+		assert.throws(() => parseResponse(200, "data: " + JSON.stringify(event), "", ["test-secret"], {}, true),
+			error => modeRejected(error, mode) && !error.message.includes("test-secret") && !JSON.stringify(error).includes("test-secret"));
+	}
+	for (const error of [failure("temperature"), failure("service_tier", "rate_limit_exceeded"), failure("service_tier", "invalid_api_key")]) {
+		assert.throws(() => streamed({ type: "error", error }), cause => !modeRejected(cause, mode));
+	}
+	assert.equal(modeRejected(new UpstreamError("Invalid temperature with reasoning_effort enabled", 400), mode), false);
+	assert.equal(modeRejected(new UpstreamError("Unsupported service_tier: fast", 400), undefined), false);
+});
+
 test("Chat：显式错误优先于同帧的 delta 和后续完成标记，错误信息仍脱敏", () => {
 	const partial = chatChunk({ content: "半句" });
 	const failed = chatChunk({ content: "" }, "error");
@@ -350,7 +414,7 @@ test("callModel（OpenAI Responses）：真的发到 /responses，带上额外�
 	const up = await startUpstream((_, res) => reply(res, JSON.parse(responsesBody([message({ type: "output_text", text: "<think>嗯</think>来自 Responses" })]))));
 	t.after(() => up.close());
 	surge.reset();
-	const cfg = custom({ Format: "responses", URL: `${up.url}/v1`, Headers: "X-Title: Siri", Body: '{"reasoning": {"effort": "low"}}', UserAgent: "UA/9" });
+	const cfg = custom({ Format: "responses", URL: `${up.url}/v1`, Headers: "X-Title: Siri", Body: '{"reasoning": {"summary": "auto"}}', UserAgent: "UA/9" });
 	assert.deepEqual(await callModel(cfg, [text("你好")]), { text: "来自 Responses", toolCalls: [] });
 	const [request] = up.requests;
 	assert.equal(request.url, "/v1/responses");
@@ -358,7 +422,7 @@ test("callModel（OpenAI Responses）：真的发到 /responses，带上额外�
 	assert.equal(request.headers["x-title"], "Siri");
 	assert.equal(request.headers["user-agent"], "UA/9");
 	assert.equal(request.body.store, false);
-	assert.deepEqual(request.body.reasoning, { effort: "low" });
+	assert.deepEqual(request.body.reasoning, { summary: "auto" });
 	assert.equal(request.body.input[0].content[0].text, "你好");
 	assert.match(request.body.instructions, /^你是 iPhone 上 Siri 背后的智能助手/);
 });

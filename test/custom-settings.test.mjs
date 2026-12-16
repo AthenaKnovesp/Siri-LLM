@@ -198,10 +198,10 @@ test("saveSettings：没有对应编号的残留设置项存不进去；remove �
 
 test("删除自定义服务商时，清除引用它的任务服务商和模型，保留其他任务", () => {
 	fresh();
-	saveSettings({ set: { ...draft(), VisionProvider: `custom:${ID}`, VisionModel: "vis", ComposeProvider: "claude", ComposeModel: "writer" } });
-	assert.equal(resolveConfig(loadArgs(), "vision").model, "vis");
+	saveSettings({ set: { ...draft(), VisionProvider: `custom:${ID}`, ComposeProvider: "claude" } });
+	assert.equal(resolveConfig(loadArgs(), "vision").model, "m1");
 	saveSettings({ set: { CustomIds: "" } });
-	assert.deepEqual(readSettings(), { ComposeProvider: "claude", ComposeModel: "writer" });
+	assert.deepEqual(readSettings(), { ComposeProvider: "claude" });
 });
 
 test("clearSettings：默认全清；keepCustom 只保留自定义服务商（编号清单和各项设置），别的都清掉；没有自定义服务商就整个存储删掉", () => {
@@ -327,7 +327,7 @@ test("models：自定义服务商列模型——对话模型把嵌入、语音�
 	const chat = await api("models", { values, target: "chat" });
 	assert.deepEqual(chat, {
 		ok: true, models: ["b-model", "gpt-5"], hidden: ["FLUX.1-dev", "gpt-image-1", "text-embedding-3-small", "whisper-1"],
-		features: { "gpt-5": ["vision", "thinking", "tools"], "gpt-image-1": ["image"] },
+		features: { "gpt-5": ["vision", "tools"], "gpt-image-1": ["image"] },
 		cache: { status: "fresh", count: 6, t: chat.cache.t },
 	});
 	assert.equal(up.requests[0].url, "/v1/models");

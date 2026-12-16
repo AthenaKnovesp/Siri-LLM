@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setInput, surge } from "./surge-global.mjs";
 import { bytesToBase64 } from "../src/core/bytes.mjs";
+import { saveCatalog } from "../src/models/model-cache.mjs";
+import { resolveConfig } from "../src/config/config.mjs";
 import { run } from "../src/siri/main.mjs";
 import { noVisionText } from "../src/features/vision.mjs";
 import { AGENTS, argString, fakePng, joinDeltas, parseFrames, reply, siriBody, startFakeProvider, startUpstream, visionBody } from "./helpers.mjs";
@@ -126,7 +128,8 @@ test("自定义服务商（Responses）：服务商说不支持工具时，去�
 	t.after(() => up.close());
 	surge.reset();
 	const args = customArgs(up, { Format: "responses", Body: '{"service_tier":"default","reasoning":{"effort":"low"},"store":true}' },
-		{ ImageProvider: `custom:${ID}`, ImageModel: "img", ChatEffort: "high", Speed: "fast" });
+		{ ImageProvider: `custom:${ID}`, ImageModel: "img", Custom_ab12cd_Effort: "high", Custom_ab12cd_Speed: "fast" });
+	saveCatalog(resolveConfig(args), { t: Date.now(), ids: ["m-1"], capabilities: { "m-1": { effort: ["high"], speed: ["fast"] } } });
 	const { json } = await trigger({ args });
 	assert.equal(json.content, "不带工具的回答");
 	assert.equal(calls, 2);

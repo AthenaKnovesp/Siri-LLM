@@ -27,13 +27,13 @@ function checkTemporary(temporary) {
 export async function test({ values, prompt, capability, editingProvider, temporary = false }) {
 	checkTemporary(temporary);
 	if (capability !== undefined && !["vision", "compose", "context", "tools"].includes(capability)) throw new ApiError("未知的检测项目。");
-	const cfg = resolveConfig(editorArgs(draftArgs(values), editingProvider, !capability), capability);
+	const cfg = resolveConfig(editorArgs(draftArgs(values), editingProvider, !capability || capability === "tools"), capability);
 	if (!cfg.ok) return { ok: false, error: plain(cfg.error) };
 	if (capability) return testCapability(cfg, capability, Math.min(cfg.timeout, WAIT.test));
 	const text = typeof prompt === "string" ? prompt.trim().slice(0, 2000) : "";
 	const { reply, ...result } = await testModel(cfg, { ...(text && { text }), timeout: Math.min(cfg.timeout, WAIT.test) });
 	if (!temporary) recordTest(result);
-	return { ok: result.ok, label: cfg.label, model: result.model, ms: result.ms, metrics: result.metrics, ...(result.ok ? { reply } : { error: result.error }) };
+	return { ok: result.ok, label: cfg.label, model: result.model, ms: result.ms, metrics: result.metrics, ...(result.pending && { pending: result.pending }), ...(result.ok ? { reply } : { error: result.error }) };
 }
 
 /**

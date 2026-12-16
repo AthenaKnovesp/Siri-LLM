@@ -2,7 +2,7 @@ import { accountScope, isQX } from "../security/chatgpt.mjs";
 import { BLOCKED, ORIGIN_ERROR } from "../security/credentials.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "../features/compose.mjs";
 import { customName, customProviderId, parseIds, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
-import { TASKS, modelProfile, taskModes } from "../models/modes.mjs";
+import { TASKS, modelProfile, EFFORTS, SPEEDS } from "../models/modes.mjs";
 import { isImageOnlyModel } from "../models/image-only.mjs";
 import { DEFAULT_VISION_PROMPT } from "../features/vision.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "./providers.mjs";
@@ -141,7 +141,7 @@ function resolveImage(args) {
 }
 
 /**
- * 用自定义服务商画图：地址、密钥、请求头用它自己的，未指定绘图模型时兼容旧版 ImageModel。
+ * 用自定义服务商画图：地址、密钥、请求头用它自己的，未指定绘图模型时使用模块参数 ImageModel。
  * @param {Record<string, string>} args 参数
  * @param {string} id 自定义服务商的编号
  * @returns {{ok:true,provider:string,label:string,baseURL:string,key:string,model:string,extra:object,userAgent?:string,headers?:object}|{ok:false,error:string,label:string}} 画图配置
@@ -181,18 +181,18 @@ export const resolveImageConfig = args => resolveImage(args);
  * 内置服务商的地址、格式、模型和密钥。
  * @param {object} account 内置服务商或其副本的账号设置
  * @param {(key: string) => string} text 读取参数
- * @param {string} override 本次任务单独指定的模型，空值沿用服务商设置
  * @param {boolean} catalog 只查目录时无需先选模型
+ * @param {object} [cache] 同一次同步面板查询内复用账号列表
  * @returns {object} 成功时 { ok: true, provider, label, format, baseURL, key, model, vision, site, maxTokensField, thirdParty }（预设带 body 时还有 body）；失败时 { ok: false, error, issue, provider, label, model }
  */
-function resolveBuiltin({ prefix, preset, key, identity }, text, override, catalog) {
+function resolveBuiltin({ prefix, preset, key, identity }, text, catalog, cache) {
 	const name = identity.builtin || identity.provider;
 	const chatgpt = name === "openai" && text(prefix + "AuthType") === "chatgpt";
-	const model = override || text(prefix + "Model") || (chatgpt ? "" : preset.model);
+	const model = text(prefix + "Model") || (chatgpt ? "" : preset.model);
 	const failed = (issue, error) => ({ ok: false, issue, error, ...identity, model });
 	if (chatgpt) {
 		const accountId = text(prefix + "AccountId");
-		const scope = accountScope(accountId);
+		const scope = accountScope(accountId, cache);
 		if (!scope) return failed("未登录", "请选择已登录的 ChatGPT 账号。");
 		if (!model && !catalog) return failed("缺少模型", "请先选择 ChatGPT 模型。");
 		return {
@@ -200,13 +200,11 @@ function resolveBuiltin({ prefix, preset, key, identity }, text, override, catal
 			key: "", format: "responses", baseURL: preset.baseURL, site: preset.site, vision: true,
 		};
 	}
-	// 已有 GPT 配置默认使用 Chat，新增副本默认使用 Responses。
-	const selected = text(prefix + "Format");
-	const responses = name === "openai" && (identity.builtin ? selected !== "openai" : selected === "responses");
-	const body = responses ? {} : preset.body?.(model) ?? {};
+	// GPT 主配置和副本统一默认使用 Responses。
+	let format = name === "openai" && text(prefix + "Format") === "openai" ? "openai" : preset.format;
+	const body = format === "responses" ? {} : preset.body?.(model) ?? {};
 
 	let baseURL = preset.baseURL;
-	let format = responses ? "responses" : preset.format;
 	if (name === "relay") {
 		baseURL = normalizeRelayURL(text("RelayURL"));
 		if (!baseURL) return failed("地址有误", "中转地址（RelayURL）没填，或不是以 http:// 或 https:// 开头。");
@@ -235,13 +233,13 @@ function resolveBuiltin({ prefix, preset, key, identity }, text, override, catal
 /**
  * 把参数整理成一份可直接用的配置。
  * @param {Record<string, string>} args parseArgument 的结果（再加上设置面板里保存的）
- * @param {string} [feature] compose 和 vision 可单独选服务商和模型，其余使用对话设置
- * @param {{catalog?:boolean}} [options] 目录查询只使用连接信息，允许从纯绘图配置切回对话模型
+ * @param {string} [feature] compose 和 vision 可单独选服务商，其余使用对话设置
+ * @param {{catalog?:boolean, cache?:object}} [options] 目录查询只使用连接信息，允许从纯绘图配置切回对话模型
  * @returns {object} 成功时 { ok: true, provider, label, format, baseURL, key, model, vision, site, maxTokensField, thirdParty, maxTokens, timeout, policy, system, composePrompt, visionPrompt, image, accountText }，
  *   自定义服务商还可能有 apiVersion（Azure）、userAgent、headers、body；
  *   失败时 { ok: false, error, issue?, provider?, label?, model?, imageOnly? }（imageOnly 区分整份配置和单独覆盖的模型）
  */
-export function resolveConfig(args, feature = "chat", { catalog = false } = {}) {
+export function resolveConfig(args, feature = "chat", { catalog = false, cache } = {}) {
 	const text = key => args[key] ?? "";
 	const task = feature === "compose" || feature === "vision" ? TASKS[feature] : "";
 	const provider = task && text(`${task}Provider`) ? `${task}Provider` : "Provider";
@@ -249,11 +247,10 @@ export function resolveConfig(args, feature = "chat", { catalog = false } = {}) 
 	if (!name) return { ok: false, error: `${provider} 填得不对（${text(provider)}）。可以填：${Object.keys(PROVIDERS).join("、")}` };
 
 	if (args[BLOCKED]?.has(name)) return { ok: false, provider: name, error: ORIGIN_ERROR };
-	const override = task && text(`${task}Model`);
 	const account = providerAccount(args, name);
 	if (!account) return { ok: false, error: "内置服务商类型不正确，请在设置面板重新选择。" };
-	const base = account.id ? resolveCustom(args, account.id, override) : resolveBuiltin(account, text, override, catalog);
-	// 保留纯绘图配置的用途，即使旧任务单独指定了文本模型，也不能把绘图账号用于对话。
+	const base = account.id ? resolveCustom(args, account.id) : resolveBuiltin(account, text, catalog, cache);
+	// 保留纯绘图配置的用途。
 	const supportsImage = account.preset?.image || (account.id && ["", "openai", "responses"].includes(text(account.prefix + "Format")));
 	const imageOnly = isImageOnlyModel(text(account.prefix + "Model")) ? "provider" : isImageOnlyModel(base.model) && "model";
 	if (!catalog && supportsImage && imageOnly) {
@@ -266,10 +263,10 @@ export function resolveConfig(args, feature = "chat", { catalog = false } = {}) 
 	return {
 		...base,
 		profile: modelProfile(base, text(account.prefix + "Profile")),
-		...taskModes(args, task || TASKS.chat, account.prefix),
+		effort: EFFORTS.find(value => value === text(account.prefix + "Effort")),
+		speed: base.authType ? (text(account.prefix + "AccountSpeed") === "fast" ? "fast" : undefined)
+			: SPEEDS.find(value => value === text(account.prefix + "Speed")),
 		maxTokens: !base.authType && maxTokens > 0 ? maxTokens : undefined,
-		// 套餐加速须单独选择，不继承 API Key、旧任务或全局速度。
-		...(base.authType && { speed: text(account.prefix + "AccountSpeed") === "fast" ? "fast" : undefined }),
 		timeout: Math.min(TIMEOUT.max, Math.max(TIMEOUT.min, Number.parseInt(text("Timeout"), 10) || TIMEOUT.default)),
 		policy: text("Policy") || undefined,
 		system: text("SystemPrompt") || defaultSystemPrompt(image?.ok === true),

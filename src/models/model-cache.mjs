@@ -2,7 +2,7 @@ import { Storage } from "../core/deps.mjs";
 import { digest } from "../security/digest.mjs";
 import { log } from "../core/log.mjs";
 import { credentialIdentity } from "../llm/request.mjs";
-import { EFFORTS, SPEEDS } from "./modes.mjs";
+import { EFFORTS, SPEEDS, normalizeSpeed } from "./modes.mjs";
 
 // 目录最多保留 26 个来源，按最近使用排序。每个来源单独存，避免 Siri 记录实测时读写整份模型列表。
 const INDEX = "SiriLLMModelIndex";
@@ -16,10 +16,9 @@ function accountId(cfg) {
 	// 与合并实际请求头的规则一致，忽略大小写，同名时只取最后一个值。
 	const headers = new Map();
 	for (const [name, value] of Object.entries(cfg.headers ?? {})) headers.set(name.toLowerCase(), value);
-	// 账号 Fast 改用 priority 后，旧目录可能漏报加速，也不能沿用 fast 的拒绝记录。
+	// 目录与档位验证共享来源，规则改变后旧记录不能作为依据。
 	const identity = credentialIdentity(cfg);
-	if (cfg.authType === "chatgpt") identity.push("priority");
-	return digest(JSON.stringify([cfg.provider, cfg.baseURL, cfg.format, cfg.apiVersion, identity, cfg.userAgent, [...headers].sort()]));
+	return digest(JSON.stringify([2, cfg.provider, cfg.baseURL, cfg.format, cfg.apiVersion, identity, cfg.userAgent, [...headers].sort()]));
 }
 
 function modelId(cfg) {
@@ -53,7 +52,7 @@ function validLevels(values, allowed) {
 function validCapabilities(item) {
 	if (!item || typeof item !== "object" || Array.isArray(item)) return false;
 	if (item.created !== undefined && !validCreated(item.created)) return false;
-	for (const key of ["thinking", "vision", "tools", "image"]) {
+	for (const key of ["thinking", "vision", "tools", "image", "priority", "standard"]) {
 		if (item[key] !== undefined && typeof item[key] !== "boolean") return false;
 	}
 	if (item.adaptive !== undefined && item.adaptive !== false) return false;
@@ -133,17 +132,24 @@ function verification(mode) {
 	const result = { tools: mode.tools, accepted: mode.accepted, t: mode.t };
 	for (const name of ["effort", "reportedEffort"]) {
 		if (EFFORTS.includes(mode[name])) result[name] = mode[name];
+		else if (name === "effort" && mode[name] !== undefined) return;
 	}
 	for (const name of ["speed", "reportedSpeed"]) {
 		if (SPEEDS.includes(mode[name])) result[name] = mode[name];
+		else if (name === "speed" && mode[name] !== undefined) return;
+	}
+	if (mode.wireSpeed !== undefined) {
+		if (!result.speed || normalizeSpeed(mode.wireSpeed) !== result.speed) return;
+		result.wireSpeed = mode.wireSpeed;
 	}
 	return result;
 }
 
 export function readVerifications(cfg, cache = {}) {
+	const checks = cache.checks ??= records(CHECKS);
+	if (!checks.length) return [];
 	const account = accountId(cfg);
 	const model = modelId(cfg);
-	const checks = cache.checks ??= records(CHECKS);
 	return cache[account + model] ??= checks
 		.filter(item => item?.account === account && item.model === model && Number.isSafeInteger(item.t))
 		.map(verification)
@@ -155,7 +161,7 @@ export function saveVerification(cfg, mode) {
 	if (!result) return;
 	const account = accountId(cfg);
 	const model = modelId(cfg);
-	const other = records(CHECKS).filter(item => item?.account !== account || item.model !== model || item.tools !== result.tools || item.effort !== result.effort || item.speed !== result.speed);
+	const other = records(CHECKS).filter(item => item?.account !== account || item.model !== model || item.tools !== result.tools || item.effort !== result.effort || item.speed !== result.speed || item.wireSpeed !== result.wireSpeed);
 	// 实测记录只是辅助诊断，缓存写入失败不能吞掉模型回答或覆盖上游错误。
 	try {
 		if (Storage.setItem(CHECKS, [{ account, model, ...result, t: Date.now() }, ...other].slice(0, MAX_CHECKS)) !== false) return;

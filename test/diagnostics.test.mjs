@@ -144,6 +144,7 @@ test("一键测试按页面顺序完成多轮对话检测后出图一次，再�
 		const body = JSON.parse(req.body);
 		if (body.model === "img") return done(null, { status: 200 }, JSON.stringify({ data: [{ b64_json: Buffer.from(fakePng(320, 200, 2048)).toString("base64") }] }));
 		const content = { eye: "红色", writer: "你好\n@@@\n第一\n第二\n第三", m: "7319" }[body.model];
+		if (req.url.endsWith("/responses")) return done(null, { status: 200 }, JSON.stringify({ status: "completed", output: [{ type: "message", content }] }));
 		done(null, { status: 200 }, JSON.stringify({ choices: [{ message: { content } }] }));
 	});
 	for (const [id, task, model] of [["openai", "写作", "writer"], ["grok", "识图", "eye"]]) {
@@ -187,7 +188,7 @@ test("一键测试按页面顺序完成多轮对话检测后出图一次，再�
 		assert.match(details.querySelector(".check-body").textContent, /调用 1 次/);
 	}
 	assert.deepEqual(calls.map(req => JSON.parse(req.body).model), ["m", "img", "writer", "eye"]);
-	assert.ok(calls.every((req, i) => req.url.endsWith(i === 1 ? "/images/generations" : "/chat/completions")));
+	assert.deepEqual(calls.map(req => new URL(req.url).pathname), ["/v1/chat/completions", "/v1/images/generations", "/v1/responses", "/v1/chat/completions"]);
 	const chat = JSON.parse(calls[0].body);
 	assert.equal(chat.messages.at(-2).role, "assistant");
 	assert.equal(chat.tools, undefined);
@@ -326,12 +327,12 @@ test("分组中位数只看成功，调用数包括失败，旧数据不猜次�
 	assert.equal(readState().history.length, 7);
 });
 
-test("只带写作格式的请求也选写作模型，任务选择优先于自定义通用参数", async t => {
+test("只带写作格式的请求也使用分配的独立供应商及其实际请求参数", async t => {
 	surge.reset();
 	const set = {
 		CustomIds: "abc", Custom_abc_Name: "test", Custom_abc_URL: "https://writing.example/v1",
-		Custom_abc_Model: "generic", Custom_abc_Body: '{"model":"legacy","temperature":0.3}',
-		ComposeProvider: "custom:abc", ComposeModel: "special",
+		Custom_abc_Model: "generic", Custom_abc_Body: '{"model":"special","temperature":0.3}',
+		ComposeProvider: "custom:abc",
 	};
 	await api("save", { set });
 	const seen = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, JSON.stringify({ choices: [{ message: { content: "正文@@@" } }] })));
@@ -342,6 +343,7 @@ test("只带写作格式的请求也选写作模型，任务选择优先于自�
 	assert.equal(body.model, "special");
 	assert.equal(body.temperature, 0.3);
 	assert.equal(readState().last.feature, "compose");
+	assert.equal(readState().last.model, body.model);
 	assert.equal(readState().last.metrics.calls, 1);
 	assert.equal((await api("test", { capability: "compose" })).ok, false, "没有真实的建议时不应通过格式检测");
 });

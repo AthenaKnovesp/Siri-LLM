@@ -16,8 +16,10 @@ const dashscope = TEMPLATES.find(item => item.id === "dashscope").url;
 
 test("百炼只为指定的 Chat 模型默认开启流式输出，按任务实际模型选择，保留高级参数", () => {
 	const args = {
-		Provider: "custom:abc", CustomIds: "abc", Custom_abc_URL: dashscope, Custom_abc_Model: "qwen-plus",
-		Custom_abc_Body: '{"model":"qwen3.5-27b","enable_thinking":true}', ComposeModel: "qwen3.5-122b-a10b", VisionModel: "qwen-plus",
+		Provider: "custom:abc", CustomIds: "abc,writer,eye", Custom_abc_URL: dashscope, Custom_abc_Model: "qwen-plus",
+		Custom_abc_Body: '{"model":"qwen3.5-27b","enable_thinking":true}',
+		ComposeProvider: "custom:writer", Custom_writer_URL: dashscope, Custom_writer_Model: "qwen3.5-122b-a10b", Custom_writer_Body: '{"enable_thinking":true}',
+		VisionProvider: "custom:eye", Custom_eye_URL: dashscope, Custom_eye_Model: "qwen-plus", Custom_eye_Body: '{"enable_thinking":true}',
 	};
 	const sent = (extra, task) => JSON.parse(buildRequest(resolveConfig({ ...args, ...extra }, task), "", []).body);
 	for (const task of ["chat", "compose", "vision"]) {
@@ -25,24 +27,25 @@ test("百炼只为指定的 Chat 模型默认开启流式输出，按任务实�
 		assert.equal(body.stream, task !== "vision", task);
 		assert.equal(body.enable_thinking, true);
 	}
-	const explicit = sent({ Custom_abc_Body: '{"stream":false,"enable_thinking":false}' }, "compose");
+	const explicit = sent({ Custom_writer_Body: '{"stream":false,"enable_thinking":false}' }, "compose");
 	assert.deepEqual([explicit.stream, explicit.enable_thinking], [false, false]);
 	for (const url of ["https://relay.test/compatible-mode/v1", dashscope + "/other", "https://dashscope.aliyuncs.com.test/compatible-mode/v1"]) {
 		assert.equal(sent({ Custom_abc_URL: url }).stream, false);
 	}
 	assert.equal(sent({ Custom_abc_Format: "responses" }).stream, false);
-	assert.equal(sent({ ComposeModel: "qwen3.5-27b-custom" }, "compose").stream, false);
+	assert.equal(sent({ Custom_writer_Model: "qwen3.5-27b-custom" }, "compose").stream, false);
 });
 
 test("百炼连接测试接收 SSE，忽略推理内容，保留思考档位并且只发一次请求", async t => {
 	surge.reset();
-	const cfg = relay({ RelayURL: dashscope + "/chat/completions?channel=1", RelayModel: "qwen3.5-27b", ChatEffort: "high" });
+	const cfg = relay({ RelayURL: dashscope + "/chat/completions?channel=1", RelayModel: "qwen3.5-27b", RelayEffort: "high" });
 	const seen = stubHttp(t, "post", (_, done) => {
 		const events = [{ reasoning_content: "思考" }, { content: "po" }, { content: "ng" }].map(delta => "data: " + JSON.stringify({ choices: [{ delta }] }));
 		done(null, { status: 200, headers: { "Content-Type": "text/event-stream" } }, [...events, "data: [DONE]"].join("\n\n"));
 	});
 	const result = await testModel(cfg);
 	assert.equal(result.reply, "pong");
+	assert.match(result.pending, /待验证/);
 	assert.equal(seen.length, 1);
 	const body = JSON.parse(seen[0].body);
 	assert.deepEqual([body.stream, body.reasoning_effort, body.enable_thinking], [true, "high", undefined]);
@@ -112,7 +115,7 @@ test("buildRequest（OpenAI 格式）：地址、请求头、没有图片时用�
 
 test("buildRequest（OpenAI 格式）：有图片时用 content 数组；max tokens 的字段名因服务商而异", () => {
 	const grok = resolveConfig({ GrokKey: "k", MaxTokens: "300" });
-	const gpt = resolveConfig({ Provider: "openai", OpenAIKey: "k", MaxTokens: "300" });
+	const gpt = resolveConfig({ Provider: "openai", OpenAIKey: "k", OpenAIFormat: "openai", MaxTokens: "300" });
 	const deepseek = resolveConfig({ Provider: "deepseek", DeepSeekKey: "k", MaxTokens: "300" });
 	const messages = [{ role: "user", parts: [image, { type: "text", text: "这是什么" }] }];
 	const bodyOf = cfg => JSON.parse(buildRequest(cfg, "s", messages).body);

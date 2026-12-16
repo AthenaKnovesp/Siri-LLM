@@ -187,6 +187,10 @@ export function parseBody(raw) {
 	}
 	if (!value || typeof value !== "object" || Array.isArray(value)) return { ok: false, error: '额外请求体参数要写成 JSON 对象，例如 {"enable_thinking": false}。' };
 	if (Object.hasOwn(value, "model") && (typeof value.model !== "string" || !/^[^\s\u0000-\u001f\u007f]{1,200}$/.test(value.model))) return { ok: false, error: "额外请求体参数中的 model 要填有效的模型名称。" };
+	if (value.enable_thinking !== undefined && typeof value.enable_thinking !== "boolean") return { ok: false, error: "enable_thinking 必须是布尔值。" };
+	for (const field of ["reasoning", "output_config"]) {
+		if (field in value && (!value[field] || typeof value[field] !== "object" || Array.isArray(value[field]))) return { ok: false, error: field + " 必须是 JSON 对象。" };
+	}
 	const unsafe = Object.keys(value).find(key => UNSAFE_KEYS.includes(key));
 	return unsafe ? { ok: false, error: `额外请求体参数里不能用 ${unsafe}。` } : { ok: true, value };
 }
@@ -200,7 +204,7 @@ export const TOKEN_FIELDS = ["max_tokens", "max_completion_tokens"];
  * 读出一份自定义服务商的全部设置，缺的项用默认值；不合规矩的请求头和请求体参数当作没有（保存时已经校验过，这里只是兜底）。
  * @param {Record<string, string>} args 当前生效的参数
  * @param {string} id 编号
- * @returns {{id:string,exists:boolean,name:string,format:string,url:string,key:string,model:string,vision:string,userAgent:string,headers:Record<string,string>,body:Record<string,unknown>,tokensField:string}} 这一份的设置；exists 表示 CustomIds 里有没有它
+ * @returns {{id:string,exists:boolean,name:string,format:string,url:string,key:string,model:string,vision:string,userAgent:string,headers:Record<string,string>,body:Record<string,unknown>,bodyError?:string,tokensField:string}} 这一份的设置；exists 表示 CustomIds 里有没有它
  */
 export function readCustom(args, id) {
 	const text = field => String(args[customName(id, field)] ?? "").trim();
@@ -219,6 +223,7 @@ export function readCustom(args, id) {
 		userAgent: text("UserAgent"),
 		headers: headers.ok ? headers.value : {},
 		body: body.ok ? body.value : {},
+		...(!body.ok && { bodyError: body.error }),
 		tokensField: TOKEN_FIELDS.includes(text("TokensField")) ? text("TokensField") : "",
 	};
 }
@@ -227,19 +232,14 @@ export function readCustom(args, id) {
  * 把一份自定义服务商整理成 resolveConfig 要的那几项（地址、格式、模型……）。
  * @param {Record<string, string>} args 当前生效的参数
  * @param {string} id 编号
- * @param {string} [override] 本次任务单独指定的模型或部署名
  * @returns {{ok:true,provider:string,label:string,format:string,baseURL:string,apiVersion?:string,key:string,model:string,vision:boolean,site:string,maxTokensField?:string,userAgent?:string,headers?:object,body?:object,balance?:{url:string,path:string},thirdParty:true}|{ok:false,error:string,issue?:string,provider:string,label:string,model:string}} 成功时的配置，或失败的原因
  */
-export function resolveCustom(args, id, override) {
+export function resolveCustom(args, id) {
 	const profile = readCustom(args, id);
-	if (override) {
-		profile.model = override;
-		// 通用参数最后合并，不能覆盖用户给本次任务单独选的模型。
-		delete profile.body.model;
-	}
 	const provider = customProviderId(id);
 	const failed = (issue, error) => ({ ok: false, issue, error, provider, label: profile.exists ? profile.name : "自定义服务商", model: profile.model });
 	if (!profile.exists) return failed(undefined, "找不到这个自定义服务商，可能已经删掉了。请在设置面板的「模型」页重新选一家。");
+	if (profile.bodyError) return failed("请求参数有误", profile.bodyError);
 	const azure = profile.format === "azure";
 	const target = azure ? normalizeAzureURL(profile.url) : { baseURL: normalizeRelayURL(profile.url), apiVersion: undefined };
 	if (!target?.baseURL) return failed("地址有误", `${profile.name} 的地址没填，或不是以 http:// 或 https:// 开头。`);

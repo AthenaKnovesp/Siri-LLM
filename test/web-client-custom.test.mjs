@@ -326,7 +326,7 @@ test("供应商列表按显示名称 ASCII 升序，改名后重新排序，原�
 });
 
 test("同一家官方服务可保存多份配置，对话和写作按名称分配，测试时各用自己的模型、密钥和档位", async t => {
-	const panel = await openPanel({ args: GROK, seed: () => saveSettings({ set: { Speed: "fast" } }) });
+	const panel = await openPanel({ args: GROK });
 	const requests = stubProvider(t);
 	panel.go("模型");
 	panel.cardButton(CARD, "添加服务商").click();
@@ -334,12 +334,14 @@ test("同一家官方服务可保存多份配置，对话和写作按名称分�
 	await panel.settle();
 	assert.equal(panel.select(CARD, "供应商").value, "openai");
 	assert.equal(panel.input(CARD, "配置名称").value, "");
-	assert.deepEqual(panel.labels(CARD), BUILTIN_FIELDS);
-	panel.type(panel.input(CARD, "模型"), "gpt-daily");
+	assert.deepEqual(panel.labels(CARD), ["供应商", "密钥", "接口格式", "模型", "思考强度", "响应速度", "配置名称"]);
+	assert.equal(panel.select(CARD, "接口格式").value, "responses");
+	panel.choose(panel.select(CARD, "接口格式"), "openai");
+	panel.type(panel.input(CARD, "模型"), "gpt-6-luna");
 	panel.type(panel.input(CARD, "密钥"), "sk-daily-00000000001");
 	panel.choose(panel.select(CARD, "思考强度"), "low");
 	panel.choose(panel.select(CARD, "响应速度"), "fast");
-	assert.equal(panel.input(CARD, "配置名称").attrs.placeholder, "GPT · gpt-daily · Low · Fast");
+	assert.equal(panel.input(CARD, "配置名称").attrs.placeholder, "GPT · gpt-6-luna · Low · Fast");
 	panel.type(panel.input(CARD, "配置名称"), "GPT 日常");
 	await verifyConnection(panel);
 	finish(panel);
@@ -351,7 +353,7 @@ test("同一家官方服务可保存多份配置，对话和写作按名称分�
 	assert.equal(panel.hasRow(CARD, "地址"), false);
 	assert.equal(panel.select(CARD, "响应速度").value, "original", "新配置不会自动开启旧版全局 Fast");
 	panel.type(panel.input(CARD, "配置名称"), "GPT 写作");
-	panel.type(panel.input(CARD, "模型"), "gpt-writing");
+	panel.type(panel.input(CARD, "模型"), "gpt-6.1-terra");
 	panel.type(panel.input(CARD, "密钥"), "sk-writing-00000002");
 	panel.choose(panel.select(CARD, "思考强度"), "high");
 	panel.expand(TASKS);
@@ -376,7 +378,7 @@ test("同一家官方服务可保存多份配置，对话和写作按名称分�
 	assert.equal(field(CustomIds, "Builtin"), "openai");
 	assert.equal(field(CustomIds, "Template"), undefined);
 	assert.deepEqual([readSettings().OpenAIEffort, readSettings().OpenAISpeed, field(CustomIds, "Effort")], ["low", "fast", "high"]);
-	assert.equal(field(CustomIds, "Speed"), "original");
+	assert.equal(field(CustomIds, "Speed"), undefined);
 	assert.equal(requests.length, 2, "仅两次主动测试，保存不会自动调用模型");
 	panel.expand(TASKS);
 	assert.deepEqual(taskOptions(panel, "对话"), ["GPT 日常", "GPT 写作"]);
@@ -388,8 +390,8 @@ test("同一家官方服务可保存多份配置，对话和写作按名称分�
 		await verifyConnection(panel);
 		finish(panel);
 	}
-	const dailyRequest = ["https://api.openai.com/v1/chat/completions", "Bearer sk-daily-00000000001", "gpt-daily", "low", "fast", undefined];
-	const writingRequest = ["https://api.openai.com/v1/responses", "Bearer sk-writing-00000002", "gpt-writing", "high", undefined, false];
+	const dailyRequest = ["https://api.openai.com/v1/chat/completions", "Bearer sk-daily-00000000001", "gpt-6-luna", "low", "fast", undefined];
+	const writingRequest = ["https://api.openai.com/v1/responses", "Bearer sk-writing-00000002", "gpt-6.1-terra", "high", undefined, false];
 	assert.deepEqual(requests.map(({ url, headers, body }) => {
 		const { model, reasoning, reasoning_effort, service_tier, store } = JSON.parse(body);
 		return [url, headers.Authorization, model, reasoning?.effort ?? reasoning_effort, service_tier, store];
@@ -502,7 +504,7 @@ test("列表删除中转：单独确认、可撤销，保存后清除密钥和�
 	const panel = await openPanel({ args: {
 		...GROK, Provider: "relay", RelayName: "我的中转", RelayKey: "sk-delete-me", RelayURL: "https://example.org/v1",
 		RelayModel: "m", RelayFormat: "anthropic", RelayEffort: "low", RelaySpeed: "fast",
-		ComposeProvider: "relay", ComposeModel: "old", ImageProvider: "relay", ImageModel: "img", VisionProvider: "grok",
+		ComposeProvider: "relay", ImageProvider: "relay", ImageModel: "img", VisionProvider: "grok",
 	} });
 	panel.go("模型");
 	const remove = deleteButton(panel, "relay");
@@ -529,13 +531,13 @@ test("列表删除中转：单独确认、可撤销，保存后清除密钥和�
 	}
 	assert.deepEqual(configNames(panel), [GROK_NAME]);
 	const saved = readSettings();
-	for (const field of ["RelayName", "RelayKey", "RelayURL", "RelayModel", "RelayEffort", "RelaySpeed", "ComposeModel", "ImageModel"]) assert.equal(saved[field], "", field);
+	for (const field of ["RelayName", "RelayKey", "RelayURL", "RelayModel", "RelayEffort", "RelaySpeed", "ImageModel"]) assert.equal(saved[field], "", field);
 	assert.equal(saved.RelayFormat, "openai");
 	assert.equal(saved.GrokKey, undefined);
 });
 
 test("列表删除最后一份内置配置后显示空列表，重新添加时不再沿用旧密钥", async () => {
-	const panel = await openPanel({ args: { ...GROK, GrokModel: "old", GrokImageModel: "old-img", VisionModel: "old-vision" } });
+	const panel = await openPanel({ args: { ...GROK, GrokModel: "old", GrokImageModel: "old-img" } });
 	panel.go("模型");
 	deleteButton(panel, "grok").click();
 	panel.answer("删除");
@@ -546,7 +548,7 @@ test("列表删除最后一份内置配置后显示空列表，重新添加时�
 	assert.equal(panel.value(TASKS, "对话"), "请选择");
 	assert.equal(readSettings().GrokKey, "");
 	assert.equal(readSettings().GrokImageModel, "");
-	assert.equal(readSettings().VisionModel, "");
+	assert.equal(readSettings().VisionModel, undefined);
 	panel.cardButton(CARD, "添加服务商").click();
 	panel.button("Grok").click();
 	assert.equal(panel.input(CARD, "密钥").attrs.placeholder, "必填");
@@ -921,7 +923,7 @@ test("切换绘图供应商时，指定绘图模型只影响当前配置，其�
 	assert.equal(readSettings().ImageModel, undefined);
 });
 
-test("从旧版 ImageModel 切换绘图任务，将旧模型留在原供应商，新供应商使用自己的默认模型", async t => {
+test("切换绘图任务清除模块指定型号，不迁移到原配置", async t => {
 	const panel = await openPanel({
 		args: { ...GROK, ImageProvider: "custom:legacy", ImageModel: "image-legacy" },
 		seed: () => saveSettings({ set: {
@@ -943,11 +945,11 @@ test("从旧版 ImageModel 切换绘图任务，将旧模型留在原供应商�
 	assert.equal(JSON.parse(requests.at(-1).body).model, PROVIDERS.grok.image.model);
 	panel.button("保存").click();
 	await panel.settle();
-	assert.equal(field("legacy", "ImageModel"), "image-legacy");
+	assert.equal(field("legacy", "ImageModel"), undefined);
 	assert.equal(readSettings().ImageModel, "", "保存后旧的模块参数也不再覆盖其他配置");
 	assign(panel, "绘图", "custom:legacy");
 	await draw(panel);
-	assert.equal(JSON.parse(requests.at(-1).body).model, "image-legacy");
+	assert.equal(JSON.parse(requests.at(-1).body).model, PROVIDERS.openai.image.model);
 });
 
 test("选择模型（自定义服务商）：嵌入和语音默认直接显示，可搜索并选用", async t => {

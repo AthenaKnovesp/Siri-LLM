@@ -11,9 +11,9 @@ export function normalizeSpeed(value) {
 }
 
 // 中转有时会给模型名加上厂商前缀。只有判断协议限制时才取末段。
-export const modelFamily = cfg => cfg.model.split("/").pop().toLowerCase();
+const modelFamily = cfg => cfg.model.split("/").pop().toLowerCase();
 
-/** 识别参数格式不等于认定模型支持某个档位。任务覆盖模型时以实际请求为准。 */
+/** 识别参数格式不等于认定模型支持某个档位。 */
 export function modelProfile(cfg, manual) {
 	if (cfg.format === "anthropic") return "claude";
 	if (cfg.format !== "openai") return "openai";
@@ -25,15 +25,6 @@ export function modelProfile(cfg, manual) {
 	if (name.startsWith("grok")) return "grok";
 	if (name.startsWith("gemini")) return "gemini";
 	return "openai";
-}
-
-export function taskModes(args, task, prefix) {
-	const pick = (local, global, allowed) => {
-		// 旧配置没有服务商档位，继续按任务和全局设置分别取值。
-		const value = args[prefix + local] || args[task + local] || args[global];
-		return allowed.includes(value) ? value : undefined; // original 不继承，也不覆盖已有 JSON
-	};
-	return { effort: pick("Effort", "ReasoningEffort", EFFORTS), speed: pick("Speed", "Speed", SPEEDS) };
 }
 
 /** 只合并所选字段，保留 reasoning.summary、output_config.format 等独立设置。 */
@@ -72,7 +63,7 @@ export function applyModes(cfg, body) {
 	if (speed) {
 		if (format === "anthropic") body.speed = speed;
 		else if (cfg.authType === "chatgpt" && speed === "fast") body.service_tier = "priority";
-		else body.service_tier = speed === "standard" ? "default" : speed;
+		else body.service_tier = cfg.wireSpeed ?? (speed === "standard" ? "default" : speed);
 	}
 	return body;
 }
@@ -80,9 +71,19 @@ export function applyModes(cfg, body) {
 /** 只记录可识别的枚举，不能把自定义参数原文或密钥带进诊断。 */
 export function describeMode(cfg, body) {
 	const claude = cfg.format === "anthropic";
-	const disabled = (claude || cfg.profile === "deepseek") && body.thinking?.type === "disabled";
-	const effort = disabled ? "none" : claude ? body.output_config?.effort : cfg.format === "responses" ? body.reasoning?.effort : body.reasoning_effort;
-	const speed = normalizeSpeed(claude ? body.speed : body.service_tier);
+	const disabled = body.thinking?.type === "disabled";
+	const selected = claude ? body.output_config?.effort : cfg.format === "responses" ? body.reasoning?.effort : body.reasoning_effort;
+	const effort = disabled ? "none" : selected;
+	const tier = claude ? body.speed : body.service_tier;
+	const speed = claude && !SPEEDS.includes(tier) ? undefined : normalizeSpeed(tier);
+	// 错误协议或互相矛盾的额外字段不能绕过档位检查，也不能靠另一个字段的回执解锁。
+	const invalid = (effort !== undefined && !EFFORTS.includes(effort)) || (tier !== undefined && !speed) ||
+		(disabled && selected !== undefined && selected !== "none") ||
+		(effort && typeof body.enable_thinking === "boolean" && body.enable_thinking !== (effort !== "none")) ||
+		((claude || cfg.format === "responses") && body.reasoning_effort !== undefined) ||
+		(cfg.format !== "responses" && body.reasoning?.effort !== undefined) ||
+		(!claude && body.output_config?.effort !== undefined) ||
+		(claude ? body.service_tier : body.speed) !== undefined;
 	return {
 		format: cfg.format,
 		tools: Array.isArray(body.tools) && body.tools.length > 0,
@@ -90,20 +91,20 @@ export function describeMode(cfg, body) {
 		...(cfg.speed && { selectedSpeed: cfg.speed }),
 		...(EFFORTS.includes(effort) && { effort }),
 		...(speed && { speed }),
+		...(cfg.thirdParty && !claude && ["priority", "standard"].includes(body.service_tier) && { wireSpeed: body.service_tier }),
+		...(invalid && { invalid: true }),
 	};
 }
 
-/** 仅拦截新增设置中明确不兼容的组合。老配置和手写 JSON 沿用原行为。 */
-export function modeRestriction(cfg, mode) {
-	const { selectedEffort: effort, selectedSpeed: speed, tools } = mode;
-	if (effort) {
-		const model = modelFamily(cfg);
-		if (cfg.format === "anthropic" && effort === "minimal") return "Claude Messages 不支持 Minimal 思考强度。";
-		if (cfg.profile === "deepseek" && tools && effort !== "none") return "DeepSeek 带绘图工具时需关闭思考，或先关闭绘图。";
-		if (cfg.profile === "openai" && cfg.format === "openai" && tools && /^gpt-6(?:[.-]|$)/.test(model) && (effort !== "none" || model !== "gpt-6-luna")) {
-			return "此 GPT 模型的思考设置与绘图工具冲突，请改用 Responses 接口或关闭绘图。";
-		}
+export function modeRestriction(cfg, { effort, speed, tools, invalid }) {
+	if (invalid) return "额外请求参数的思考强度或速度无效，请检查配置。";
+	if (cfg.format === "anthropic" && effort === "minimal") return "Claude Messages 不支持 Minimal 思考强度。";
+	if (cfg.profile === "deepseek" && tools && effort !== "none") return "DeepSeek 带绘图工具时需关闭思考，或先关闭绘图。";
+	if ((cfg.builtin || cfg.provider) === "openai" && cfg.format === "openai" && tools &&
+		/^gpt-6(?:-(?:luna|sol|astra)|\.1-(?:terra|sol)|\.2-(?:sol|astra)|\.3-astra)$/.test(cfg.model) &&
+		(effort !== "none" || !["gpt-6-luna", "gpt-6-sol"].includes(cfg.model))) {
+		return "此 GPT 模型的思考设置与绘图工具冲突，请改用 Responses 接口或关闭绘图。";
 	}
-	if (speed === "ultrafast" && cfg.format === "anthropic") return "Claude Messages 不支持 Ultrafast。";
-	return "";
+	if (speed === "ultrafast" && cfg.format !== "responses") return "此接口不支持 Ultrafast。";
+	if (cfg.authType === "chatgpt" && speed && speed !== "fast") return "ChatGPT 账号仅支持默认速度或 Fast。";
 }

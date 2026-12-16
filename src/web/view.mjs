@@ -10,9 +10,9 @@ import { origin } from "../config/urls.mjs";
 import { time } from "../core/deps.mjs";
 import { describeFeatures } from "../features/features.mjs";
 import { configId } from "../llm/index.mjs";
-import { modeView } from "../models/mode-view.mjs";
+import { checkModes, modeContext, modeView, wireConfig } from "../models/mode-view.mjs";
+import { EFFORTS, SPEEDS, TASKS, modeRestriction } from "../models/modes.mjs";
 import { IMAGE_ONLY_PATTERN } from "../models/image-only.mjs";
-import { EFFORTS, SPEEDS, TASKS } from "../models/modes.mjs";
 import { describeEntry } from "../panel/panel.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../config/providers.mjs";
 import { settingsSnapshot } from "../config/settings.mjs";
@@ -79,46 +79,59 @@ function performanceByModel(records) {
 	});
 }
 
-function taskConfigs(args, chat = resolveConfig(args)) {
-	return { chat, compose: resolveConfig(args, "compose"), vision: resolveConfig(args, "vision") };
+export function taskPreviews(args, chat = resolveConfig(args), cache = {}) {
+	const configs = new Map([[chat.provider, chat]]);
+	const plainModes = new Map();
+	const modes = {};
+	for (const [task, prefix] of Object.entries(TASKS)) {
+		const id = resolveProviderName(task !== "chat" && args[prefix + "Provider"] || args.Provider || DEFAULT_PROVIDER);
+		const cfg = configs.get(id) ?? resolveConfig(args, task, { cache });
+		configs.set(id, cfg);
+		const target = modeTarget(args, task);
+		const tools = target === "chat" && cfg.image?.ok;
+		const info = !tools && plainModes.get(id) || modeView(cfg, target, undefined, cache);
+		if (!tools) plainModes.set(id, info);
+		modes[task] = task === "vision" && cfg.ok && !cfg.vision ? { ...info, warning: "当前模型不支持识图" } : info;
+	}
+	return modes;
 }
 
-export function taskPreviews(args, configs = taskConfigs(args), cache = {}) {
-	return Object.fromEntries(Object.entries(configs).map(([target, cfg]) => {
-		const info = modeView(cfg, modeTarget(args, target), undefined, cache);
-		if (target === "vision" && cfg.ok && !cfg.vision) info.warning = "当前模型不支持识图";
-		return [target, info];
-	}));
-}
-
-function matchesConnection(cfg, saved) {
-	return cfg.ok && saved.id === configId(cfg, { connectionOnly: !saved.legacy });
-}
-
-/** 只把仍然匹配的配置编号发给面板，指纹留在本机。 */
-export function testedProviders(args, state) {
+/** 一次扫描计算普通和带工具的分配资格，指纹留在本机。 */
+export function connectionStatus(args, state, cache = {}) {
 	const connections = passedConnections(state);
 	const draws = readImageTests(state);
-	return providerIds(args).filter(id => {
+	const testedProviders = [], toolProviders = [];
+	for (const id of providerIds(args)) {
 		const saved = connections.find(entry => entry.provider === id);
-		if (!saved && !draws.some(entry => entry.provider === id)) return false;
-		const cfg = providerConfig(args, id);
-		if (cfg.imageOnly !== "provider") return saved && matchesConnection(cfg, saved);
-		const image = resolveImageConfig({ ...args, ImageProvider: id });
-		if (!image.ok) return false;
-		const fingerprint = imageConnectionId(image, args.Policy);
-		const result = draws.find(entry => entry.id === fingerprint);
-		// 旧版的专用绘图测试保存在 connections 中。
-		return result?.ok !== false && (result?.provider === id || saved?.id === fingerprint);
-	});
+		if (!saved && !draws.some(entry => entry.provider === id)) continue;
+		const cfg = providerConfig(args, id, cache);
+		if (cfg.imageOnly === "provider") {
+			const image = resolveImageConfig({ ...args, ImageProvider: id });
+			if (!image.ok) continue;
+			const fingerprint = imageConnectionId(image, args.Policy);
+			if (draws.some(entry => entry.id === fingerprint && entry.ok && entry.provider === id)) testedProviders.push(id);
+			continue;
+		}
+		if (!saved || !cfg.ok) continue;
+		const context = cfg.effort || cfg.speed || cfg.body ? modeContext(cfg, cache) : null;
+		if (saved.id !== configId(context ? wireConfig(cfg, context) : cfg, { connectionOnly: true })) continue;
+		if (context) {
+			const check = checkModes(cfg, false, context);
+			if (check.conflict || check.pending) continue;
+		}
+		testedProviders.push(id);
+		const check = context ? checkModes(cfg, true, context) : { conflict: modeRestriction(cfg, { tools: true }) };
+		if (!check.conflict && !check.pending) toolProviders.push(id);
+	}
+	return { testedProviders, toolProviders };
 }
 
 /**
  * 面板需要的全部信息：当前生效的设置（密钥只标记是否填写）、服务商清单、内置提示词、运行状态。
  * @returns {object} 一份 JSON
  */
-export function buildView({ saved, args } = settingsSnapshot(), cache) {
-	const cfg = resolveConfig(args);
+export function buildView({ saved, args } = settingsSnapshot(), cache = {}) {
+	const cfg = resolveConfig(args, "chat", { cache });
 	const features = describeFeatures(args);
 	const state = readState();
 	const values = {};
@@ -150,7 +163,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache) {
 	}
 
 	for (const name of ["ComposeProvider", "VisionProvider"]) values[name] = resolveProviderName(args[name]) ?? args[name] ?? "";
-	for (const name of ["ComposeModel", "VisionModel", "RelayProfile", "ReasoningEffort", "Speed"]) values[name] = args[name] ?? "";
+	values.RelayProfile = args.RelayProfile ?? "";
 	if (isQX) {
 		// API 默认型号只作占位，账号目录里选中同名型号也必须保存到草稿。
 		describeValue("OpenAIModel");
@@ -158,13 +171,9 @@ export function buildView({ saved, args } = settingsSnapshot(), cache) {
 		describeValue("OpenAIAccountId");
 		describeValue("OpenAIAccountSpeed");
 	}
-	values.OpenAIFormat = args.OpenAIFormat || "openai";
-	for (const task of Object.values(TASKS)) {
-		for (const suffix of ["Effort", "Speed"]) values[task + suffix] = args[task + suffix] ?? "";
-	}
+	values.OpenAIFormat = args.OpenAIFormat || "responses";
 	const balanceInfo = cfg.ok && supportsBalance(cfg) ? cachedBalanceInfo(cfg, state) : null;
 	const balance = balanceInfo?.text;
-	const configs = taskConfigs(args, cfg);
 	const records = Array.isArray(state.history) ? state.history : [];
 	const finished = records.filter(entry => entry.ok === true && typeof entry.ms === "number");
 	const total = (state.ok ?? 0) + (state.fail ?? 0);
@@ -179,20 +188,20 @@ export function buildView({ saved, args } = settingsSnapshot(), cache) {
 	return {
 		ok: true,
 		version: VERSION,
-		...(isQX && { accounts: accountList() }),
+		...(isQX && { accounts: accountList(cache) }),
 		values,
 		secrets,
 		saved: Object.keys(saved),
 		fromArgs: ["Provider", ...SECRET_NAMES].filter(name => args[name] && !Object.hasOwn(saved, name)),
 		providers: describeProviders(),
 		imageOnlyPattern: IMAGE_ONLY_PATTERN.source,
-		testedProviders: testedProviders(args, state),
+		...connectionStatus(args, state, cache),
 		builtin: { plain: defaultSystemPrompt(false), draw: defaultSystemPrompt(true), compose: DEFAULT_COMPOSE_PROMPT, vision: DEFAULT_VISION_PROMPT },
 		limits: { timeout: TIMEOUT, custom: MAX_CUSTOM },
 		defaults: { userAgent: USER_AGENT, accountText: ARGUMENT_DEFAULTS.AccountText },
 		formats: FORMATS,
 		modeOptions: { effort: EFFORTS, speed: SPEEDS },
-		modes: taskPreviews(args, configs, cache),
+		modes: taskPreviews(args, cfg, cache),
 		customFields: CUSTOM_FIELDS,
 		templates: TEMPLATES,
 		features,
@@ -201,14 +210,10 @@ export function buildView({ saved, args } = settingsSnapshot(), cache) {
 		history: records.map(describeEntry),
 		config: summarize(cfg, resolveImageConfig(args)),
 		status: {
-			// 旧面板会调用 testedTasks.includes 并回显最近测试。历史结果只用于供应商列表。
-			testedTasks: [],
-			test: "",
-			testOk: null,
 			balance: balance ?? null,
 			balanceSupported: Boolean(balanceInfo),
 			...(balanceInfo && { balanceInfo: balanceDetails(balanceInfo) }),
-			accountName: describeAccount(cfg, balance, { args, state }),
+			accountName: describeAccount(cfg, balance, { args, state, cache }),
 			lastAccount: describeLastAccount(state.lastAccount),
 		},
 	};

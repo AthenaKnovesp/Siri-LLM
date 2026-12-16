@@ -26,7 +26,7 @@ test("面板加载、保存时同源任务只读一次目录、索引、实测�
 	};
 	check(buildView());
 	read.mock.resetCalls();
-	check(await handleApi("save", JSON.stringify({ set: { ReasoningEffort: "low" } })));
+	check(await handleApi("save", JSON.stringify({ set: { DeepSeekEffort: "low" } })));
 });
 
 test("一次任务预览共用目录和实测记录，按账号、模型和工具状态隔离，下次重新读取", async t => {
@@ -95,7 +95,7 @@ test("模型目录只保留有效名称和明确声明的档位，兼容 DeepSee
 	const data = await getCatalog(cfg);
 	assert.deepEqual(data.ids, ["a", "b", "c", "d", "e", "f", "g", "unverified"]);
 	assert.deepEqual(data.capabilities, {
-		a: { effort: ["none", "low", "max"] },
+		a: { effort: ["low", "max"] },
 		b: { effort: ["none", "low"] },
 		c: { thinking: true },
 		d: { thinking: false, effort: [] },
@@ -284,9 +284,9 @@ test("实测记录写入抛错时仍返回回答和降档回执，拒绝参数�
 		done(null, { status: count === 1 ? 200 : 400 }, JSON.stringify(count === 1 ? success : failure));
 	});
 	const metrics = {};
-	assert.equal((await callModel(cfg, [], { metrics })).text, "pong");
+	assert.equal((await callModel(cfg, [], { metrics, trial: true })).text, "pong");
 	assert.equal(metrics.mode.reportedSpeed, "standard");
-	await assert.rejects(callModel(cfg, []), /unsupported service_tier/);
+	await assert.rejects(callModel(cfg, [], { trial: true }), /unsupported service_tier/);
 	assert.equal(requests.length, 2);
 	assert.deepEqual(readVerifications(cfg), []);
 });
@@ -304,4 +304,19 @@ test("模型目录容量受限时先淘汰最早使用的来源，实测结果�
 	assert.equal(readVerifications(account(100)).length, 1);
 	clearModelCache();
 	assert.equal(surge.store.size, 0);
+});
+
+test("连续正式请求的相同回执不重复落盘，上游改档时保留新回执", async t => {
+	surge.reset();
+	const cfg = resolveConfig({ Provider: "openai", OpenAIKey: "test-key", OpenAISpeed: "fast" });
+	const writes = t.mock.method(globalThis.$persistentStore, "write");
+	stubHttp(t, "post", (_, done, count) => done(null, { status: 200 }, JSON.stringify({
+		output: [{ type: "message", content: [{ type: "output_text", text: "pong" }] }],
+		service_tier: count === 3 ? "default" : "fast",
+	})));
+	for (const expected of [1, 1, 2]) {
+		assert.equal((await callModel(cfg, [])).text, "pong");
+		assert.equal(writes.mock.calls.filter(call => call.arguments[1] === "SiriLLMModelChecks").length, expected);
+	}
+	assert.equal(readVerifications(cfg)[0].reportedSpeed, "standard");
 });
