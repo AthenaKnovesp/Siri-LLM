@@ -1,0 +1,130 @@
+<p align="center">
+  <img src="docs/icon.png" width="112" alt="Siri-LLM logo">
+</p>
+
+<h1 align="center">Siri-LLM · Use your own models with Siri</h1>
+
+<p align="center">
+  <a href="README.md" lang="zh-CN">简体中文</a> · <strong>English</strong>
+</p>
+
+<p align="center">
+  <a href="#installation">Installation</a> · <a href="#improvements-in-this-repository">Improvements</a> · <a href="docs/USAGE.md">User guide (中文)</a> · <a href="docs/DEVELOPMENT.md">Development and self-hosting (中文)</a>
+</p>
+
+Siri-LLM uses the Qianwen (千问) extension on iOS to route Siri questions, Compose in Writing Tools, and Visual Intelligence in the camera to models you choose. You can ask follow-up questions or have Siri generate images.
+
+The scripts run in a proxy app on your device. You don’t need to host a separate server. Supported providers include Grok, Claude, GPT, Gemini, DeepSeek, and [custom providers](docs/USAGE.md#自定义服务商). You’ll need API credentials for your provider, which may charge for requests.
+
+> **Upgrading from source**
+> The credential protection changes are not yet included in `dist/`. Update all five scripts together, re-enter any API keys you saved in the panel, and test your connections again. Keys, extra request headers, and request bodies saved by the old panel won’t migrate automatically. If you use module arguments, check that each key matches its endpoint. See [Configuration and security](docs/USAGE.md#配置来源与安全).
+
+## Installation
+
+Enable MITM in your proxy app, install and trust its certificate, and make sure Siri traffic passes through the app. Copy the subscription URL for your app, add it in the location shown below, and enable it.
+
+| App | Where to add it | Subscription URL |
+| --- | --- | --- |
+| Quantumult X | Rewrite → References (重写 → 引用) | [Siri.LLM.quanx.conf](https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/Siri.LLM.quanx.conf) |
+| Surge | Modules (模块) | [Siri.LLM.sgmodule](https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/Siri.LLM.sgmodule) |
+| Loon | Plugins (插件) | [Siri.LLM.lpx](https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/Siri.LLM.lpx) |
+| Stash | Overrides (覆写) | [Siri.LLM.stoverride](https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/Siri.LLM.stoverride) |
+
+Quantumult X uses a **remote rewrite**. Set your models and keys in the web panel. Override arguments require Stash 5.0 or later.
+
+### First-time setup
+
+The panel and detailed guides are in Chinese. The steps below include the labels you’ll see on screen.
+
+1. In **iOS Settings → 千问 → 反馈与申诉** (Feedback and Appeals), open the panel. Under **概览 → 任务模型** (Overview → Task models), enable the features you want Siri-LLM to handle.
+2. Go to **模型 → 模型供应商** (Models → Providers). Tap **添加服务商** (Add provider) or edit an existing profile. Enter your API key and choose a model. If you use a relay, enter its URL. You can adjust reasoning effort and response speed, or leave the profile name blank to generate one automatically. Tap **测试连接** (Test connection). Once it passes, tap **完成** (Done) in the upper right.
+3. Under **任务分配** (Task assignments), select that profile for **对话** (Chat) and tap **保存** (Save). Writing and vision use the chat profile by default.
+4. Try asking Siri “问千问，为什么天空是蓝色的？” (“Ask Qianwen why the sky is blue.”) Open **概览 → 最近请求** (Overview → Recent requests) to check which model answered and how long it took.
+
+## Improvements in this repository
+
+This repository started from a [backup of version 1.6.2 by baby (Yu9191)](https://github.com/githubdulong/Script/tree/e4f002ae48fc294ad190370ae8eb2d819dad1d7e/BabyBackup/siri-llm). The original already supported Surge, Loon, Quantumult X, Stash, multi-turn conversations, image generation, writing, vision, and custom providers. The sections below describe changes made in this repository.
+
+### Settings panel and account display
+
+- Solid backgrounds and opaque cards replace WebGL glass effects and animated backgrounds. The panel supports light, dark, and high-contrast modes.
+- In **Overview → Task models**, you can toggle chat, writing, vision, and the account name shown in iOS Settings. Switching a feature off immediately disables its controls and tests while keeping its configuration. Routing changes take effect when you save.
+- With chat disabled, the image generation row in Overview shows that it follows chat. The Task assignments section hides the selectors and test buttons for both features. Re-enabling chat restores both profiles, and you can still choose separate models.
+- The [account name template](docs/USAGE.md#账号名与余额) supports `{status}`, `{latency}`, and `{count}` for request status, the duration of the last successful request, and the total request count.
+- Edits you make while a save is in progress stay in your draft. Late test results can’t overwrite newer settings.
+
+### Model selection and capability tests
+
+You can save several named profiles for the same provider. Each profile has its own model, key, [reasoning effort, and response speed](docs/USAGE.md#思考与速度). For example, a daily GPT profile might use Low and Fast, while a writing profile uses High and the default speed. **Fast and Ultrafast may cost extra.** Upgrading won’t enable them automatically.
+
+Only profiles that pass the connection test appear in Task assignments. You can assign separate profiles to chat, image generation, writing, and vision. New profiles use provider or template defaults. The panel has no editor for extra request headers or request bodies. Image generation is off by default. Before enabling it, check that your provider supports the [default image model](docs/USAGE.md#画图).
+
+Search the model list or switch between **全部** (All) and **每系最新** (Latest in each family). Icons show the provider’s advertised support for vision, reasoning, tools, faster responses, and image generation. The panel caches the list and available settings locally. Tap **刷新模型** (Refresh models) to update both. Each account, endpoint, and API type has a separate cache.
+
+**Test connection** checks whether the selected profile returns a visible answer. Empty replies and replies containing only reasoning fail. Renaming a profile preserves its test result. Changing the key, endpoint, model, reasoning effort, or speed requires a new test.
+
+In Task assignments, tap **测试** (Test) beside a task to check it individually. The chat test checks image tool calls and conversation history in sequence without generating an image. When chat is off, both **Overview → Test connection** and **一键测试** (Run all tests) skip chat and image generation. **When chat is on and an image model is assigned, testing image generation individually or as part of a batch generates a real image and may incur extra charges.**
+
+| Test | Model | Passing result |
+| --- | --- | --- |
+| Image tool call | Chat | Returns a tool call with a valid image prompt |
+| Conversation history | Chat | Recalls a specific number from a sample conversation |
+| Writing format | Writing | Returns the main text and three revision suggestions |
+| Image recognition | Vision | Identifies the color of a built-in test swatch |
+| Image generation, when enabled | Image generation | Creates a test image you can preview with the eye icon |
+
+Tests use built-in samples and don’t read your personal conversations or photos. Your provider may charge for each test.
+
+### Conversation isolation and privacy
+
+- Follow-up requests check the session ID, provider, actual endpoint, and account credentials. Changing providers, endpoints, or keys stops Siri-LLM from attaching earlier text and photos. You can usually continue a conversation after switching models on the same account and endpoint.
+- **设置 → 维护 → 对话记录** (Settings → Maintenance → Conversation history) deletes locally stored follow-up text and photos for all providers. Settings, request statistics, and generated images are kept.
+- DEBUG logs record question length in place of the text. Account logs omit the display name. The scripts redact recognized keys, authentication details, and URLs in provider errors and block replies that echo configured credentials. Check logs, screenshots, and traffic captures for sensitive information before sharing them.
+
+### Request statistics and balances
+
+- **概览 → 统计数据** (Overview → Statistics) shows the success rate, request count, balance, and average duration of recent successful requests. The Recent requests section lists the model, time spent at each stage, and number of calls for each request.
+- Compare your selected settings with the parameters sent and the provider’s reported values in connection test details, task test details, or Recent requests. If the provider uses a lower tier, the panel keeps the answer and flags the difference. Missing confirmation is marked as unconfirmed.
+- DeepSeek and [custom providers](docs/USAGE.md#自定义服务商) with balance queries enabled can show the balance, last update time, and cache status. A failed refresh marks the previous reading as stale. The account script skips balance queries when the account name template omits `{balance}`.
+
+### Relay compatibility and performance
+
+- Some relays always return server-sent events (SSE). The parser combines tool call fragments from OpenAI Chat Completions, OpenAI Responses, and Claude so image requests survive streaming. Malformed arguments produce an error.
+- Errors distinguish concurrency limits, insufficient credit, refusals, and truncated replies. The script retries without tools only when the provider explicitly reports that tools are unsupported. The retry limit is unchanged.
+- Follow-up photos and text are stored separately, so text conversations don’t repeatedly load and save large photos from other sessions. The SSE parser reads one line at a time to reduce temporary arrays.
+
+These measurements compare the [earlier version](https://github.com/AthenaKnovesp/Siri-LLM/commit/10d542e) with the [storage and parsing update](https://github.com/AthenaKnovesp/Siri-LLM/commit/5f75c31). They come from a simulated Node.js environment on Windows. They exclude network and model generation time and can’t predict response times on a phone.
+
+| Local benchmark (median time) | Before | After |
+| --- | ---: | ---: |
+| Read and write text while another session contains a large photo | 7.414 ms | 0.008 ms |
+| Read and write a conversation with a large photo | 4.395 ms | 3.214 ms |
+| Parse 10,000 SSE text events | 4.927 ms | 3.303 ms |
+
+### Subscriptions and testing
+
+- Subscriptions for all four apps load scripts from `main/dist/` in this repository. The icon URL is derived from the script hosting URL. Set `SCRIPT_BASE` to use a different repository.
+- [Repeatable benchmarks](docs/DEVELOPMENT.md#本地对照结果) and regression tests cover conversation isolation, credential echoes, fragmented tool calls, and asynchronous panel operations.
+- Quantumult X simulations cover task routing, follow-ups with photos, history cleanup, balance refreshes, and splitting large images into chunks. See the [device testing checklist](docs/QX-CHECKLIST.md).
+
+## Usage notes and limitations
+
+- **Your selected provider receives questions, relevant context, and images** for enabled features. Qianwen continues to handle requests for disabled features. Enter credentials in the key field in the panel or proxy app. Keep them out of URLs and the repository.
+- The proxy app stores your keys. The scripts add no separate encryption, and the panel shows only whether a key is set. If you change a relay’s scheme, host, or port in the panel, you must re-enter the credentials. **HTTP sends keys and conversations in plain text.** Use HTTPS whenever possible.
+- **Siri displays the answer only after receiving the complete response**, even when the relay streams SSE events.
+- If chat and image generation share a relay, use a base URL ending in `/v1` so the script can construct the image endpoint correctly.
+- Quantumult X and Stash have passed simulated tests. **Device verification is still pending.** See the [Quantumult X device checklist](docs/QX-CHECKLIST.md) and [known limitations](docs/USAGE.md#已知限制).
+
+## Development and releases
+
+Run `npm ci` to install dependencies, `npm test` to run the automated tests, `node dev/size.mjs` to inspect script sizes, and `node dev/benchmark.mjs` to run offline benchmarks.
+
+Subscriptions download scripts from `main/dist/`. To release an update, run `npm run build` and commit the four `Siri.LLM.*` configurations together with the five scripts in `dist/`. To host them in your own repository, set `SCRIPT_BASE` as described in the [self-hosting guide](docs/DEVELOPMENT.md#自己托管脚本).
+
+## Credits and license
+
+Thanks to the original author **baby (Yu9191)** and to [githubdulong](https://github.com/githubdulong/Script) for preserving the source. [Rabbit-Spec](https://github.com/Rabbit-Spec) fixed follow-up conversations, native Gemini image generation, and retries after dropped connections in the original project and tested those changes on devices.
+
+The project retains the original copyright notice and [MIT license](LICENSE). The scripts include [@nsnanocat/util](https://github.com/NSNanoCat/util). See [NOTICE](NOTICE) and the [full Apache-2.0 license](licenses/NSNanoCat-util.txt) for attribution and licensing details.
+
+This project is for educational purposes and is independent of Qianwen and its affiliates. Follow applicable laws and the terms of the services you use.

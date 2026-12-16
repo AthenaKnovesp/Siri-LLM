@@ -5,6 +5,10 @@
 <h1 align="center">Siri-LLM · Siri 大模型</h1>
 
 <p align="center">
+  <strong>简体中文</strong> · <a href="README.en.md" lang="en">English</a>
+</p>
+
+<p align="center">
   <a href="#安装">订阅安装</a> · <a href="#本仓库的累计优化">累计优化</a> · <a href="docs/USAGE.md">使用说明</a> · <a href="docs/DEVELOPMENT.md">开发与自托管</a>
 </p>
 
