@@ -208,9 +208,6 @@ overflow:auto;overscroll-behavior:contain;padding:6px;border:1px solid var(--lin
 .pill.bad,.badge.bad{border-color:transparent;background:var(--bad-bg);color:var(--bad)}
 .badge.accent{border-color:transparent;background:var(--soft);color:var(--link)}
 .chip{display:grid;flex:none;place-items:center;width:38px;height:38px;border-radius:13px;background:var(--soft);color:var(--link)}
-.chip.muted{background:var(--thin);color:var(--faint)}
-.chip.good{background:var(--good-bg);color:var(--good)}
-.chip.bad{background:var(--bad-bg);color:var(--bad)}
 
 .hero .row{gap:10px;overflow-wrap:anywhere}
 .hero .row>.label{flex-basis:2.5em}
@@ -242,7 +239,10 @@ overflow:auto;overscroll-behavior:contain;padding:6px;border:1px solid var(--lin
 .meter .fill.warn{fill:var(--warn-fill)}
 .meter .fill.bad{fill:var(--bad-fill)}
 
-.row.log{align-items:flex-start}
+.row.log{padding-block:8px}
+.log-title{font-size:14px;overflow-wrap:anywhere}
+.log details:not([open]) .log-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.log .ic{color:var(--faint)}
 .l1{font-size:14px;font-weight:600}
 .l2{margin-top:1px;font-size:12.5px;color:var(--muted);overflow-wrap:anywhere}
 .err{margin-top:4px;font-size:12.5px;color:var(--bad);overflow-wrap:anywhere}
@@ -265,9 +265,9 @@ overflow:auto;overscroll-behavior:contain;padding:6px;border:1px solid var(--lin
 
 .result .meta{display:block;font-size:13px;font-weight:600}
 .result summary{display:flex;align-items:center;gap:4px;min-height:44px;margin-block:-6px;color:var(--link);font-size:13px;cursor:pointer}
-.check-feedback summary::-webkit-details-marker,.result summary::-webkit-details-marker{display:none}
+summary::-webkit-details-marker{display:none}
 .result summary .meta{margin-right:auto}
-.check-feedback details[open] .ic,.result details[open] .ic{transform:rotate(90deg)}
+details[open]>summary .ic{transform:rotate(90deg)}
 .result.good .meta{color:var(--good)}
 .result .reply{margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
 .result.bad .meta,.result.bad .reply{color:var(--bad)}

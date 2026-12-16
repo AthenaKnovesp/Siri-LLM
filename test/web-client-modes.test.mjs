@@ -315,8 +315,13 @@ test("连接测试和最近请求分别展示指定、发送和回报档位，�
 		recordRequest({ ok: true, feature: "chat", model: "alias", ms: 500, metrics: { calls: 1, mode } });
 	} });
 	assert.doesNotMatch(panel.section("统计数据").textContent, /思考 Low|速度 Fast/);
-	assert.match(panel.log()[0].detail, /Responses.*思考 Token 0/);
-	assert.match(panel.log()[0].detail, /上游降档/);
+	const log = panel.section("最近请求").querySelector(".log").querySelector("details");
+	assert.equal(log.getAttribute("open"), null);
+	const summary = log.querySelector("summary").textContent;
+	assert.match(summary, /Siri 对话 · alias.*0\.5 秒.*成功/);
+	assert.doesNotMatch(summary, /调用|Responses|Token|面板|上游/);
+	assert.match(log.querySelector(".check-body").textContent, /Responses.*思考 Token 0/);
+	assert.match(log.querySelector(".check-body").textContent, /上游降档/);
 	const requests = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, JSON.stringify({
 		choices: [{ message: { content: "pong" } }], service_tier: "priority",
 	})));

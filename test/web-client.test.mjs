@@ -199,11 +199,13 @@ test("概览：「统计数据」显示成功率（带进度条和颜色）、�
 		],
 	);
 	assert.match(log[0].detail, /^\d\d-\d\d \d\d:\d\d · 原样交给千问$/);
-	assert.match(log[1].detail, /^\d\d-\d\d \d\d:\d\d · 1\.0 秒 · grok-4\.7$/);
+	assert.match(log[1].detail, /^\d\d-\d\d \d\d:\d\d · 1\.0 秒$/);
 	assert.equal(log[1].error, "上游返回 429：请求太频繁");
-	assert.match(log[3].detail, /^\d\d-\d\d \d\d:\d\d · 2\.0 秒 · 168 字 · grok-4\.7$/);
+	assert.match(log[3].detail, /^\d\d-\d\d \d\d:\d\d · 2\.0 秒 · 168 字$/);
 	assert.equal(log[2].error, "");
-	assert.equal(panel.section("最近请求").querySelector(".hint").textContent, "最近 4 条");
+	const recent = panel.section("最近请求");
+	assert.equal(recent.querySelector("details"), null, "无诊断数据时不显示空的详情");
+	assert.match(recent.textContent, /Siri 对话 · grok-4\.7/);
 });
 
 test("概览：成功率的颜色——90% 以上绿色、60% 以下红色；还没有请求时没有进度条", async () => {
@@ -223,11 +225,15 @@ test("概览：成功率的颜色——90% 以上绿色、60% 以下红色；还
 	assert.deepEqual(await rate(0, 0), { value: "—", note: "还没有请求", tone: null });
 });
 
-test("概览：请求记录里的文字（失败原因）当文字显示，不会被当成网页代码", async () => {
+test("概览：收起请求详情时仍显示失败原因，错误内容只作为纯文本展示", async () => {
 	const panel = await openPanel({
 		args: GROK,
-		seed: () => recordRequest(record("chat", { ok: false, error: "<img src=x onerror=alert(1)><script>1</script>" })),
+		seed: () => recordRequest(record("chat", { ok: false, metrics: { calls: 1, modelMs: 500 }, error: "<img src=x onerror=alert(1)><script>1</script>" })),
 	});
+	const details = panel.section("最近请求").querySelector("details");
+	assert.equal(details.getAttribute("open"), null);
+	assert.equal(details.querySelector(".err"), null);
+	assert.match(details.querySelector(".check-body").textContent, /调用 1 次 · 模型 500 ms/);
 	assert.equal(panel.log()[0].error, "<img src=x onerror=alert(1)><script>1</script>");
 	assert.equal(panel.count("IMG"), 0);
 	assert.equal(panel.count("SCRIPT"), 0);
@@ -237,7 +243,6 @@ test("概览：绘图的请求在名字后面标「绘图」；没有记录时�
 	const empty = await openPanel({ args: GROK });
 	assert.equal(empty.log().length, 0);
 	assert.match(empty.section("最近请求").textContent, /还没有请求用 Siri、写作工具或视觉智能问一次，这里就会有记录。/);
-	assert.equal(empty.section("最近请求").querySelector(".hint"), null, "没有记录就没有「最近 N 条」");
 	assert.equal(
 		empty.section("最近请求").findAll(element => element.tagName === "BUTTON").length,
 		0,
@@ -245,7 +250,8 @@ test("概览：绘图的请求在名字后面标「绘图」；没有记录时�
 
 	const panel = await openPanel({ args: GROK, seed: () => recordRequest(record("chat", { kind: "image", ms: 8600, chars: 0 })) });
 	assert.equal(panel.log()[0].title, "Siri 对话 · 绘图");
-	assert.match(panel.log()[0].detail, /^\d\d-\d\d \d\d:\d\d · 8\.6 秒 · grok-4\.7$/);
+	assert.match(panel.log()[0].detail, /^\d\d-\d\d \d\d:\d\d · 8\.6 秒$/);
+	assert.match(panel.section("最近请求").textContent, /Siri 对话 · 绘图 · grok-4\.7/);
 });
 
 test("概览：「最近请求」只列最近的 8 条（记录里最多存 20 条）", async () => {
@@ -259,7 +265,7 @@ test("概览：「最近请求」只列最近的 8 条（记录里最多存 20 �
 	assert.equal(log.length, 8);
 	assert.match(log[0].detail, /25 字/, "最新的在最上面");
 	assert.match(log[7].detail, /18 字/);
-	assert.equal(panel.section("最近请求").querySelector(".hint").textContent, "最近 8 条");
+	assert.doesNotMatch(panel.section("最近请求").textContent, /最近 8 条/);
 	assert.equal(panel.tiles()["请求"].value, "25", "「请求」是累计次数，不受记录条数限制");
 });
 

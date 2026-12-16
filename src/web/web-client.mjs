@@ -183,7 +183,6 @@ export function client(boot) {
 	const staticRow = (title, value, tone) => row(label(title), h("span", { class: "value " + (tone || "") }, value));
 	const wait = text => div("row wait", h("span", { class: "spin" }), text);
 	const badge = (text, tone) => h("span", { class: "badge " + (tone || "") }, text);
-	const chip = (name, tone) => h("span", { class: "chip " + (tone || "") }, icon(name, 20));
 	const linkButton = (text, onclick) => h("button", { class: "link", onclick }, text);
 
 	const button = ({ text, onclick, primary, danger, disabled, busy, glyph }) =>
@@ -337,7 +336,7 @@ export function client(boot) {
 		return resultRow({ ok: result.ok, meta, body: result.error, details });
 	};
 
-	const brandChip = p => chip(p.builtin || (p.custom ? "relay" : p.id));
+	const brandChip = p => h("span", { class: "chip" }, icon(p.builtin || (p.custom ? "relay" : p.id)));
 	const taskId = prefix => prefix === "Image" ? "draw" : prefix.toLowerCase() || "chat";
 	const TASKS = { "": "对话", Image: "绘图", Compose: "写作", Vision: "识图" };
 	// 绘图单独选模型，接管开关与对话共用。
@@ -434,23 +433,28 @@ export function client(boot) {
 		);
 	};
 
-	const logRow = entry => {
-		const tone = entry.pass ? "muted" : entry.ok ? "good" : "bad";
-		const name = featureName(entry.feature) + (entry.kind === "image" ? SEP + "绘图" : "");
-		const detail = entry.pass ? [entry.when, "原样交给千问"] : [entry.when, entry.seconds, entry.chars ? entry.chars + " 字" : "", entry.model];
-		return h(
-			"div",
-			{ class: "row log" },
-			chip(FEATURE_ICON[entry.feature] || "message", tone),
-			grow(paragraph("l1", name), paragraph("l2 hint", [detail.filter(Boolean).join(SEP), modeDiagnostics(entry.metrics, entry.kind === "image")].filter(Boolean).join("\n")), entry.error ? paragraph("err", entry.error) : null),
-			badge(entry.pass ? "放行" : entry.ok ? "成功" : "失败", tone),
+	const logRow = ({ pass, ok, feature, kind, when, seconds, chars, model, metrics, error }) => {
+		const image = kind === "image";
+		const name = featureName(feature) + (image ? SEP + "绘图" : "");
+		const title = div("log-title", h("span", { class: "l1" }, name), model && SEP + model);
+		const meta = pass ? [when, "原样交给千问"] : [when, seconds, chars && chars + " 字"];
+		const heading = [
+			grow(title, paragraph("l2", meta.filter(Boolean).join(SEP))),
+			pass ? badge("放行", "muted") : ok ? badge("成功", "good") : badge("失败", "bad"),
+		];
+		return div("row block log",
+			metrics ? h("details", {},
+				h("summary", { class: "check-head" }, heading, icon("chevron", 16)),
+				paragraph("hint check-body", modeDiagnostics(metrics, image)),
+			) : div("check-head", heading),
+			error && paragraph("err", error),
 		);
 	};
 
 	const historyCard = () => {
 		const items = view.history.slice(0, 8);
 		return card(
-			{ title: "最近请求", hint: items.length ? "最近 " + items.length + " 条" : "", action: items.length ? linkButton("清除", clearStats) : null },
+			{ title: "最近请求", action: items.length ? linkButton("清除", clearStats) : null },
 			items.length ? list(items.map(logRow)) : div("empty", paragraph("t", "还没有请求"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，这里就会有记录。")),
 		);
 	};
