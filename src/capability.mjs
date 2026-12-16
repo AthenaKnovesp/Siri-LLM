@@ -8,8 +8,8 @@ const RED = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAb0lEQVR4nO3PAQkAAAy
 const say = (role, text) => ({ role, parts: [{ type: "text", text }] });
 
 /** 每次仅检测用户选中的能力。工具测试只检查调用参数，绝不执行绘图。 */
-async function check(cfg, capability, timeout) {
-	const ask = (messages, options) => callModel(cfg, messages, { timeout, ...options });
+async function check(cfg, capability, timeout, metrics) {
+	const ask = (messages, options) => callModel(cfg, messages, { timeout, metrics, ...options });
 	if (capability === "tools") {
 		const reply = await ask([say("user", "请调用 generate_image 画一只小企鹅。")], { tools: [IMAGE_TOOL], system: "请按要求调用绘图工具。" });
 		const call = reply.toolCalls.find(item => item.name === IMAGE_TOOL.name);
@@ -31,11 +31,12 @@ async function check(cfg, capability, timeout) {
 
 export async function testCapability(cfg, capability, timeout) {
 	const start = Date.now();
+	const metrics = { calls: 0 };
 	let error;
 	try {
-		error = await check(cfg, capability, timeout);
+		error = await check(cfg, capability, timeout, metrics);
 	} catch (cause) {
 		error = failureText(cause, ...requestSecrets(cfg));
 	}
-	return { ok: !error, capability, label: cfg.label, model: cfg.model, ms: Date.now() - start, error };
+	return { ok: !error, capability, label: cfg.label, model: cfg.model, ms: Date.now() - start, metrics, error };
 }

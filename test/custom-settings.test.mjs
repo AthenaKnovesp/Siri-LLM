@@ -325,7 +325,7 @@ test("models：自定义服务商列模型——对话模型把嵌入、语音�
 	fresh();
 	const values = { ...draft({ URL: up.url, Key: "sk-1", UserAgent: "UA/8", Headers: "X-A: 1", Model: "" }), Provider: `custom:${ID}` };
 	const chat = await api("models", { values, target: "chat" });
-	assert.deepEqual(chat, { ok: true, models: ["b-model", "gpt-5"], hidden: ["FLUX.1-dev", "gpt-image-1", "text-embedding-3-small", "whisper-1"] });
+	assert.deepEqual(chat, { ok: true, models: ["b-model", "gpt-5"], hidden: ["FLUX.1-dev", "gpt-image-1", "text-embedding-3-small", "whisper-1"], cache: { status: "fresh", count: 6, t: chat.cache.t } });
 	assert.equal(up.requests[0].url, "/v1/models");
 	assert.equal(up.requests[0].headers["user-agent"], "UA/8");
 	assert.equal(up.requests[0].headers["x-a"], "1");
@@ -342,7 +342,7 @@ test("models：Azure 列不出部署，直接说明；Claude 格式带 limit 参
 	fresh();
 	assert.deepEqual(await api("models", { values: { ...draft({ Format: "azure", URL: "https://res.openai.azure.com" }), Provider: `custom:${ID}` }, target: "chat" }), { ok: false, error: "Azure OpenAI 没法列出部署，请直接填部署名称。" });
 	const result = await api("models", { values: { ...draft({ Format: "anthropic", URL: up.url, Key: "sk-ant-1" }), Provider: `custom:${ID}` }, target: "chat" });
-	assert.deepEqual(result, { ok: true, models: ["claude-x"], hidden: [] });
+	assert.deepEqual(result, { ok: true, models: ["claude-x"], hidden: [], cache: { status: "fresh", count: 1, t: result.cache.t } });
 	assert.equal(up.requests[0].url, "/v1/models?limit=1000");
 	assert.equal(up.requests[0].headers["x-api-key"], "sk-ant-1");
 	assert.equal(up.requests[0].headers.authorization, "Bearer sk-ant-1");

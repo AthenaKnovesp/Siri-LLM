@@ -630,7 +630,7 @@ test("测试连接：只补密钥时也要保存才生效，更改草稿会清�
 });
 
 test("选择模型：弹出列表（按字母排序），可以搜索，点一下填进模型栏并收起；服务商给的名字当文字显示", async t => {
-	const up = await startFakeProvider({ other: () => ({ body: { data: [{ id: "model-b" }, { id: "model-a" }, { id: "<img src=x onerror=alert(1)>" }] } }) });
+	const up = await startFakeProvider({ other: () => ({ body: { data: [{ id: "model-b" }, { id: "model-a" }, { id: "<img src=x onerror=alert(1)>" }, { id: "<img>" }] } }) });
 	t.after(() => up.close());
 	const panel = await openPanel({ args: { Provider: "relay", RelayURL: `${up.url}/v1`, RelayModel: "m1" } });
 	panel.type(panel.input("对话模型", "密钥"), "key-for-listing");
@@ -641,7 +641,7 @@ test("选择模型：弹出列表（按字母排序），可以搜索，点一�
 	await panel.settle();
 
 	assert.deepEqual(panel.calls[before], { action: "models", url: "api/models", body: { values: { RelayKey: "key-for-listing" }, target: "chat" }, headers: panel.calls[before].headers, method: "POST", credentials: "omit" });
-	assert.deepEqual(panel.sheetItems(), ["<img src=x onerror=alert(1)>", "model-a", "model-b"]);
+	assert.deepEqual(panel.sheetItems(), ["<img>", "model-a", "model-b"], "过滤不能保存的含空格名称，其他名称按文本展示");
 	assert.equal(panel.count("IMG"), 0, "模型名里的网页代码没有被执行");
 
 	const search = panel.sheet().querySelector("input");
@@ -1038,7 +1038,7 @@ test("换页：草稿不会丢，标题和高亮的标签跟着变；只画当�
 	panel.go("模型");
 	assert.equal(panel.page(), "模型");
 	assert.equal(panel.app.querySelector("h1").textContent, "模型");
-	assert.deepEqual(panel.titles(), ["对话模型", "测试连接", "按任务选模型", "能力检测", "绘图"]);
+	assert.deepEqual(panel.titles(), ["对话模型", "按任务选模型", "思考与速度", "测试连接", "能力检测", "绘图"]);
 	assert.equal(panel.barCount(), "1 项未保存", "草稿还在");
 	assert.equal(panel.tabNames().length, 5);
 

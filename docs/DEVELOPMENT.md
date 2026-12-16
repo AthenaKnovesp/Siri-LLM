@@ -39,7 +39,11 @@ src/web-client.mjs   设置面板的网页端程序（在手机浏览器里运�
 src/web-style.mjs    设置面板的样式（纯色卡片、浅色和深色、手机底部标签栏 / 宽屏侧栏）
 src/settings.mjs     面板里保存的设置，和模块参数合并
 src/settings-rules.mjs  面板提交的值的校验规则（每个模块参数一条）
-src/models.mjs       向服务商要模型列表
+src/models.mjs       获取模型列表并校验服务商声明的能力
+src/model-cache.mjs  分账号存储模型目录与参数验证记录
+src/modes.mjs        任务继承、模型规格、最终参数和协议限制
+src/mode-view.mjs    面板的档位选项、参数预览和冲突提示
+src/digest.mjs       会话与模型缓存共用的本地 SHA-256 摘要
 src/test-model.mjs   测试模型（Surge 面板和设置面板共用）
 src/now.mjs          「当前时间」说明
 src/compose.mjs      创作（写作工具里的「撰写」）：内置提示词、输出格式、把回答拆成正文和三条建议
@@ -86,11 +90,18 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 - 断流重发：连接被复用时，如果对方已经把它关掉，会报 `EOF`、`Connection reset by peer` 之类的错，原样重发一次通常就通（`src/llm.mjs` 的 `fetchWithRetry`，对话、画图、下载都走它）。只认这类错误：超时、DNS、证书不重发；剩下的时间不到 10 秒也不重发。不加 `Connection: close`，HTTP/2 不允许这个头。
 - 上游忙：抓包里 Gemini 回过一次 503（`UNAVAILABLE`，「This model is currently experiencing high demand」）。`fetchWithRetry` 对 503 隔 1 秒（util 的 `wait`，Surge 手册确认脚本支持 `setTimeout`）再发一次，同样只一次、剩不到 10 秒不发，重发的超时是剩下的秒数减去等的 1 秒。只认 503：429（限流）、502 / 504（网关）、529（Claude 过载）不重发，要加再说。日志里会有「上游回 503（太忙），1 秒后重发一次」。
 
+## 模型能力与缓存
+
+- 面板通过 `ReasoningEffort`、`Speed` 设置全局值。`Chat`、`Compose`、`Vision` 加上 `Effort` 或 `Speed` 表示任务覆盖，空值继承，`original` 跳过全局设置。内置 GPT 的 `OpenAIFormat` 支持 `openai`、`responses`。中转和自定义服务商使用 `RelayProfile`、`Custom_<编号>_Profile` 指定模型规格，留空自动识别。
+- `models` 仍返回 `models` 和 `hidden`，补充 `cache` 及可选 `warning`。`model-capabilities` 接受草稿 `values` 和任务 `target`（`chat`、`compose`、`vision`），返回档位来源、预览和冲突。两者共享目录，`force: true` 手动刷新。能力接口还可用 `cacheOnly: true` 只读本机，不可与强制刷新同时启用。`state.modes` 给出已保存配置的三项预览。
+- 目录按服务商、地址、协议、凭据和请求头的摘要隔离。索引 `SiriLLMModelIndex` 管理独立的 `SiriLLMModels_*` 记录，最多 26 个来源，合计 90 万字符。每份目录最多 500 个模型。`SiriLLMModelChecks` 最多保存 100 条实测组合，另区分模型、规格、是否携带工具、思考和速度。缓存不按时间过期。`clear-model-cache` 删除目录和验证记录，保留设置、会话、余额及请求统计。
+- 连接测试、能力检测和请求历史的 `metrics.mode` 中，`selectedEffort/selectedSpeed` 表示面板指定值，`effort/speed` 表示最终请求，`reportedEffort/reportedSpeed` 为上游回报。只记录可识别的档位和非负整数 `reasoningTokens`。缺少回执时不推断档位，`accepted` 只说明参数组合是否被明确拒绝或返回了有效回答。
+
 ## 诊断和性能验证
 
 - `test` 不传 `capability` 时执行普通连接测试。传入 `tools`、`context`、`compose` 或 `vision` 时只运行对应样例，结果不覆盖连接测试。列模型的 `models.target` 增加 `compose`、`vision`。
 - `history[].metrics` 包括实际 HTTP 次数 `calls` 和按需记录的 `modelMs`、`imageMs`、`downloadMs`、`localMs`。总耗时从进入请求脚本算到组装完响应，含读取和保存前文，不含统计写入和交付给宿主的时间。模型阶段包含构造请求、等待、重发和解析。本地阶段是其余耗时。
-- `performance` 按功能、服务商、模型分组。`samples` 是成功计时样本数，`counted` 是有实际调用数的记录数。`balanceInfo` 提供缓存状态、是否刷新失败、毫秒时间戳和展示时间，原有 `balance` 仍为金额文本或 null。
+- `performance` 按功能、服务商、模型及发送的思考和速度档位分组。绘图仅按图片模型统计。`samples` 是成功计时样本数，`counted` 是有实际调用数的记录数。`balanceInfo` 提供缓存状态、是否刷新失败、毫秒时间戳和展示时间，原有 `balance` 仍为金额文本或 null。
 - 部分中转在 `stream:false` 时仍返回 SSE。解析器按工具序号合并 Chat、Responses、Claude 分片，收到完成事件中的完整副本时避免重复执行。损坏的工具参数会报错。脚本仍在完整响应到达后一次性交给 Siri。
 - 运行 `node dev/benchmark.mjs` 可在模拟存储上复测纯文字、24 条消息、200 万字符照片、有另一段带照片的会话时的文字读写，以及 1 万个 SSE 事件。每项预热 5 轮，取后续 31 轮单次耗时的中位数。比较两个版本时保留同一份基准脚本，单独运行，避免与测试套件争用 CPU。
 - [Quantumult X 真机验收清单](QX-CHECKLIST.md) 单独记录设备结果，模拟测试不能替代手机验证。

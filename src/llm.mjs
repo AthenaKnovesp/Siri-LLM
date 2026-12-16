@@ -2,6 +2,9 @@ import { USER_AGENT } from "./constants.mjs";
 import { fetch, wait } from "./deps.mjs";
 import { headerOf } from "./headers.mjs";
 import { log } from "./log.mjs";
+import { saveVerification } from "./model-cache.mjs";
+import { modeConflict } from "./mode-view.mjs";
+import { EFFORTS, applyModes, describeMode, normalizeSpeed } from "./modes.mjs";
 import { describeNow } from "./now.mjs";
 import { echoesCredentials, requestSecrets, safeError } from "./redact.mjs";
 import { fingerprint } from "./state.mjs";
@@ -13,11 +16,24 @@ const ANTHROPIC_DEFAULT_MAX_TOKENS = 16000;
 
 /** 模型服务返回的错误。message 是可以直接给用户看的中文，status 是 HTTP 状态码（网络层面的失败没有） */
 export class UpstreamError extends Error {
-	constructor(message, status) {
+	constructor(message, status, param) {
 		super(message);
 		this.name = "UpstreamError";
 		this.status = status;
+		if (param) this.param = param;
 	}
+}
+
+const EFFORT_FIELD = /\b(?:reasoning(?!\s+models?\b)(?:[._]effort)?|thinking(?!\s+models?\b)(?:\.type)?|output_config(?:\.effort)?|effort)\b|\u601d\u8003|\u63a8\u7406\u5f3a\u5ea6/i;
+const SPEED_FIELD = /\b(?:service_tier|speed)\b|\u901f\u5ea6\u6863\u4f4d/i;
+
+/** 仅把明确的参数拒绝写入检测缓存。限流、鉴权等错误不能说明该档位不受支持。 */
+function modeRejected(error, mode) {
+	if (!(error instanceof UpstreamError) || ![400, 422].includes(error.status)) return false;
+	// 例如 temperature 的错误说明也可能提到 reasoning_effort，优先采用被拒的字段。
+	const field = error.param ?? error.message;
+	if (!(mode.effort && EFFORT_FIELD.test(field)) && !(mode.speed && SPEED_FIELD.test(field))) return false;
+	return /unsupported|unknown|unrecognized|invalid|not (?:supported|available|allowed|permitted)|does(?: not|n't) support|must be|incompatible|\u4e0d\u652f\u6301|\u4e0d\u53ef\u7528|\u4e0d\u517c\u5bb9|\u65e0\u6548|\u4e0d\u5141\u8bb8/i.test(error.message);
 }
 
 /**
@@ -28,6 +44,7 @@ export class UpstreamError extends Error {
  */
 export function toolsRejected(error) {
 	if (!(error instanceof UpstreamError) || ![400, 404, 422].includes(error.status)) return false;
+	if (error.modeRejected || (error.param && !["tools", "functions"].includes(error.param))) return false;
 	const before = /\b(?:unsupported|unknown|unrecognized|(?:does not|doesn't|cannot) support)\s+(?:(?:parameter|field|argument)\s*:\s*)?['"]?(?:tools?|functions?)\b/i;
 	const after = /\b(?:tools?|tool[_ ](?:use|calling|calls)|functions?[_ ]calling)\s+(?:(?:is|are)\s+)?(?:not supported|unsupported|not available)/i;
 	return before.test(error.message) || after.test(error.message) || /\u4e0d\u652f\u6301(?:\u4f7f\u7528)?(?:\u5de5\u5177|\u51fd\u6570)/.test(error.message);
@@ -187,16 +204,20 @@ const azureEndpoint = (cfg, path) => `${cfg.baseURL.replace(/\/+$/, "")}/openai/
 /**
  * 按配置构造发给模型的请求（非流式：Surge 脚本只能等完整结果再一次性返回给 Siri）。
  * 接口格式有四种：openai（/chat/completions）、responses（/responses）、anthropic（/messages）、azure（Azure OpenAI 的部署地址）。
- * 自定义服务商里填的「额外请求头」「额外请求体参数」最后合并进去，同名的以用户填的为准。
+ * 先合并自定义服务商的额外参数，再应用面板指定的思考和速度。诊断只读取最终请求。
  * @param {object} cfg resolveConfig 的成功结果
  * @param {string} system 系统提示词
  * @param {{role:string,parts:object[]}[]} messages 内部消息
- * @param {{maxTokens?:number,tools?:{name:string,description:string,parameters:object}[]}} [options] maxTokens 覆盖 cfg.maxTokens；tools 是可以让模型调用的工具
+ * @param {{maxTokens?:number,tools?:{name:string,description:string,parameters:object}[],metrics?:object}} [options] maxTokens 覆盖 cfg.maxTokens；tools 是可以让模型调用的工具
  * @returns {{url:string,headers:Record<string,string>,body:string}} 请求
  */
-export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens, tools } = {}) {
+export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens, tools, metrics } = {}) {
 	const headers = requestHeaders(cfg, { "Content-Type": "application/json" });
-	const finish = (url, body) => ({ url, headers, body: JSON.stringify({ ...body, ...cfg.body }) });
+	const finish = (url, body) => {
+		const final = applyModes(cfg, { ...body, ...cfg.body });
+		if (metrics) metrics.mode = describeMode(cfg, final);
+		return { url, headers, body: JSON.stringify(final) };
+	};
 	if (cfg.format === "anthropic") {
 		const body = {
 			model: cfg.model,
@@ -231,23 +252,32 @@ export function configId(cfg) {
 	return fingerprint(JSON.stringify([cfg.provider, cfg.model, cfg.key, cfg.format, cfg.policy, cfg.timeout, request]));
 }
 
-/**
- * 从错误响应体里挑出人能看懂的一句话。
- * @param {string} body 响应体
- * @param {...string} secrets 请求中需要隐藏的值
- * @returns {string} 错误信息（最多 200 字）
- */
-export function errorMessage(body, ...secrets) {
+/** 只传递可识别的参数名，其他上游字段不带入错误对象。 */
+function errorDetails(body, secrets) {
 	let message = body.trim();
+	let param;
 	try {
 		const json = JSON.parse(body);
 		const error = json?.error ?? json?.message ?? json?.detail ?? json;
 		message = typeof error === "string" ? error : error?.message ?? error?.code ?? "";
+		// 有些上游只在 param 里说明被拒绝的字段，message 仅写「Invalid value」。
+		const field = error?.param;
+		if (typeof field === "string" && field) {
+			param = /^(?:reasoning_effort|reasoning|reasoning\.effort|thinking|thinking\.type|output_config\.effort|service_tier|speed|tools|functions)$/.test(field) ? field : "other";
+			if (param !== "other") {
+				const code = error.code;
+				if (typeof code === "string" && /^(?:unsupported|invalid|unknown|unrecognized)_(?:parameter|value)$/.test(code) && !String(message).includes(code)) message = code + "：" + message;
+				if (!String(message).includes(param)) message = param + "：" + message;
+			}
+		}
 	} catch {
 		// 中转站可能返回纯文本，和 JSON 里的报错一起脱敏。
 	}
-	return safeError(message, ...secrets).replace(/\s+/g, " ").slice(0, 200) || "（没有内容）";
+	return { param, message: safeError(message, ...secrets).replace(/\s+/g, " ").slice(0, 200) || "（没有内容）" };
 }
+
+/** 从错误响应体里提取脱敏后的错误信息（最多 200 字）。 */
+export const errorMessage = (body, ...secrets) => errorDetails(body, secrets).message;
 
 /** 「内容不是 JSON」的报错；内容是空的时单独说明，多半是入口没开放这个接口，或被它前面的防护拦了 */
 export function notJsonError(status, body, contentType = "", ...secrets) {
@@ -273,15 +303,30 @@ function toolCall(name, raw) {
 }
 
 function checkFinish(reason, text, hasTool) {
-	if (["content_filter", "refusal"].includes(reason) && (hasTool || !text)) throw new UpstreamError("上游拒绝了请求，未返回可用内容。");
-	if (["length", "max_tokens", "incomplete"].includes(reason) && (hasTool || !text)) throw new UpstreamError("上游回答被截断，请检查输出长度限制。");
+	const refused = ["content_filter", "refusal"].includes(reason);
+	const truncated = ["length", "max_tokens", "incomplete"].includes(reason);
+	if (refused && (hasTool || !text)) throw new UpstreamError("上游拒绝了请求，未返回可用内容。");
+	if (truncated && (hasTool || !text)) throw new UpstreamError("上游回答被截断，请检查输出长度限制。");
+	return !refused && !truncated;
+}
+
+/** 只留上游实际报告的枚举和计数。流式用量是累计值，后来的有效值覆盖前值。 */
+function readReport(mode, item) {
+	const effort = item.thinking?.type === "disabled" ? "none" : item.reasoning_effort ?? item.reasoning?.effort ?? item.output_config?.effort;
+	if (effort && EFFORTS.includes(effort)) mode.reportedEffort = effort;
+	const usage = item.usage;
+	const tier = usage?.speed ?? item.speed ?? item.service_tier;
+	const speed = tier && normalizeSpeed(tier);
+	if (speed) mode.reportedSpeed = speed;
+	const tokens = usage?.completion_tokens_details?.reasoning_tokens ?? usage?.output_tokens_details?.reasoning_tokens ?? usage?.reasoning_tokens;
+	if (Number.isSafeInteger(tokens) && tokens >= 0) mode.reasoningTokens = tokens;
 }
 
 /**
  * 从 OpenAI Responses 的返回里取出回答和工具调用。output 是一串条目：
  * message（里面的 output_text 是回答）、function_call（工具调用）、reasoning（思考，不要）。
- * @param {{output:object[],output_text?:string}} json 解析后的响应
- * @returns {{text:string,toolCalls:{name:string,arguments:object}[]}} 回答文本与工具调用
+ * @param {{output:object[],output_text?:string,status?:string}} json 解析后的响应
+ * @returns {{text:string,toolCalls:{name:string,arguments:object}[],complete:boolean}} 回答文本、工具调用与是否正常结束
  */
 function extractResponses(json) {
 	const parts = json.output
@@ -295,26 +340,22 @@ function extractResponses(json) {
 		.filter(part => part.type === "refusal")
 		.map(part => part.refusal ?? "")
 		.join("");
-	return {
-		text: text || refusal || (typeof json.output_text === "string" ? json.output_text : ""),
-		toolCalls: json.output.filter(item => item.type === "function_call").map(item => toolCall(item.name, item.arguments)),
-	};
+	const answer = text || refusal || (typeof json.output_text === "string" ? json.output_text : "");
+	const toolCalls = json.output.filter(item => item.type === "function_call").map(item => toolCall(item.name, item.arguments));
+	const complete = checkFinish(json.status, answer, toolCalls.length) && !refusal && (json.status === undefined || json.status === "completed");
+	return { text: answer, toolCalls, complete };
 }
 
 /**
  * 从一个 JSON 对象里取出回答和工具调用（OpenAI / OpenAI Responses / Anthropic 三种格式）。
  * @param {object} json 解析后的响应
  * @param {string[]} secrets 不能回显的值
- * @returns {{text:string,toolCalls:{name:string,arguments:object}[]}} 回答文本与工具调用
+ * @returns {{text:string,toolCalls:{name:string,arguments:object}[],complete:boolean}} 回答文本、工具调用与是否正常结束
  */
 function extractReply(json, secrets) {
 	if (!json || typeof json !== "object") throw new UpstreamError("上游返回的回答格式错误。");
 	if (json.type === "error" || json.error || json.type === "response.failed") throw new UpstreamError(`上游报错：${errorMessage(JSON.stringify(json.response?.error ?? json), ...secrets)}`);
-	if (Array.isArray(json.output)) {
-		const result = extractResponses(json);
-		checkFinish(json.status, result.text, result.toolCalls.length);
-		return result;
-	}
+	if (Array.isArray(json.output)) return extractResponses(json);
 	if (Array.isArray(json.content)) {
 		const result = {
 			text: json.content
@@ -323,7 +364,7 @@ function extractReply(json, secrets) {
 				.join(""),
 			toolCalls: json.content.filter(block => block.type === "tool_use").map(block => toolCall(block.name, block.input)),
 		};
-		checkFinish(json.stop_reason, result.text, result.toolCalls.length);
+		result.complete = checkFinish(json.stop_reason, result.text, result.toolCalls.length);
 		return result;
 	}
 	// OpenAI：message.content 可能是字符串或分段数组；流式分片是 delta.content
@@ -334,7 +375,7 @@ function extractReply(json, secrets) {
 		text: Array.isArray(content) ? content.map(part => part.text ?? "").join("") : typeof content === "string" ? content : "",
 		toolCalls: (message?.tool_calls ?? []).map(call => toolCall(call.function?.name, call.function?.arguments)),
 	};
-	checkFinish(choice?.finish_reason, result.text, result.toolCalls.length);
+	result.complete = checkFinish(choice?.finish_reason, result.text, result.toolCalls.length) && !message?.refusal;
 	return result;
 }
 
@@ -380,9 +421,10 @@ function* streamEvents(body) {
 }
 
 /** 以工具在本次回答中的位置合并分片，只有收到结束事件、参数完整时才返回工具调用。 */
-function parseStream(body, secrets) {
+function parseStream(body, secrets, mode) {
 	let text = "";
 	let refusal = "";
+	let complete = true;
 	let finish;
 	let ended = false;
 	const calls = new Map();
@@ -399,6 +441,11 @@ function parseStream(body, secrets) {
 		if (item === "[DONE]") {
 			ended = true;
 			break;
+		}
+		if (mode) {
+			if (item.type === "message_start" && item.message) readReport(mode, item.message);
+			else if ((item.type === "response.completed" || item.type === "response.incomplete") && item.response) readReport(mode, item.response);
+			else readReport(mode, item);
 		}
 		const choice = item.choices?.[0];
 		if (choice?.finish_reason) finish = choice.finish_reason;
@@ -452,25 +499,28 @@ function parseStream(body, secrets) {
 			ended = true;
 			if (Array.isArray(item.response?.output)) {
 				const final = extractReply(item.response, secrets);
-				if (final.toolCalls.length) return { text: final.text || text, toolCalls: final.toolCalls };
+				complete = final.complete;
+				if (final.toolCalls.length) return { ...final, text: final.text || text };
 				if (!text) text = final.text;
 			}
 		} else if (item.type === "response.incomplete") {
 			finish = "incomplete";
+			if (!text && Array.isArray(item.response?.output)) text = extractReply(item.response, secrets).text;
 		} else if (item.error || item.type === "error" || item.type === "response.failed" || choice?.message) {
 			const result = extractReply(item, secrets);
+			if (!result.complete) complete = false;
 			text += result.text;
 			for (const call of result.toolCalls) calls.set(calls.size, { name: call.name, args: call.arguments, done: true });
 		}
 	}
-	checkFinish(finish, text || refusal, calls.size);
+	complete = checkFinish(finish, text || refusal, calls.size) && complete && !refusal && (ended || Boolean(finish));
 	const toolCalls = [];
 	for (const index of [...calls.keys()].sort((a, b) => a - b)) {
 		const call = calls.get(index);
 		if (!call.done && !ended && !finish) throw new UpstreamError("上游工具调用中断，未收到结束标记。");
 		toolCalls.push(toolCall(call.name, call.args || call.initial));
 	}
-	return { text: text || refusal, toolCalls };
+	return { text: text || refusal, toolCalls, complete };
 }
 
 /**
@@ -479,21 +529,22 @@ function parseStream(body, secrets) {
  * @param {string} body 响应体文本
  * @param {string} [contentType] 响应的 Content-Type（只用在「内容是空的」的报错里）
  * @param {string[]} [secrets] 错误里需要隐藏的值
+ * @param {object} [mode] 可选的参数回执，独立于回答和工具调用
  * @returns {{text:string,toolCalls:{name:string,arguments:object}[]}} 回答文本与工具调用
  * @throws {UpstreamError} 状态码不是 2xx、内容不是 JSON、或上游返回了错误信息时
  */
-export function parseResponse(status, body, contentType, secrets = []) {
+export function parseResponse(status, body, contentType, secrets = [], mode) {
 	if (status < 200 || status >= 300) {
-		const message = errorMessage(body, ...secrets);
+		const { message, param } = errorDetails(body, secrets);
 		let hint = "";
 		if ([403, 429].includes(status) && /concurren|\u5e76\u53d1/i.test(message)) hint = "（并发受限，请等待当前请求结束）";
 		else if ([402, 403, 429].includes(status) && /quota|balance|credits|\u989d\u5ea6|\u4f59\u989d/i.test(message)) hint = "（请检查可用额度）";
 		else if (status === 429) hint = "（请求频率受限）";
-		throw new UpstreamError(`上游返回 ${status}：${message}${hint}`, status);
+		throw new UpstreamError(`上游返回 ${status}：${message}${hint}`, status, param);
 	}
 	let reply;
 	if (/^\s*(?:data|event|id|retry)?:/.test(body)) {
-		reply = parseStream(body, secrets);
+		reply = parseStream(body, secrets, mode);
 	} else {
 		let json;
 		try {
@@ -502,8 +553,11 @@ export function parseResponse(status, body, contentType, secrets = []) {
 			throw notJsonError(status, body, contentType, ...secrets);
 		}
 		reply = extractReply(json, secrets);
+		if (mode) readReport(mode, json);
 	}
-	return { ...reply, text: stripThinking(reply.text) };
+	const text = stripThinking(reply.text);
+	if (mode && reply.complete && (text.trim() || reply.toolCalls.length)) mode.accepted = true;
+	return { text, toolCalls: reply.toolCalls };
 }
 
 /** 回答开头一整段思考：<think>…</think>（也认 thinking、thought、reasoning），前后的空白一起去掉 */
@@ -525,11 +579,11 @@ export function stripThinking(text) {
  * 调用模型并返回完整回答。连接被对方断开、或上游回 503（太忙）且时间够用时，会自动重发一次（见 fetchWithRetry）。
  * @param {object} cfg resolveConfig 的成功结果
  * @param {{role:string,parts:object[]}[]} messages 内部消息
- * @param {{maxTokens?:number,timeout?:number,tools?:object[],now?:Date,system?:string,metrics?:{calls?:number,modelMs?:number}}} [options] 可覆盖请求配置、注入时间，或累计调用次数和耗时
+ * @param {{maxTokens?:number,timeout?:number,tools?:object[],now?:Date,system?:string,metrics?:{calls?:number,modelMs?:number,mode?:object}}} [options] 可覆盖请求配置、注入时间，或累计调用次数和耗时
  * @returns {Promise<{text:string,toolCalls:{name:string,arguments:object}[]}>} 回答文本与工具调用
  * @throws {UpstreamError} 网络失败、非 2xx、上游报错时，message 是可直接给用户看的中文
  */
-export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeout, tools, now = new Date(), system = cfg.system, metrics } = {}) {
+export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeout, tools, now = new Date(), system = cfg.system, metrics = {} } = {}) {
 	const started = Date.now();
 	const secrets = [...requestSecrets(cfg), system];
 	for (const message of messages) {
@@ -537,17 +591,35 @@ export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeou
 	}
 	try {
 		// 每次请求都在系统提示词最后附上手机上的当前时间（见 src/now.mjs）
-		const request = buildRequest(cfg, `${system}\n\n${describeNow(now)}`, messages, { maxTokens, tools });
+		const pending = {};
+		const request = buildRequest(cfg, `${system}\n\n${describeNow(now)}`, messages, { maxTokens, tools, metrics: pending });
+		const mode = pending.mode;
+		if (cfg.effort || cfg.speed) {
+			const issue = modeConflict(cfg, mode);
+			if (issue) throw new UpstreamError(issue);
+		}
+		// 校验未通过时没有发送。工具重试在此被拦下时，也应保留上一次真正发出的档位。
+		metrics.mode = mode;
 		let response;
 		try {
 			response = await fetchWithRetry({ ...request, method: "POST", timeout, ...(cfg.policy && { policy: cfg.policy }) }, Date.now, wait, metrics);
 		} catch (error) {
 			throw new UpstreamError(`连不上模型服务：${failureText(error, ...secrets)}`);
 		}
-		const reply = parseResponse(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"), secrets);
+		const report = {};
+		const reply = parseResponse(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"), secrets, report);
 		if (echoesCredentials(cfg, reply)) throw new UpstreamError("上游回答包含认证信息，已拦截。");
+		Object.assign(mode, report);
+		if (mode.accepted && (mode.effort || mode.speed)) saveVerification(cfg, mode);
 		return reply;
+	} catch (error) {
+		if (modeRejected(error, metrics.mode)) {
+			error.modeRejected = true;
+			metrics.mode.accepted = false;
+			saveVerification(cfg, metrics.mode);
+		}
+		throw error;
 	} finally {
-		if (metrics) metrics.modelMs = (metrics.modelMs ?? 0) + Date.now() - started;
+		metrics.modelMs = (metrics.modelMs ?? 0) + Date.now() - started;
 	}
 }

@@ -237,6 +237,9 @@ test("设置面板（打包后）：入口直接跳到面板页；页面脚本�
 		.sheet()
 		.findAll(element => element.hasClass("pick") && element.textContent === "bundle-model-b")[0]
 		.click();
+	await panel.settle();
+	assert.match(panel.section("思考与速度").textContent, /bundle-model-b/);
+	assert.equal(up.requests.length, 1, "切换模型的能力预览复用已获取的目录");
 	panel.button("发送测试").click();
 	await panel.settle();
 	assert.equal(panel.section("测试连接").querySelector(".reply").textContent, "打包后的测试回答");

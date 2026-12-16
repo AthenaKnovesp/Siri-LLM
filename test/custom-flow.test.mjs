@@ -125,9 +125,16 @@ test("自定义服务商（Responses）：服务商说不支持工具时，去�
 	});
 	t.after(() => up.close());
 	surge.reset();
-	const { json } = await trigger({ args: customArgs(up, { Format: "responses" }, { ImageProvider: `custom:${ID}`, ImageModel: "img" }) });
+	const args = customArgs(up, { Format: "responses", Body: '{"service_tier":"default","reasoning":{"effort":"low"},"store":true}' },
+		{ ImageProvider: `custom:${ID}`, ImageModel: "img", ChatEffort: "high", Speed: "fast" });
+	const { json } = await trigger({ args });
 	assert.equal(json.content, "不带工具的回答");
 	assert.equal(calls, 2);
+	assert.deepEqual(up.requests.map(({ body }) => [Boolean(body.tools), body.reasoning.effort, body.service_tier, body.store]), [
+		[true, "high", "fast", false], [false, "high", "fast", false],
+	]);
+	assert.equal(state().last.metrics.calls, 2);
+	assert.equal(state().last.metrics.mode.tools, false);
 });
 
 test("视觉智能 + 自定义服务商：识图能力默认「自动」（按能识图处理），照片以 input_image 交给 Responses 格式的服务商", async t => {

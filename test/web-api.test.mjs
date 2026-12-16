@@ -347,7 +347,8 @@ test("models：用草稿里的地址和密钥列出模型（去重排序）；�
 	const up = await listServer(t, ["gpt-b", "models/gpt-a", "gpt-b"]);
 	fresh({ Provider: "grok" });
 	const result = await api("models", { values: { Provider: "relay", RelayURL: `${up.url}/v1`, RelayKey: "list-key" }, target: "chat" });
-	assert.deepEqual(result, { ok: true, models: ["gpt-a", "gpt-b"], hidden: [] });
+	assert.deepEqual(result, { ok: true, models: ["gpt-a", "gpt-b"], hidden: [], cache: { t: result.cache.t, count: 2, status: "fresh" } });
+	assert.ok(Number.isSafeInteger(result.cache.t));
 	assert.equal(up.requests[0].url, "/v1/models");
 	assert.equal(up.requests[0].headers.authorization, "Bearer list-key");
 	assert.equal(surge.calls[0].timeout, 15);
@@ -502,7 +503,7 @@ test("handleApi：不存在的操作 404；请求体不是 JSON / 不是对象�
 	await rejects(handleApi("state", '"text"'), 400, /格式不对/);
 	assert.equal((await handleApi("state", "")).ok, true);
 	assert.equal((await handleApi("state", undefined)).ok, true);
-	assert.deepEqual(ACTION_NAMES, ["state", "save", "test", "models", "draw", "balance", "reset", "clear-stats", "clear-conversations"]);
+	assert.deepEqual(ACTION_NAMES, ["state", "save", "test", "models", "model-capabilities", "clear-model-cache", "draw", "balance", "reset", "clear-stats", "clear-conversations"]);
 });
 
 test("密钥只进不出：不管调哪个接口、成功还是失败，响应里都不会出现已保存或刚提交的密钥", async t => {

@@ -45,7 +45,7 @@ export function saveSettings({ set = {}, remove = [] } = {}) {
  * 编号清单空了就整项删掉。
  * @param {Record<string, string>} settings 要整理的设置（直接修改）
  */
-function pruneCustom(settings) {
+export function pruneCustom(settings) {
 	const ids = new Set(parseIds(settings.CustomIds));
 	if (ids.size === 0) delete settings.CustomIds;
 	for (const task of ["Compose", "Vision"]) {
@@ -53,6 +53,8 @@ function pruneCustom(settings) {
 		if (id && !ids.has(id)) {
 			delete settings[`${task}Provider`];
 			delete settings[`${task}Model`];
+			delete settings[`${task}Effort`];
+			delete settings[`${task}Speed`];
 		}
 	}
 	for (const name of Object.keys(settings)) {

@@ -19,7 +19,7 @@ export const MAX_CUSTOM = 20;
 const ID = /^[a-z0-9]{3,12}$/;
 
 /** 每份自定义服务商有哪些设置项 */
-export const CUSTOM_FIELDS = ["Name", "Format", "URL", "Key", "Model", "Vision", "UserAgent", "Headers", "Body", "TokensField", "BalanceURL", "BalancePath"];
+export const CUSTOM_FIELDS = ["Name", "Format", "URL", "Key", "Model", "Profile", "Vision", "UserAgent", "Headers", "Body", "TokensField", "BalanceURL", "BalancePath"];
 const FIELD_NAME = new RegExp(`^Custom_([a-z0-9]{3,12})_(${CUSTOM_FIELDS.join("|")})$`);
 
 /**
@@ -180,7 +180,7 @@ export function parseHeaders(raw) {
 }
 
 /**
- * 整理「额外请求体参数」：一个 JSON 对象，发请求时合并进请求体（同名的以这里为准）。
+ * 整理「额外请求体参数」。合并后仍以面板显式选择的任务模型、思考和速度为准。
  * @param {string} raw 用户填的 JSON 文字，留空表示没有
  * @returns {{ok:true,value:Record<string,unknown>}|{ok:false,error:string}} 解析后的对象，或给用户看的错误说明
  */
@@ -195,6 +195,7 @@ export function parseBody(raw) {
 		return { ok: false, error: '额外请求体参数要写成 JSON 对象，例如 {"enable_thinking": false}。' };
 	}
 	if (!value || typeof value !== "object" || Array.isArray(value)) return { ok: false, error: '额外请求体参数要写成 JSON 对象，例如 {"enable_thinking": false}。' };
+	if (Object.hasOwn(value, "model") && (typeof value.model !== "string" || !/^[^\s\u0000-\u001f\u007f]{1,200}$/.test(value.model))) return { ok: false, error: "额外请求体参数中的 model 要填有效的模型名称。" };
 	const unsafe = Object.keys(value).find(key => UNSAFE_KEYS.includes(key));
 	return unsafe ? { ok: false, error: `额外请求体参数里不能用 ${unsafe}。` } : { ok: true, value };
 }
@@ -261,7 +262,7 @@ export function resolveCustom(args, id, override) {
 		baseURL: target.baseURL,
 		...(target.apiVersion && { apiVersion: target.apiVersion }),
 		key: profile.key,
-		model: profile.model,
+		model: azure ? profile.model : profile.body.model ?? profile.model,
 		vision: profile.vision !== "no",
 		site: /^https?:\/\/[^/]+/i.exec(target.baseURL)?.[0] ?? "",
 		maxTokensField: profile.tokensField || undefined,

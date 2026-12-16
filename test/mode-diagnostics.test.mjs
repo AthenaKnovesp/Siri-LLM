@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { surge } from "./surge-global.mjs";
+import { stubHttp } from "./helpers.mjs";
+import { testCapability } from "../src/capability.mjs";
+import { resolveConfig } from "../src/config.mjs";
+import { UpstreamError, callModel, parseResponse, toolsRejected } from "../src/llm.mjs";
+import { readVerifications } from "../src/model-cache.mjs";
+import { testModel } from "../src/test-model.mjs";
+
+const answer = { choices: [{ message: { content: "pong" } }] };
+const draw = { type: "function_call", name: "generate_image", arguments: '{"prompt":"画一只鸟"}' };
+const relay = { Provider: "relay", RelayURL: "https://relay.example/v1", RelayModel: "chat", ReasoningEffort: "high", Speed: "fast" };
+const stream = (...frames) => frames.map(frame => "data: " + JSON.stringify(frame) + "\n\n").join("") + "data: [DONE]\n\n";
+
+function compare(json, sse, expected) {
+	const full = {}, chunks = {};
+	const reply = parseResponse(200, JSON.stringify(json), "application/json", [], full);
+	assert.deepEqual(parseResponse(200, sse, "text/event-stream", [], chunks), reply);
+	assert.deepEqual(full, { accepted: true, ...expected });
+	assert.deepEqual(chunks, full);
+}
+
+test("Chat：空 choices 用量帧、零思考 Token 和 Priority 速度回执", () => {
+	const usage = { completion_tokens_details: { reasoning_tokens: 0 } };
+	compare(
+		{ ...answer, service_tier: "priority", usage },
+		stream({ choices: [{ delta: { content: "pong" } }], service_tier: "priority" }, { choices: [], usage }),
+		{ reportedSpeed: "fast", reasoningTokens: 0 },
+	);
+});
+
+test("Responses：最终帧带工具调用时仍读取实际降档、推理等级及用量", () => {
+	const response = { output: [draw], service_tier: "default", reasoning: { effort: "high" }, usage: { output_tokens_details: { reasoning_tokens: 13 } } };
+	compare(response, stream({ type: "response.completed", response }), { reportedSpeed: "standard", reportedEffort: "high", reasoningTokens: 13 });
+	const plain = { output: [draw] };
+	compare(plain, stream({ type: "response.created", response: { service_tier: "fast" } }, { type: "response.completed", response: plain }), {});
+});
+
+test("Responses：未完成的回答保留文字和回执，不能当作档位实测通过", () => {
+	const response = {
+		output: [{ type: "message", content: [{ type: "output_text", text: "半句" }] }],
+		service_tier: "default", reasoning: { effort: "high" }, usage: { output_tokens_details: { reasoning_tokens: 13 } },
+	};
+	const partial = { ...response, status: "incomplete" };
+	const delta = { type: "response.output_text.delta", delta: "半句" };
+	const incomplete = { type: "response.incomplete", response: partial };
+	for (const data of [
+		JSON.stringify(partial), stream(delta, incomplete), stream(incomplete),
+		...["in_progress", "cancelled", "queued", "failed"].map(status => JSON.stringify({ ...response, status })),
+	]) {
+		const mode = {};
+		assert.equal(parseResponse(200, data, "", [], mode).text, "半句");
+		assert.deepEqual(mode, { reportedSpeed: "standard", reportedEffort: "high", reasoningTokens: 13 });
+	}
+});
+
+test("Claude：消息首尾的回执仅使用最终累计值", () => {
+	const usage = { speed: "fast", reasoning_tokens: 14 };
+	compare(
+		{ content: [{ type: "text", text: "pong" }], usage },
+		stream(
+			{ type: "message_start", message: { usage: { speed: "fast", reasoning_tokens: 8 } } },
+			{ type: "content_block_delta", delta: { type: "text_delta", text: "pong" } },
+			{ type: "message_delta", usage: { reasoning_tokens: 14 } },
+			{ type: "message_stop" },
+		),
+		{ reportedSpeed: "fast", reasoningTokens: 14 },
+	);
+});
+
+test("恶意回执、未知档位和无效用量不进统计，缺少回执不能推算速度", () => {
+	for (const reasoning_tokens of [-1, "14", 1.5, Number.MAX_VALUE]) {
+		const result = {};
+		const response = { ...answer, service_tier: "sk-private", reasoning: { effort: ["high"] }, usage: { speed: { text: "secret" }, reasoning_tokens } };
+		parseResponse(200, JSON.stringify(response), "", [], result);
+		assert.deepEqual(result, { accepted: true });
+	}
+});
+
+test("测试连接断线重发时保留面板设置，降档按实际回执记录，工具测试另存", async t => {
+	surge.reset();
+	const cfg = resolveConfig({ Provider: "openai", OpenAIKey: "sk-test-01", OpenAIFormat: "responses", ReasoningEffort: "low", ChatEffort: "high", Speed: "fast" });
+	cfg.body = { reasoning: { effort: "low", summary: "auto" }, service_tier: "default", store: true };
+	const seen = stubHttp(t, "post", (_, callback, count) => {
+		if (count === 1) return callback("Connection reset");
+		const output = count === 2 ? [{ type: "message", content: "pong" }] : [draw];
+		callback(null, { status: 200 }, JSON.stringify({ output, service_tier: "default" }));
+	});
+	const result = await testModel(cfg);
+	assert.equal(result.ok, true);
+	assert.equal(result.metrics.calls, 2);
+	assert.deepEqual(result.metrics.mode, {
+		format: "responses", tools: false, selectedEffort: "high", selectedSpeed: "fast",
+		effort: "high", speed: "fast", reportedSpeed: "standard", accepted: true,
+	});
+	const check = await testCapability(cfg, "tools", 20);
+	assert.equal(check.ok, true);
+	assert.equal(check.metrics.mode.tools, true);
+	assert.equal(seen.length, 3);
+	for (const { body } of seen) {
+		const data = JSON.parse(body);
+		assert.deepEqual(data.reasoning, { effort: "high", summary: "auto" });
+		assert.equal(data.service_tier, "fast");
+		assert.equal(data.store, false);
+	}
+	assert.deepEqual(readVerifications(cfg).map(record => [record.tools, record.reportedSpeed]), [[true, "standard"], [false, "standard"]]);
+});
+
+test("拒绝档位时不可去掉工具重试，普通限流、拒答及密钥回显不更新验证结果", async t => {
+	surge.reset();
+	assert.equal(toolsRejected(new UpstreamError("This reasoning model does not support tools", 400)), true);
+	const cfg = resolveConfig({ ...relay, RelayKey: "test-private-key" });
+	const metrics = { calls: 0 };
+	const replies = [
+		[400, { error: { message: "Unsupported parameter: tools with reasoning_effort high" } }],
+		[429, { error: { message: "service_tier not available" } }],
+		[200, { choices: [{ message: { refusal: "拒绝" } }] }],
+		[200, { choices: [{ message: { content: cfg.key } }] }],
+		[200, { choices: [{ message: { content: "<think>只有思考</think>" } }] }],
+		[200, { choices: [{ finish_reason: "length", message: { content: "只收到半句" } }] }],
+	];
+	stubHttp(t, "post", (_, callback, count) => {
+		const [status, data] = replies[count - 1];
+		callback(null, { status }, JSON.stringify(data));
+	});
+	const send = tools => callModel(cfg, [], { tools, metrics });
+	const tools = [{ name: "draw" }];
+	await assert.rejects(send(tools), error => error.status === 400 && !toolsRejected(error));
+	assert.equal(metrics.mode.accepted, false);
+	const previous = readVerifications(cfg);
+	assert.equal(previous[0].accepted, false);
+	await assert.rejects(send(tools), /上游曾拒绝/);
+	assert.equal(metrics.calls, 1);
+	await assert.rejects(send(), /429/);
+	assert.equal(metrics.mode.accepted, undefined);
+	await send();
+	await assert.rejects(send(), /认证信息/);
+	await send();
+	await send();
+	assert.deepEqual(readVerifications(cfg), previous);
+	const partial = {};
+	parseResponse(200, 'data: {"choices":[{"delta":{"content":"半句"}}]}\n', "", [], partial);
+	assert.equal(partial.accepted, undefined);
+});
+
+test("只在 param 中指明无效的速度参数时保留字段诊断", async t => {
+	surge.reset();
+	stubHttp(t, "post", (_, callback) => callback(null, { status: 422 }, JSON.stringify({ error: { param: "service_tier", message: "Invalid value" } })));
+	const cfg = resolveConfig(relay);
+	const result = await testModel(cfg);
+	assert.match(result.error, /service_tier/);
+	assert.equal(result.metrics.mode.accepted, false);
+	assert.equal(readVerifications(cfg)[0].speed, "fast");
+});
+
+test("结构化拒绝码与字段足以确认档位被拒绝，说明文字可以不重复原因", async t => {
+	surge.reset();
+	const error = { code: "unsupported_value", param: "reasoning.effort", message: "Choose a different setting." };
+	stubHttp(t, "post", (_, done) => done(null, { status: 400 }, JSON.stringify({ error })));
+	const cfg = resolveConfig({ Provider: "openai", OpenAIKey: "test", OpenAIFormat: "responses", ReasoningEffort: "high" });
+	const result = await testModel(cfg);
+	assert.match(result.error, /reasoning\.effort/);
+	assert.equal(result.metrics.mode.accepted, false);
+	assert.equal(readVerifications(cfg)[0].effort, "high");
+});
+
+test("结构化错误指明其他字段时，即使说明提到思考和速度也不记为档位拒绝", async t => {
+	surge.reset();
+	const cfg = resolveConfig(relay);
+	const errors = [
+		{ param: "temperature", message: "Invalid temperature with reasoning_effort enabled." },
+		{ param: "temperature", message: "Unsupported parameter for this service_tier." },
+		{ param: "tools", message: "Unsupported parameter: tools with reasoning_effort high" },
+	];
+	stubHttp(t, "post", (_, done, n) => done(null, { status: 400 }, JSON.stringify({ error: errors[n - 1] })));
+	for (const error of errors) {
+		const metrics = {};
+		await assert.rejects(callModel(cfg, [], { metrics, tools: [{ name: "draw" }] }), cause => toolsRejected(cause) === (error.param === "tools"));
+		assert.equal(metrics.mode.accepted, undefined);
+	}
+	assert.deepEqual(readVerifications(cfg), []);
+});
+
+test("未发送档位时提到思考模型的工具错误仍可按原规则重试", async t => {
+	surge.reset();
+	const cfg = resolveConfig({ ...relay, ReasoningEffort: "", Speed: "" });
+	stubHttp(t, "post", (_, done) => done(null, { status: 400 }, "This thinking model does not support tools"));
+	await assert.rejects(callModel(cfg, [], { tools: [{ name: "draw" }] }), toolsRejected);
+	assert.deepEqual(readVerifications(cfg), []);
+});
+
+test("检测工具时发现明确冲突，发出请求前拦截", async t => {
+	surge.reset();
+	const cfg = resolveConfig({ Provider: "deepseek", DeepSeekKey: "test", ReasoningEffort: "high" });
+	const seen = stubHttp(t, "post", (_, callback) => callback("不应请求"));
+	const result = await testCapability(cfg, "tools", 20);
+	assert.match(result.error, /DeepSeek.*工具/);
+	assert.equal(result.metrics.calls, 0);
+	assert.equal(seen.length, 0);
+	assert.deepEqual(readVerifications(cfg), []);
+});

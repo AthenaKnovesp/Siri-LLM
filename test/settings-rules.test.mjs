@@ -11,7 +11,14 @@ function check(name, raw) {
 }
 
 test("固定规则覆盖模块参数以及面板独有的服务商编号清单和任务模型", () => {
-	assert.deepEqual([...SETTING_NAMES].sort(), [...ARGUMENTS.map(item => item.name), "CustomIds", "ComposeProvider", "VisionProvider", "ComposeModel", "VisionModel"].sort());
+	const modes = ["OpenAIFormat", "RelayProfile", "ReasoningEffort", "Speed", "ChatEffort", "ChatSpeed", "VisionEffort", "VisionSpeed", "ComposeEffort", "ComposeSpeed"];
+	assert.deepEqual([...SETTING_NAMES].sort(), [...ARGUMENTS.map(item => item.name), "CustomIds", "ComposeProvider", "VisionProvider", "ComposeModel", "VisionModel", ...modes].sort());
+	for (const field of [...modes, "Custom_abc_Profile"]) {
+		assert.ok(check(field, "invalid").error);
+		assert.deepEqual(check(field, ""), { value: "" });
+	}
+	assert.ok(check("Speed", "original").error);
+	assert.deepEqual(check("ChatSpeed", "original"), { value: "original" });
 	for (const task of ["Compose", "Vision"]) {
 		assert.deepEqual(check(`${task}Provider`, " GPT "), { value: "openai" });
 		assert.deepEqual(check(`${task}Provider`, "Custom:ABC"), { value: "custom:abc" });

@@ -1,6 +1,7 @@
 import { IMAGE_PROVIDERS, TIMEOUT, normalizeRelayURL } from "./config.mjs";
 import { FORMATS, MAX_CUSTOM, TOKEN_FIELDS, VISION_MODES, isBalancePath, isBalanceURL, isCustomId, parseBalance, parseBody, parseCustomName, parseHeaders, parseIds, parseProviderId } from "./custom.mjs";
 import { FEATURES } from "./features.mjs";
+import { EFFORTS, PROFILES, SPEEDS, TASKS } from "./modes.mjs";
 import { PROVIDERS, resolveProviderName } from "./providers.mjs";
 
 /**
@@ -81,7 +82,15 @@ const toggle = raw => {
 	return OFF.includes(text) ? ok("0") : fail("开关只能填 1（打开）或 0（关闭）。");
 };
 
+const choice = (label, options) => raw => {
+	const value = raw.trim().toLowerCase();
+	return !value || options.includes(value) ? ok(value) : fail(`${label}的选项无效。`);
+};
 const RULES = {
+	OpenAIFormat: choice("GPT 接口", ["openai", "responses"]),
+	RelayProfile: choice("模型规格", PROFILES),
+	ReasoningEffort: choice("思考强度", EFFORTS),
+	Speed: choice("响应速度", SPEEDS),
 	Provider: raw => {
 		if (!raw.trim()) return ok("");
 		const name = resolveProviderName(raw);
@@ -135,6 +144,10 @@ const RULES = {
 };
 RULES.ComposeProvider = RULES.Provider;
 RULES.VisionProvider = RULES.Provider;
+for (const task of Object.values(TASKS)) {
+	RULES[task + "Effort"] = choice("思考强度", ["original", ...EFFORTS]);
+	RULES[task + "Speed"] = choice("响应速度", ["original", ...SPEEDS]);
+}
 // 创作提示词和系统提示词一样：保留换行和引号，限制长度；说明里的名字换成自己的
 RULES.ComposePrompt = raw => {
 	const out = RULES.SystemPrompt(raw);
@@ -158,6 +171,7 @@ for (const { arg, label } of Object.values(PROVIDERS)) {
  * 这些设置没有对应的模块参数，只存在设置面板里。
  */
 const CUSTOM_RULES = {
+	Profile: RULES.RelayProfile,
 	Name: raw => singleLine(raw, "服务商名称", LIMIT.name),
 	Format: raw => {
 		const text = raw.trim().toLowerCase();

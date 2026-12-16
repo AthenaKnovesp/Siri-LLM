@@ -1,5 +1,6 @@
 import { DEFAULT_COMPOSE_PROMPT } from "./compose.mjs";
-import { customProviderId, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
+import { customName, customProviderId, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
+import { TASKS, modelProfile, taskModes } from "./modes.mjs";
 import { DEFAULT_VISION_PROMPT } from "./vision.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "./providers.mjs";
 import { isGeminiURL, normalizeRelayURL } from "./urls.mjs";
@@ -167,10 +168,11 @@ function resolveBuiltin(name, text, override) {
 	const model = override || text(`${preset.arg}Model`) || preset.model;
 	const key = text(`${preset.arg}Key`).replace(/^Bearer\s+/i, "");
 	const failed = (issue, error) => ({ ok: false, issue, error, provider: name, label: preset.label, model });
-	const body = preset.body?.(model) ?? {};
+	const responses = name === "openai" && text("OpenAIFormat") === "responses";
+	const body = responses ? {} : preset.body?.(model) ?? {};
 
 	let baseURL = preset.baseURL;
-	let format = preset.format;
+	let format = responses ? "responses" : preset.format;
 	if (name === "relay") {
 		baseURL = normalizeRelayURL(text("RelayURL"));
 		if (!baseURL) return failed("地址有误", "中转地址（RelayURL）没填，或不是以 http:// 或 https:// 开头。");
@@ -207,7 +209,7 @@ function resolveBuiltin(name, text, override) {
  */
 export function resolveConfig(args, feature = "chat") {
 	const text = key => args[key] ?? "";
-	const task = feature === "compose" ? "Compose" : feature === "vision" ? "Vision" : "";
+	const task = feature === "compose" || feature === "vision" ? TASKS[feature] : "";
 	const provider = task && text(`${task}Provider`) ? `${task}Provider` : "Provider";
 	const name = resolveProviderName(text(provider) || DEFAULT_PROVIDER);
 	if (!name) return { ok: false, error: `${provider} 填得不对（${text(provider)}）。可以填：${Object.keys(PROVIDERS).join("、")}` };
@@ -221,6 +223,8 @@ export function resolveConfig(args, feature = "chat") {
 	const maxTokens = Number.parseInt(text("MaxTokens"), 10);
 	return {
 		...base,
+		profile: modelProfile(base, text(customId ? customName(customId, "Profile") : "RelayProfile")),
+		...taskModes(args, task || TASKS.chat),
 		maxTokens: maxTokens > 0 ? maxTokens : undefined,
 		timeout: Math.min(TIMEOUT.max, Math.max(TIMEOUT.min, Number.parseInt(text("Timeout"), 10) || TIMEOUT.default)),
 		policy: text("Policy") || undefined,
