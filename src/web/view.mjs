@@ -13,11 +13,10 @@ import { configId } from "../llm/index.mjs";
 import { modeView } from "../models/mode-view.mjs";
 import { IMAGE_ONLY_PATTERN } from "../models/image-only.mjs";
 import { EFFORTS, SPEEDS, TASKS } from "../models/modes.mjs";
-import { describeEntry, describeTest } from "../panel/panel.mjs";
+import { describeEntry } from "../panel/panel.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../config/providers.mjs";
 import { settingsSnapshot } from "../config/settings.mjs";
 import { passedConnections, readImageTests, readState } from "../core/state.mjs";
-import { matchingTest } from "../models/test-model.mjs";
 import { DEFAULT_VISION_PROMPT } from "../features/vision.mjs";
 import { plain, balanceDetails, modeTarget, providerConfig, providerIds, imageConnectionId } from "./api-common.mjs";
 
@@ -44,7 +43,7 @@ function describeLastAccount(record) {
  * 把配置的结果整理成给前端看的一小段（不含密钥）。
  * @param {object} cfg resolveConfig 的结果
  * @param {object|null} image resolveImageConfig 的结果（对话配置不完整时 cfg 里没有它，所以单独传）
- * @returns {{ok:boolean,error?:string,label?:string,model?:string,image:null|{ok:boolean,label?:string,model?:string,error?:string,testOk?:boolean}}} 概况
+ * @returns {{ok:boolean,error?:string,label?:string,model?:string,image:null|{ok:boolean,label?:string,model?:string,error?:string}}} 概况
  */
 function summarize(cfg, image) {
 	return {
@@ -97,7 +96,9 @@ function matchesConnection(cfg, saved) {
 }
 
 /** 只把仍然匹配的配置编号发给面板，指纹留在本机。 */
-export function testedProviders(args, state, connections = passedConnections(state), draws = readImageTests(state)) {
+export function testedProviders(args, state) {
+	const connections = passedConnections(state);
+	const draws = readImageTests(state);
 	return providerIds(args).filter(id => {
 		const saved = connections.find(entry => entry.provider === id);
 		if (!saved && !draws.some(entry => entry.provider === id)) return false;
@@ -163,22 +164,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache) {
 	}
 	const balanceInfo = cfg.ok && supportsBalance(cfg) ? cachedBalanceInfo(cfg, state) : null;
 	const balance = balanceInfo?.text;
-	const test = matchingTest(cfg, state.test);
 	const configs = taskConfigs(args, cfg);
-	const image = resolveImageConfig(args);
-	const config = summarize(cfg, image);
-	const draws = readImageTests(state);
-	if (image?.ok && draws.length) {
-		const id = imageConnectionId(image, args.Policy);
-		config.image.testOk = draws.find(entry => entry.id === id)?.ok;
-	}
-	const connections = passedConnections(state);
-	// 同一供应商可以有不同的任务模型和档位，按实际连接核对通过记录。
-	const testedTasks = Object.keys(configs).filter(task => {
-		const config = configs[task];
-		if (task === "vision" && !config.vision) return false;
-		return connections.some(entry => entry.provider === config.provider && matchesConnection(config, entry));
-	});
 	const records = Array.isArray(state.history) ? state.history : [];
 	const finished = records.filter(entry => entry.ok === true && typeof entry.ms === "number");
 	const total = (state.ok ?? 0) + (state.fail ?? 0);
@@ -200,7 +186,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache) {
 		fromArgs: ["Provider", ...SECRET_NAMES].filter(name => args[name] && !Object.hasOwn(saved, name)),
 		providers: describeProviders(),
 		imageOnlyPattern: IMAGE_ONLY_PATTERN.source,
-		testedProviders: testedProviders(args, state, connections, draws),
+		testedProviders: testedProviders(args, state),
 		builtin: { plain: defaultSystemPrompt(false), draw: defaultSystemPrompt(true), compose: DEFAULT_COMPOSE_PROMPT, vision: DEFAULT_VISION_PROMPT },
 		limits: { timeout: TIMEOUT, custom: MAX_CUSTOM },
 		defaults: { userAgent: USER_AGENT, accountText: ARGUMENT_DEFAULTS.AccountText },
@@ -213,11 +199,12 @@ export function buildView({ saved, args } = settingsSnapshot(), cache) {
 		stats,
 		performance: performanceByModel(records),
 		history: records.map(describeEntry),
-		config,
+		config: summarize(cfg, resolveImageConfig(args)),
 		status: {
-			testedTasks,
-			test: test ? describeTest(test) : "",
-			testOk: test ? test.ok : null,
+			// 旧面板会调用 testedTasks.includes 并回显最近测试。历史结果只用于供应商列表。
+			testedTasks: [],
+			test: "",
+			testOk: null,
 			balance: balance ?? null,
 			balanceSupported: Boolean(balanceInfo),
 			...(balanceInfo && { balanceInfo: balanceDetails(balanceInfo) }),

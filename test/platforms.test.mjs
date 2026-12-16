@@ -138,6 +138,17 @@ test("Quantumult X：只有 [rewrite_local] 和 [mitm]，没有注释和参数�
 	assert.deepEqual(section(files["Quantumult X"], "[mitm]"), [`hostname = ${HOSTS.join(", ")}`]);
 });
 
+test("Quantumult X：发布面板更新时只改变官方重写中的面板脚本地址", () => {
+	const official = { scriptBase: DEFAULT_SCRIPT_BASE };
+	const plain = renderQuanX(official);
+	for (const webHash of ["14718f94be2a", "123456789abc"]) {
+		assert.equal(renderQuanX({ ...official, webHash }), plain.replace("SiriLLM.web.js", "SiriLLM.web.js?v=" + webHash));
+		for (const scriptBase of ["", BASE]) {
+			assert.equal(renderQuanX({ scriptBase, webHash }), renderQuanX({ scriptBase }));
+		}
+	}
+});
+
 test("Stash：顶层键的顺序、单引号字符串、日期只取年月日、版本，和用户的 .stoverride 一样的缩进", () => {
 	const all = lines(files.Stash);
 	assert.deepEqual(

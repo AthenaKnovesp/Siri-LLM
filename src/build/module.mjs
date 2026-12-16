@@ -124,12 +124,16 @@ export function renderLoon({ date, scriptBase = "" }) {
 /**
  * 生成 Quantumult X 重写（.quanx.conf）的文本。没有参数、没有面板：设置都在网页设置面板里改。
  * 需要请求体的用 script-analyze-echo-response（它会等请求体），其余用 script-echo-response。
- * @param {{scriptBase?:string}} options scriptBase 同 renderModule
+ * @param {{scriptBase?:string,webHash?:string}} options 官方订阅按面板脚本内容更新地址，避免 QX 沿用旧脚本。
  * @returns {string} 重写文件内容
  */
-export function renderQuanX({ scriptBase = "" }) {
+export function renderQuanX({ scriptBase = "", webHash }) {
 	const at = scriptUrl(scriptBase);
-	return ["[rewrite_local]", ...HOOKS.map(({ name, pattern, wait }) => `${pattern} url ${wait ? "script-analyze-echo-response" : "script-echo-response"} ${at(name)}`), "", "[mitm]", `hostname = ${HOSTS.join(", ")}`, ""].join("\n");
+	const rules = HOOKS.map(({ name, pattern, wait }) => {
+		const version = name === "web" && scriptBase === DEFAULT_SCRIPT_BASE && webHash ? "?v=" + webHash : "";
+		return `${pattern} url ${wait ? "script-analyze-echo-response" : "script-echo-response"} ${at(name)}${version}`;
+	});
+	return ["[rewrite_local]", ...rules, "", "[mitm]", `hostname = ${HOSTS.join(", ")}`, ""].join("\n");
 }
 
 /** 此条目由用户加入 QX 主配置，远程重写不会安装本机 HTTP 服务。 */

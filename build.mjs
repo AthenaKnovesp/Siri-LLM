@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { build } from "esbuild";
 import { bundleOptions } from "./bundle-options.mjs";
@@ -15,6 +16,7 @@ const scriptBase = process.env.SCRIPT_BASE ?? DEFAULT_SCRIPT_BASE;
 
 mkdirSync("dist", { recursive: true });
 await build({ ...bundleOptions, logLevel: "info" });
+const webHash = createHash("sha256").update(readFileSync("dist/SiriLLM.web.js")).digest("hex").slice(0, 12);
 
 const pad = n => String(n).padStart(2, "0");
 const now = new Date();
@@ -23,7 +25,7 @@ const options = { version, date, scriptBase };
 const files = {
 	"Siri.LLM.sgmodule": renderModule(options),
 	"Siri.LLM.lpx": renderLoon(options),
-	"Siri.LLM.quanx.conf": renderQuanX(options),
+	"Siri.LLM.quanx.conf": renderQuanX({ ...options, webHash }),
 	"Siri.LLM.oauth.quanx.conf": renderQuanXOAuth(options),
 	"Siri.LLM.stoverride": renderStash(options),
 };
