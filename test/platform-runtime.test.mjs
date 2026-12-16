@@ -676,7 +676,7 @@ test("Quantumult X：ChatGPT 判断绘图意图，只有绘图请求才使用中
 	assert.deepEqual(JSON.parse(calls[3].body), { model: "gpt-image-2", prompt: "a penguin" });
 });
 
-test("Quantumult X：订阅档位待验证可保存，匹配回执决定分配与正式请求，清除缓存后重新验证", async () => {
+test("Quantumult X：订阅 Fast 降档仍需验证思考强度，通过后可分配且 Siri 继续请求 Fast", async () => {
 	const qx = createQuantumultX();
 	const post = await openQxPanel(qx);
 	login(qx);
@@ -685,10 +685,10 @@ test("Quantumult X：订阅档位待验证可保存，匹配回执决定分配�
 	qx.globals.$task.fetch = async request => {
 		requests.push(JSON.parse(request.body));
 		const output = [{ type: "message", content: [{ type: "output_text", text: "验证通过" }] }];
-		const response = { status: "completed", reasoning: { effort }, output };
+		const response = { status: "completed", reasoning: { effort }, service_tier: "default", output };
 		return { statusCode: 200, headers: {}, body: "data: " + JSON.stringify({ type: "response.completed", response }) + "\n\n" };
 	};
-	const set = { OpenAIAuthType: "chatgpt", OpenAIAccountId: chatAccount.id, OpenAIModel: "gpt-6-luna", OpenAIEffort: "high" };
+	const set = { OpenAIAuthType: "chatgpt", OpenAIAccountId: chatAccount.id, OpenAIModel: "gpt-6-luna", OpenAIEffort: "none", OpenAIAccountSpeed: "fast" };
 	const assign = () => post("save", { set: { Provider: "openai" } });
 	const check = () => post("test", { editingProvider: "openai" });
 	assert.equal((await post("save", { set })).ok, true);
@@ -697,11 +697,12 @@ test("Quantumult X：订阅档位待验证可保存，匹配回执决定分配�
 	for (effort of [undefined, "low"]) {
 		const result = await check();
 		assert.equal(result.ok, true);
-		assert.match(result.pending, /待验证/);
+		assert.match(result.pending, /思考强度.*待验证/);
+		assert.doesNotMatch(result.pending, /速度/);
 		assert.deepEqual((await post("state")).testedProviders, []);
 		assert.match((await assign()).error, /待验证/);
 	}
-	effort = "high";
+	effort = "none";
 	assert.equal((await check()).pending, undefined);
 	assert.deepEqual((await assign()).testedProviders, ["openai"]);
 	const askSiri = async () => joinDeltas(parseFrames((await run(qx, "SiriLLM.request.js", { body: ask })).body)).json.content;
@@ -709,7 +710,8 @@ test("Quantumult X：订阅档位待验证可保存，匹配回执决定分配�
 	await post("clear-model-cache");
 	assert.match(await askSiri(), /待验证/);
 	assert.equal((await post("state")).history[0].metrics.calls, 0);
-	assert.deepEqual(requests.map(req => req.reasoning.effort), ["high", "high", "high", "high"]);
+	assert.equal(requests.length, 4);
+	assert.ok(requests.every(req => req.reasoning.effort === "none" && req.service_tier === "priority"));
 });
 
 test("Quantumult X：账号 Fast 单独启用，记录降档，尊重目录限制和明确拒绝", async () => {

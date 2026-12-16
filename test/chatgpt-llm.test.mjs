@@ -73,7 +73,7 @@ test("ChatGPT 账号配置只在发送时注入令牌，Responses 使用订阅�
 	assert.deepEqual((await callModel(config, messages)).toolCalls, [], "无绘图授权时丢弃工具");
 });
 
-test("ChatGPT 不套用同名官方 API 的 Fast 声明，试测收到 priority 回执后才可正式调用", async t => {
+test("ChatGPT Fast 缺少回执仍拦截，降到 Standard 可用且后续仍请求 priority", async t => {
 	qx.reset();
 	save();
 	const config = cfg({ Custom_abc_Model: "gpt-6.1-terra", Custom_abc_AccountSpeed: "fast" });
@@ -88,18 +88,21 @@ test("ChatGPT 不套用同名官方 API 的 Fast 声明，试测收到 priority 
 	});
 	await assert.rejects(callModel(config, []), /待验证/);
 	assert.equal(fetch.mock.callCount(), 0);
-	for (reported of [undefined, "default"]) {
-		const result = await testModel(config);
-		assert.equal(result.ok, true);
-		assert.match(result.pending, /待验证/);
-		await assert.rejects(callModel(config, []), /待验证/);
-	}
+	const missing = await testModel(config);
+	assert.ok(missing.ok && missing.pending);
+	await assert.rejects(callModel(config, []), /待验证/);
+	reported = "default";
+	const downgraded = await testModel(config);
+	assert.ok(downgraded.ok && !downgraded.pending);
+	assert.equal(downgraded.metrics.mode.reportedSpeed, "standard");
+	assert.equal((await callModel(config, [])).text, "收到");
+	await assert.rejects(callModel(config, [], { tools: [IMAGE_TOOL] }), /待验证/);
 	reported = "priority";
 	assert.equal((await testModel(config)).pending, undefined);
 	const metrics = {};
 	await callModel(config, [], { metrics });
 	await assert.rejects(callModel(config, [], { tools: [IMAGE_TOOL] }), /待验证/);
-	assert.equal(fetch.mock.callCount(), 4);
+	assert.equal(fetch.mock.callCount(), 5);
 	assert.deepEqual([metrics.mode.speed, metrics.mode.reportedSpeed, metrics.mode.accepted], ["fast", "fast", true]);
 });
 

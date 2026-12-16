@@ -35,6 +35,8 @@ function levelStatus(cfg, { caps, official }, last, field, value, wireSpeed) {
 	if (denied?.includes(value) || caps[field] && !caps[field].includes(value) ||
 		official[field] && !official[field].includes(value) || last?.accepted === false) return "unsupported";
 	if (last?.accepted && (effort ? last.reportedEffort : last.reportedSpeed) === value) return "tested";
+	// 上游接受 Fast 但按 Standard 执行时允许继续请求 Fast，保留真实回执。
+	if (!effort && value === "fast" && last?.accepted && last.reportedSpeed === "standard") return "downgraded";
 	if (caps[field]) {
 		if (!effort && cfg.thirdParty && cfg.format !== "anthropic" &&
 			((value === "fast" && !!caps.priority !== (wireSpeed === "priority")) ||

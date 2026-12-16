@@ -309,9 +309,11 @@ export function client(boot) {
 		}
 		const mode = m.mode;
 		if (!mode || !m.calls) return detail.join(SEP);
-		const compare = (label, selected, sent, actual) => {
-			const parts = [label + "　面板 " + modeLabel(selected), "发送 " + (sent ? modeLabel(sent) : "未指定"), "上游 " + (actual ? modeLabel(actual) : "未确认")];
-			if (sent && actual && sent !== actual) {
+		const compare = (label, sent, actual) => {
+			const request = label + "：发送 " + (sent ? modeLabel(sent) : "未指定");
+			if (sent === actual) return request;
+			const parts = [request, "实际 " + (actual ? modeLabel(actual) : "未确认")];
+			if (sent && actual) {
 				const tiers = ["standard", "fast", "ultrafast"];
 				parts.push(label === "速度" && tiers.indexOf(actual) < tiers.indexOf(sent) ? "上游降档" : "档位不一致");
 			}
@@ -320,8 +322,8 @@ export function client(boot) {
 		return [
 			detail.join(SEP),
 			[image ? "绘图前的对话模型" : "", apiLabel(mode.format), mode.accepted === true ? "请求已接受" : mode.accepted === false ? "参数被拒绝" : "", "思考 Token " + (mode.reasoningTokens ?? "未知")].filter(Boolean).join(SEP),
-			compare("思考", mode.selectedEffort, mode.effort, mode.reportedEffort),
-			compare("速度", mode.selectedSpeed, mode.speed, mode.reportedSpeed),
+			compare("思考", mode.effort, mode.reportedEffort),
+			compare("速度", mode.speed, mode.reportedSpeed),
 		].join("\n");
 	};
 
@@ -774,7 +776,7 @@ export function client(boot) {
 		"已缓存 " + cache.count + " 个模型",
 		new Date(cache.t).toLocaleString("zh-CN", { hour12: false }),
 	].filter(Boolean).join(SEP) : "尚未缓存";
-	const MODE_STATUS = { unknown: "待验证", documented: "官方文档", declared: "上游声明", tested: "实测通过", unsupported: "不支持" };
+	const MODE_STATUS = { unknown: "待验证", documented: "官方文档", declared: "上游声明", tested: "实测通过", downgraded: "实际 Standard", unsupported: "不支持" };
 	const modeCard = () => {
 		const p = editor();
 		if (imageOnly(p)) return p.oauth ? foot("请选择对话模型。绘图需另配 API Key 或中转。")

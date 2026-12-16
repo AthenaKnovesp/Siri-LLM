@@ -91,7 +91,7 @@ You can assign a profile once it passes the relevant test and its settings are c
 
 **每系最新** (Latest in each family) uses dashed outlines to mark the latest models. Older versions remain searchable and selectable. Choose **全部** (All) to hide the outlines. Icons are hints. Effort and speed require a provider declaration, an exact match in official API documentation, or a matching response from a test. API documentation does not apply to subscriptions or relays with the same model name. Tap **刷新模型** (Refresh models) to update the catalog.
 
-You can save settings marked **待验证** (Pending). Tap **测试连接** (Test connection) to try them. With image generation enabled, use **测试工具组合** (Test with tools) to verify the same settings with tools. This checks the tool call without generating an image. Pending combinations stay blocked for new assignments and regular requests until the provider confirms the requested values.
+You can save settings marked **待验证** (Pending). Tap **测试连接** (Test connection) to try them. With image generation enabled, use **测试工具组合** (Test with tools) to verify the same settings with tools. This checks the tool call without generating an image. Pending combinations stay blocked for new assignments and regular requests. If the provider accepts a Fast request and explicitly reports Standard, the speed check passes. The panel shows **Fast · 实际 Standard** and future requests still ask for Fast.
 
 To find image models for an existing API key or relay, select its profile under **任务分配 → 绘图** and tap **识别绘图模型**. Use the recommendation or pick a model manually. Checking the catalog does not generate an image. ChatGPT can decide when to draw while the selected profile handles image generation.
 
@@ -119,7 +119,7 @@ Tests use built-in samples and don’t read your personal conversations or photo
 ### Request statistics and balances
 
 - **概览 → 统计数据** (Overview → Statistics) shows the success rate, request count, balance, and average duration of recent successful requests. The Recent requests section lists the model, time spent at each stage, and number of calls for each request.
-- Compare your selected settings with the parameters sent and the provider’s reported values in connection test details, task test details, or Recent requests. If the provider uses a lower tier, the panel keeps the answer and flags the difference. Missing confirmation is marked as unconfirmed.
+- Check the requested effort and speed in connection test details, task test details, or Recent requests. The panel shows the provider’s reported value only when it differs from the requested value. If the provider uses a lower tier, the panel keeps the answer and flags the difference. Missing confirmation is marked as unconfirmed.
 - DeepSeek and [custom providers](docs/USAGE.md#自定义服务商) with balance queries enabled can show the balance, last update time, and cache status. A failed refresh marks the previous reading as stale. The account script skips balance queries when the account name template omits `{balance}`.
 
 ### Relay compatibility and performance

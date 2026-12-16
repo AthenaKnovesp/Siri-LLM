@@ -286,7 +286,7 @@ test("对话测试不附带绘图工具，DeepSeek 可以按所选思考强度�
 	const [context] = feedback;
 	assert.equal(context.querySelector("details").querySelector(".check-error"), null);
 	assert.equal(JSON.parse(requests[0].body).tools, undefined);
-	assert.match(context.textContent, /多轮对话[\s\S]*发送 High/);
+	assert.match(context.textContent, /多轮对话[\s\S]*思考：发送 High · 实际 未确认/);
 	assert.equal(requests.length, 1);
 });
 
@@ -310,7 +310,7 @@ test("连接测试和能力检测的验证结果能同步给正在查看的供�
 	assert.equal(requests.length, 2);
 });
 
-test("连接测试和最近请求分别展示指定、发送和回报档位，未知和零值区分显示", async t => {
+test("连接测试和最近请求只在档位不同或回执缺失时补充实际值，未知和零值区分显示", async t => {
 	const mode = { format: "responses", speed: "fast", selectedSpeed: "fast", effort: "low", reportedSpeed: "standard", reasoningTokens: 0 };
 	const panel = await openPanel({ args, seed: () => {
 		recordRequest({ ok: true, feature: "chat", model: "alias", ms: 500, metrics: { calls: 1, mode } });
@@ -322,7 +322,10 @@ test("连接测试和最近请求分别展示指定、发送和回报档位，�
 	assert.match(summary, /Siri 对话 · alias.*0\.5 秒.*成功/);
 	assert.doesNotMatch(summary, /调用|Responses|Token|面板|上游/);
 	assert.match(log.querySelector(".check-body").textContent, /Responses.*思考 Token 0/);
-	assert.match(log.querySelector(".check-body").textContent, /上游降档/);
+	assert.deepEqual(log.querySelector(".check-body").textContent.split("\n").slice(-2), [
+		"思考：发送 Low · 实际 未确认",
+		"速度：发送 Fast · 实际 Standard · 上游降档",
+	]);
 	const requests = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, JSON.stringify({
 		choices: [{ message: { content: "pong" } }], service_tier: "priority",
 	})));
@@ -336,8 +339,7 @@ test("连接测试和最近请求分别展示指定、发送和回报档位，�
 	const text = details.textContent;
 	assert.match(text, /调用 1 次.*模型 \d+ ms/);
 	assert.match(text, /思考 Token 未知/);
-	assert.match(text, /面板 High.*发送 High.*上游 未确认/);
-	assert.match(text, /面板 Fast.*发送 Fast.*上游 Fast/);
+	assert.deepEqual(text.split("\n").slice(-2), ["思考：发送 High · 实际 未确认", "速度：发送 Fast"]);
 	assert.match(option(panel, "响应速度", "fast").textContent, /实测通过/);
 	assert.equal(option(panel, "思考强度", "high").textContent, "High · 待验证");
 	assert.equal(requests.length, 1);

@@ -146,7 +146,7 @@ test("QX GPT 副本按订阅顺序显示模型名称，传递 slug 和 Fast，�
 	const sent = JSON.parse(mock.mock.calls.at(-1).arguments[0].body);
 	assert.equal(sent.model, "gpt-z");
 	assert.equal(sent.service_tier, "priority");
-	assert.match(panel.section(CARD).textContent, /面板 Fast.*发送 Fast.*上游 Fast/);
+	assert.match(panel.section(CARD).querySelector(".result").querySelector("details").textContent, /速度：发送 Fast$/);
 	assert.doesNotMatch(panel.section(CARD).textContent, /priority|档位不一致|上游降档/);
 	assert.match(panel.value(CARD, "响应速度"), /Fast · 实测通过/);
 	panel.button("完成").click();
@@ -404,4 +404,31 @@ test("QX 面板一次读取账号，订阅同名模型不继承 API 档位，退
 	assert.doesNotMatch(JSON.stringify(view), /mock-access-token|mock-refresh-token/);
 	saveAccounts();
 	assert.equal(buildView().config.ok, false);
+});
+
+test("QX 的 Luna 请求 None 和 Fast，回报 None 和 Standard 后面板显示通过及实际速度", async t => {
+	qx.reset();
+	saveAccounts(account);
+	unrefTimers(t);
+	const fetch = t.mock.method($task, "fetch", async () => {
+		const response = { status: "completed", reasoning: { effort: "none" }, service_tier: "default",
+			output: [{ type: "message", content: [{ type: "output_text", text: "pong" }] }] };
+		return { statusCode: 200, headers: {}, body: "data: " + JSON.stringify({ type: "response.completed", response }) + "\n\n" };
+	});
+	const set = { ...settings, OpenAIModel: "gpt-6-luna", OpenAIEffort: "none", OpenAIAccountSpeed: "fast" };
+	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set }) });
+	panel.cardButton(CARD, "测试连接").click();
+	await panel.settle();
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.equal(panel.value(CARD, "思考强度"), "None · 实测通过");
+	assert.equal(panel.value(CARD, "响应速度"), "Fast · 实际 Standard");
+	assert.match(panel.section(CARD).textContent, /测试通过/);
+	const details = panel.section(CARD).querySelector(".result").querySelector("details");
+	assert.deepEqual(details.textContent.split("\n").slice(-2), [
+		"思考：发送 None",
+		"速度：发送 Fast · 实际 Standard · 上游降档",
+	]);
+	assert.doesNotMatch(panel.section(CARD).textContent, /档位未确认|速度 fast 待验证/);
+	assert.deepEqual(buildView().testedProviders, ["openai"]);
+	assert.equal(readSettings().OpenAIAccountSpeed, "fast");
 });

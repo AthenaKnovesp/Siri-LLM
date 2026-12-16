@@ -70,7 +70,7 @@ test("Responses、Claude、DeepSeek 和 Azure 均按协议生成字段，保留�
 	assert.deepEqual([azure.reasoning_effort, azure.service_tier], ["low", "fast"]);
 });
 
-test("未声明配置可保存待验证。仅匹配回执允许正式调用，刷新撤档后再次拦截", async t => {
+test("未声明的 Fast 可在明确降至 Standard 后使用，刷新撤档后再次拦截", async t => {
 	surge.reset();
 	setInput({ argument: JSON.stringify(relay) });
 	const values = { RelayEffort: "high", RelaySpeed: "fast" };
@@ -90,17 +90,18 @@ test("未声明配置可保存待验证。仅匹配回执允许正式调用，�
 	const cfg = resolveConfig({ ...relay, ...values });
 	const view = await api("save", { set: values });
 	assert.match(view.modes.chat.pending, /待验证/);
-	for (let i = 0; i < 2; i++) {
-		const result = await api("test", { values });
-		assert.ok(result.ok && result.pending);
-		assert.deepEqual((await api("state")).testedProviders, []);
-		await assert.rejects(callModel(cfg, []), /待验证/);
-		await assert.rejects(api("save", { set: { ComposeProvider: "relay" } }), /待验证/);
-		assert.equal(posts.length, i + 1);
-	}
+	const result = await api("test", { values });
+	assert.ok(result.ok && result.pending);
+	assert.deepEqual((await api("state")).testedProviders, []);
+	await assert.rejects(callModel(cfg, []), /待验证/);
+	await assert.rejects(api("save", { set: { ComposeProvider: "relay" } }), /待验证/);
+	assert.equal(posts.length, 1);
 	assert.equal((await api("test", { values })).pending, undefined);
-	assert.deepEqual((await api("state")).testedProviders, ["relay"]);
+	const saved = await api("save", { set: { ComposeProvider: "relay" } });
+	assert.deepEqual(saved.testedProviders, ["relay"]);
+	assert.equal(option(saved.modes.compose.speed, "fast"), "downgraded");
 	assert.equal((await callModel(cfg, [])).text, "pong");
+	assert.equal(option((await caps()).speed, "fast"), "tested");
 	assert.equal(gets.length, 1);
 	list = [{ id: "m", service_tiers: ["default"] }];
 	const refresh = await caps({ force: true });
@@ -113,7 +114,7 @@ test("未声明配置可保存待验证。仅匹配回执允许正式调用，�
 	assert.equal((await api("clear-model-cache")).ok, true);
 	assert.equal((await api("state")).modes.chat.cache.status, "empty");
 	assert.equal(gets.length, 2);
-	assert.equal(posts.length, 4);
+	assert.equal(posts.length, 3);
 });
 
 test("工具限制只影响携带工具的对话，切换 Responses 或单独关闭思考可解除冲突", async () => {
