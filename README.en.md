@@ -16,8 +16,8 @@ Siri-LLM uses the Qianwen (千问) extension on iOS to route Siri questions, Com
 
 The scripts run in a proxy app on your device. You don’t need to host a separate server. Supported providers include Grok, Claude, GPT, Gemini, DeepSeek, and [custom providers](docs/USAGE.md#自定义服务商). You’ll need API credentials for your provider, which may charge for requests.
 
-> **Upgrading from source**
-> The credential protection and provider compatibility fixes have yet to ship in `dist/`. Update all five scripts together, re-enter any API keys you saved in the panel, and test your connections again. Keys, extra request headers, and request bodies saved by the old panel won’t migrate automatically. If you use module arguments, check that each key matches its endpoint. See [Configuration and security](docs/USAGE.md#配置来源与安全).
+> **Upgrade notice**
+> Update all five scripts together. Keys, extra request headers, and request bodies saved by the old panel won’t migrate automatically. Re-enter any API keys you saved in the old panel and test your connections again. If you use module arguments, check that each key matches its endpoint. See [Configuration and security](docs/USAGE.md#配置来源与安全).
 
 ## Installation
 
