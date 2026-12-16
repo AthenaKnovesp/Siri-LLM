@@ -1,14 +1,15 @@
 import { resolveConfig, resolveImageConfig } from "../config/config.mjs";
 import { customName, customProviderId, parseIds, parseProviderId } from "../config/custom.mjs";
 import { isEnabled } from "../features/features.mjs";
+import { readState } from "../core/state.mjs";
 import { modeView } from "../models/mode-view.mjs";
 import { TASKS } from "../models/modes.mjs";
-import { PROVIDERS } from "../config/providers.mjs";
+import { PROVIDERS, resolveProviderName } from "../config/providers.mjs";
 import { persistSettings, settingsSnapshot } from "../config/settings.mjs";
 import { BLOCKED, ORIGIN_ERROR } from "../security/credentials.mjs";
 import { isSettingName, normalizeValues, validateBalanceSettings } from "../config/settings-rules.mjs";
 import { modeTarget, providerConfig, ApiError } from "./api-common.mjs";
-import { buildView } from "./view.mjs";
+import { buildView, testedProviders } from "./view.mjs";
 
 /**
  * 把面板里还没保存的修改盖在当前设置上，得到「现在保存会是什么样」的参数。
@@ -54,18 +55,25 @@ function validateModes(args, previous, changed, cache) {
 	for (const [id, { arg }] of Object.entries(PROVIDERS)) track(id, arg);
 	for (const id of parseIds(args.CustomIds)) track(customProviderId(id), customName(id, ""));
 
+	const draw = resolveProviderName(args.ImageProvider);
+	if (draw && (changed.has("ImageProvider") || edited.has(draw)) && providerConfig(args, draw).imageOnly === "provider" && !testedProviders(args, readState()).includes(draw)) {
+		throw new ApiError("请先在该配置中通过绘图测试。", 400, draw, "image");
+	}
 	const active = new Set();
 	for (const [task, name] of Object.entries({ chat: "普通对话", compose: "写作", vision: "视觉智能" })) {
 		const cfg = resolveConfig(args, task);
 		active.add(cfg.provider);
-		if (!cfg.ok || (!cfg.effort && !cfg.speed)) continue;
 		const prefix = TASKS[task];
 		const provider = task === "chat" ? "Provider" : prefix + "Provider";
-		const fields = [provider, prefix + "Model", prefix + "Effort", prefix + "Speed", "ReasoningEffort", "Speed"];
-		if (!args[provider]) fields.push("Provider");
+		const modelChanged = edited.has(cfg.provider) || changed.has(provider) || changed.has(prefix + "Model") || (!args[provider] && changed.has("Provider"));
+		if (cfg.imageOnly && modelChanged) {
+			throw new ApiError(`${name}：${cfg.error}`, 400, cfg.provider, task);
+		}
+		if (!cfg.ok || (!cfg.effort && !cfg.speed)) continue;
+		const fields = [prefix + "Effort", prefix + "Speed", "ReasoningEffort", "Speed"];
 		const target = modeTarget(args, task);
 		const toolsChanged = target === "chat" && !!cfg.image?.ok !== (isEnabled(previous, "chat") && !!resolveImageConfig(previous)?.ok);
-		if (!edited.has(cfg.provider) && !toolsChanged && previous[provider] === args[provider] && !fields.some(field => changed.has(field))) continue;
+		if (!modelChanged && !toolsChanged && previous[provider] === args[provider] && !fields.some(field => changed.has(field))) continue;
 		const { conflict } = modeView(cfg, target, undefined, cache);
 		if (conflict) throw new ApiError(`${name}：${conflict}`, 400, cfg.provider, task);
 	}

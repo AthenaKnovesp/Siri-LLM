@@ -52,10 +52,12 @@ for (const [mode, vars] of [
 
 	test(`${mode}：正文、说明文字、链接和主按钮的对比度不低于 4.5:1`, () => {
 		for (const token of ["--text", "--muted", "--link"]) {
-			for (const bg of ["--bg", "--surface", "--thin", "--field", "--pick", "--soft"]) check(token, bg);
+			for (const bg of ["--bg", "--surface", "--thin", "--field", "--pick", "--soft", "--bar"]) check(token, bg);
 		}
 		check("--on-accent", "--accent");
 		check("--on-accent", "--toast");
+		assert.notEqual(vars["--bar"], vars["--surface"]);
+		assert.notEqual(vars["--bar"], vars["--bg"]);
 	});
 
 	test(`${mode}：接管开关与行背景、白色滑块的对比度不低于 3:1`, () => {
@@ -76,7 +78,9 @@ for (const [mode, vars] of [
 }
 
 test("静态面板：卡片和弹层使用纯色，不做背景模糊或装饰性动画", () => {
-	assert.match(STYLE, /\.card,\.tabs,\.appbar,\.savebar,\.notice,\.sheet,\.dialog\{background:var\(--surface\)\}/);
+	assert.match(STYLE, /\.card,\.appbar,\.notice,\.sheet,\.dialog\{background:var\(--surface\)\}/);
+	assert.match(STYLE, /\.tabs,\.savebar\{background:var\(--bar\)/);
+	assert.match(STYLE, /\.tab\[aria-current=page\]\{background:var\(--accent\);color:var\(--on-accent\)/);
 	assert.doesNotMatch(STYLE, /backdrop-filter|gradient\(|mask-composite|\.lens|glass-bg|type=range/);
 	assert.deepEqual(STYLE.match(/@keyframes [\w-]+/g), ["@keyframes spin"], "只保留加载指示器动画");
 });
@@ -126,7 +130,9 @@ test("模型搜索和筛选并排，能力图标靠右排列", () => {
 	assert.doesNotMatch(STYLE, /\.pick \.caps\{[^}]*(max-width|flex-wrap)/);
 });
 
-test("概览按任务复用供应商图标，长模型名可换行，连接状态靠右", () => {
+test("模型名称单行省略，思考和速度在下方分别显示，连接状态靠右", () => {
+	assert.match(STYLE, /\.provider \.l1,\.provider p\.l2,\.pick>\.grow,\.hero \.big\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
+	assert.match(STYLE, /\.provider-modes\{display:flex;flex-wrap:wrap/);
 	assert.match(STYLE, /:is\(\.row\.provider,\.hero\) \.chip\{[^}]*var\(--thin\)/);
 	assert.match(STYLE, /\.hero \.row\{[^}]*overflow-wrap:anywhere/);
 	assert.match(STYLE, /\.hero \.badge\{margin-left:auto\}/);

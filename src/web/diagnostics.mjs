@@ -9,7 +9,7 @@ import { failureText } from "../llm/index.mjs";
 import { loadArgs } from "../config/settings.mjs";
 import { readState, recordTest } from "../core/state.mjs";
 import { testModel } from "../models/test-model.mjs";
-import { WAIT, plain, balanceDetails, editorArgs, ApiError } from "./api-common.mjs";
+import { WAIT, plain, balanceDetails, editorArgs, imageConnectionId, ApiError } from "./api-common.mjs";
 import { draftArgs } from "./save.mjs";
 
 const DRAW_PROMPT = "a baby penguin on an ice floe, flat illustration";
@@ -32,25 +32,33 @@ export async function test({ values, prompt, capability, editingProvider }) {
 
 /**
  * 用草稿里的设置画一张图（测试绘图）。
- * @param {{values?:object,prompt?:string}} body values 是草稿；prompt 是画图的描述，不填就画一只小企鹅
+ * @param {{values?:object,prompt?:string,editingProvider?:string}} body 编辑器传入纯绘图配置 ID 时单独测试，不改变任务分配
  * @returns {Promise<object>} { ok, label, model, ms, mime, width, height, size, b64 | error }
  */
-export async function draw({ values, prompt }) {
+export async function draw({ values, prompt, editingProvider }) {
 	const args = draftArgs(values);
+	if (editingProvider !== undefined) {
+		const cfg = resolveConfig(editorArgs(args, editingProvider));
+		if (cfg.imageOnly !== "provider") throw new ApiError("请先选择纯绘图模型。");
+		args.ImageProvider = editingProvider;
+	}
 	const image = resolveImageConfig(args);
 	if (!image) return { ok: false, error: "还没有选绘图的服务商。" };
 	if (!image.ok) return { ok: false, error: plain(image.error) };
 	const text = (typeof prompt === "string" ? prompt.trim().slice(0, 2000) : "") || DRAW_PROMPT;
 	const started = Date.now();
-	const base = { label: image.label, model: image.model };
+	let result;
 	try {
 		const bytes = await generateImage(image, text, { timeout: WAIT.draw, ...(args.Policy && { policy: args.Policy }) });
 		// 和 Siri 里画图走同样的检查，面板上能看到的才是真正能用的
 		const info = inspectImage(bytes);
-		return { ok: true, ...base, ms: Date.now() - started, mime: info.mime, width: info.width, height: info.height, size: bytes.length, b64: bytesToBase64(bytes) };
+		result = { ok: true, mime: info.mime, width: info.width, height: info.height, size: bytes.length, b64: bytesToBase64(bytes) };
 	} catch (error) {
-		return { ok: false, ...base, ms: Date.now() - started, error: failureText(error, ...requestSecrets(image)) };
+		result = { ok: false, error: failureText(error, ...requestSecrets(image)) };
 	}
+	const ms = Date.now() - started;
+	if (editingProvider !== undefined) recordTest({ kind: "image", ok: result.ok, ms, provider: image.provider, connectionId: imageConnectionId(image, args.Policy) });
+	return { ...result, label: image.label, model: image.model, ms };
 }
 
 /**

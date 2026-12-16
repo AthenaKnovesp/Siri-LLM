@@ -1,5 +1,6 @@
 import { requestSecrets, safeError } from "../security/redact.mjs";
 import { fetch } from "../core/deps.mjs";
+import { secondsLeft } from "../core/budget.mjs";
 import { headerOf } from "../core/headers.mjs";
 import { UpstreamError, apiRoot, errorMessage, failureText, notJsonError, requestHeaders } from "../llm/index.mjs";
 import { EFFORTS, SPEEDS, normalizeSpeed } from "./modes.mjs";
@@ -8,6 +9,7 @@ import { GEMINI_ROOT, splitServiceURL } from "../config/urls.mjs";
 
 /** 最多返回多少个模型名（个别中转会列出上千个） */
 const MAX_MODELS = 500;
+const MAX_PAGES = 20;
 
 /** 不是用来对话的模型：嵌入、重排、语音、审核、画图 / 视频生成。选对话模型时默认藏起来 */
 const NOT_CHAT = /embed|rerank|tts|transcribe|whisper|moderation|dall-e|gpt-image|imagen|nano-banana|gemini-[a-z0-9.-]*-image|stable-diffusion|sdxl|flux|seedream|seedance|kling|cogview|recraft|grok-imagine/i;
@@ -18,6 +20,8 @@ const NOT_CHAT = /embed|rerank|tts|transcribe|whisper|moderation|dall-e|gpt-imag
  * @returns {boolean} 不像嵌入、语音、画图这类模型就返回 true
  */
 export const isChatModel = id => !NOT_CHAT.test(id);
+
+const queryName = pair => decodeURIComponent(pair.split("=", 1)[0]);
 
 /**
  * OpenAI 兼容（含 Responses）和 Claude 都用 GET {前缀}/models。Claude 未指定 limit 时补 1000。
@@ -35,7 +39,7 @@ export function buildModelsRequest(source) {
 	const [base, query] = splitServiceURL(root);
 	let url = base + "/models" + query;
 	if (source.format === "anthropic") {
-		const hasLimit = query.slice(1).split("&").some(pair => decodeURIComponent(pair.split("=", 1)[0]) === "limit");
+		const hasLimit = query.slice(1).split("&").some(pair => queryName(pair) === "limit");
 		if (!hasLimit) url += query ? "&limit=1000" : "?limit=1000";
 	}
 	return { url, headers: requestHeaders(source) };
@@ -72,26 +76,32 @@ function createdTime({ created, created_at: iso }) {
 }
 
 const declared = value => typeof value === "boolean" ? value : typeof value?.supported === "boolean" ? value.supported : undefined;
-const lists = (values, name) => Array.isArray(values) && values.includes(name);
+const lists = (values, name) => Array.isArray(values) && values.every(value => typeof value === "string") ? values.includes(name) : undefined;
 
 /** DeepSeek 的 effort 仅列出开启思考时的档位，Claude 单独声明能否关闭，Gemini 有时只返回布尔值。 */
 function modelCapabilities(item) {
 	const caps = item.capabilities ?? {};
-	const thinking = caps.thinking ?? item.thinking;
+	const thinking = caps.thinking ?? item.thinking ?? item.reasoning;
 	const disabled = thinking?.types?.disabled?.supported;
 	const active = item.effort?.supported_levels;
-	const raw = active ?? caps.effort ?? caps.reasoning_efforts ?? caps.reasoning_effort ?? item.reasoning_efforts ?? item.supported_reasoning_efforts ?? item.reasoning_effort ?? item.effort;
+	const raw = active ?? caps.effort ?? caps.reasoning_efforts ?? caps.reasoning_effort ?? item.reasoning_efforts ?? item.supported_reasoning_efforts ?? item.supported_reasoning_levels ?? item.reasoning_effort ?? item.effort;
 	const tiers = caps.speed ?? caps.speeds ?? caps.service_tiers ?? caps.service_tier ?? item.service_tiers ?? item.supported_service_tiers ?? item.speeds ?? item.supported_speeds ?? item.service_tier ?? item.speed;
 	const result = {};
 	const created = createdTime(item);
 	if (created) result.created = created;
-	if (declared(caps.vision) ?? lists(item.input_modalities ?? item.architecture?.input_modalities, "image")) result.vision = true;
-	if (declared(caps.tools) ?? lists(item.supported_parameters, "tools")) result.tools = true;
-	if (declared(caps.image_generation) ?? lists(item.output_modalities ?? item.architecture?.output_modalities, "image")) result.image = true;
+	const inputs = item.input_modalities ?? item.architecture?.input_modalities ?? item.modalities?.input ?? item.modalities?.input_modalities ?? item.modalities;
+	const outputs = item.output_modalities ?? item.architecture?.output_modalities ?? item.modalities?.output ?? item.modalities?.output_modalities;
+	const vision = declared(caps.vision) ?? lists(inputs, "image") ?? declared(item.supports_images);
+	const tools = declared(caps.tools) ?? declared(item.tool_call) ?? declared(item.tools) ?? lists(item.supported_parameters, "tools");
+	const image = declared(caps.image_generation) ?? lists(outputs, "image");
+	if (vision !== undefined) result.vision = vision;
+	if (tools !== undefined) result.tools = tools;
+	if (image !== undefined) result.image = image;
+	else if (item.kind === "image" || item.domain === "ImageGeneration") result.image = true;
 	const supported = declared(thinking);
 	if (supported !== undefined) result.thinking = supported;
 	if (thinking?.types?.adaptive?.supported === false) result.adaptive = false;
-	const effort = levels(raw, EFFORTS);
+	const effort = levels(raw, EFFORTS, value => value?.effort ?? value);
 	if (supported === false) result.effort = [];
 	else if (effort.values) {
 		const values = effort.values;
@@ -102,7 +112,7 @@ function modelCapabilities(item) {
 		if (disabled === false && !excluded.includes("none")) excluded.push("none");
 		if (excluded.length) result.unsupportedEffort = excluded;
 	}
-	const speed = levels(tiers, SPEEDS, normalizeSpeed);
+	const speed = levels(tiers, SPEEDS, value => normalizeSpeed(value?.id ?? value));
 	if (speed.values) result.speed = speed.values;
 	if (speed.excluded) result.unsupportedSpeed = speed.excluded;
 	return result;
@@ -114,7 +124,7 @@ function modelCapabilities(item) {
  * @param {number} status HTTP 状态码
  * @param {string} body 响应体文本
  * @param {string} [contentType] 响应的 Content-Type（只用在「内容是空的」的报错里）
- * @returns {{ids:string[],capabilities:object}|undefined} 无效的列表不覆盖缓存
+ * @returns {{ids:string[],capabilities:object,after:unknown,token:unknown}|undefined} 游标只供翻页，不写入缓存
  * @throws {UpstreamError} 状态码不是 2xx、内容不是 JSON、或上游返回了错误信息时
  */
 function parseCatalog(status, body, contentType, ...secrets) {
@@ -146,7 +156,7 @@ function parseCatalog(status, body, contentType, ...secrets) {
 		const info = modelCapabilities(byId.get(id));
 		if (Object.keys(info).length) capabilities[id] = info;
 	}
-	return { ids, capabilities };
+	return { ids, capabilities, after: json.has_more === true ? json.last_id ?? "" : undefined, token: json.nextPageToken };
 }
 
 export function parseModels(status, body, contentType, ...secrets) {
@@ -156,13 +166,44 @@ export function parseModels(status, body, contentType, ...secrets) {
 async function fetchCatalog(source, timeout) {
 	if (source.format === "azure") throw new UpstreamError("Azure OpenAI 没法列出部署，请直接填部署名称。");
 	const { url, headers } = buildModelsRequest(source);
-	let response;
-	try {
-		response = await fetch({ url, method: "GET", headers, timeout, ...(source.policy && { policy: source.policy }) });
-	} catch (error) {
-		throw new UpstreamError(`连不上模型服务：${failureText(error, ...requestSecrets(source))}`);
+	const native = (source.builtin ?? source.provider) === "gemini" && url.startsWith(`${GEMINI_ROOT}/models?`);
+	const started = Date.now();
+	const secrets = requestSecrets(source);
+	const cursors = new Set();
+	const models = new Set();
+	const capabilities = {};
+	let next = url;
+	for (;;) {
+		const left = cursors.size ? secondsLeft(started, timeout) : timeout;
+		if (left <= 0) throw new UpstreamError("获取模型列表超时。");
+		let response;
+		try {
+			response = await fetch({ url: next, method: "GET", headers, timeout: left, ...(source.policy && { policy: source.policy }) });
+		} catch (error) {
+			throw new UpstreamError(`连不上模型服务：${failureText(error, ...secrets)}`);
+		}
+		const page = parseCatalog(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"), ...secrets);
+		if (!page) return;
+		for (const id of page.ids) {
+			models.add(id);
+			if (page.capabilities[id]) capabilities[id] = page.capabilities[id];
+			if (models.size === MAX_MODELS) break;
+		}
+		const cursor = native ? page.token : page.after;
+		if (models.size === MAX_MODELS || cursor === undefined || (native && cursor === "")) break;
+		const valid = native ? typeof cursor === "string" && /^[\x21-\x7e]{1,2048}$/.test(cursor) : validModelId(cursor);
+		if (!valid || cursors.has(cursor) || cursors.size >= MAX_PAGES - 1 || secrets.includes(cursor) || safeError(cursor, ...secrets.filter(value => value?.length >= 4)) !== cursor) {
+			throw new UpstreamError("模型目录分页异常，列表不完整。");
+		}
+		cursors.add(cursor);
+		// 只替换原地址的游标，保留其他参数的顺序、重复项和编码，不使用上游返回的链接。
+		const key = native ? "pageToken" : "after_id";
+		const [base, query] = splitServiceURL(url);
+		const params = query ? query.slice(1).split("&").filter(pair => queryName(pair) !== key) : [];
+		params.push(key + "=" + encodeURIComponent(cursor));
+		next = base + "?" + params.join("&");
 	}
-	return parseCatalog(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"), ...requestSecrets(source));
+	return { ids: [...models].sort(), capabilities };
 }
 
 /**
@@ -176,7 +217,7 @@ export async function listModels(source, { timeout = 15 } = {}) {
 	return (await fetchCatalog(source, timeout))?.ids ?? [];
 }
 
-/** 选模型和查能力共享一次 GET。手动刷新失败时返回原数据和原时间，不把失败结果写入缓存。 */
+/** 选模型和查能力共用目录。手动刷新失败时返回原数据和原时间，半份目录不写入缓存。 */
 export async function getCatalog(source, { force = false, timeout = 15 } = {}) {
 	const cached = cachedCatalog(source);
 	if (cached && !force) return cached;

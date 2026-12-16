@@ -2,6 +2,7 @@ import { BLOCKED, ORIGIN_ERROR } from "../security/credentials.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "../features/compose.mjs";
 import { customName, customProviderId, parseIds, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
 import { TASKS, modelProfile, taskModes } from "../models/modes.mjs";
+import { isImageOnlyModel } from "../models/image-only.mjs";
 import { DEFAULT_VISION_PROMPT } from "../features/vision.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "./providers.mjs";
 import { isGeminiURL, normalizeRelayURL } from "./urls.mjs";
@@ -125,7 +126,8 @@ function resolveImage(args) {
 	if (!account?.preset?.image) return { ok: false, error: `ImageProvider 填得不对（${raw}）。可以填：${IMAGE_PROVIDERS.join("、")}，留空表示不画图。` };
 
 	const { prefix, preset, key, identity } = account;
-	const model = text(prefix + "ImageModel") || text("ImageModel") || preset.image.model;
+	const selected = text(prefix + "Model");
+	const model = isImageOnlyModel(selected) ? selected : text(prefix + "ImageModel") || text("ImageModel") || preset.image.model;
 	const baseURL = name === "relay" ? normalizeRelayURL(text("RelayURL")) : preset.baseURL;
 	const failed = error => ({ ok: false, error, label: identity.label });
 	if (!baseURL) return failed("画图用的中转地址（RelayURL）没填，或不是以 http:// 或 https:// 开头。");
@@ -149,7 +151,7 @@ function resolveCustomImage(args, id) {
 	if (!["openai", "responses"].includes(profile.format)) return failed(`${profile.name} 的接口格式不能画图，画图要选 OpenAI 兼容或 OpenAI Responses 格式的服务商。`);
 	const baseURL = normalizeRelayURL(profile.url);
 	if (!baseURL) return failed(`${profile.name} 的地址没填，或不是以 http:// 或 https:// 开头。`);
-	const model = (args[customName(id, "ImageModel")] || args.ImageModel || "").trim();
+	const model = isImageOnlyModel(profile.model) ? profile.model : (args[customName(id, "ImageModel")] || args.ImageModel || "").trim();
 	if (!model) return failed("画图的模型名称（ImageModel）没填。");
 	const gone = imagenGone(baseURL, model);
 	if (gone) return failed(gone);
@@ -220,11 +222,12 @@ function resolveBuiltin({ prefix, preset, key, identity }, text, override) {
  * 把参数整理成一份可直接用的配置。
  * @param {Record<string, string>} args parseArgument 的结果（再加上设置面板里保存的）
  * @param {string} [feature] compose 和 vision 可单独选服务商和模型，其余使用对话设置
+ * @param {{catalog?:boolean}} [options] 目录查询只使用连接信息，允许从纯绘图配置切回对话模型
  * @returns {object} 成功时 { ok: true, provider, label, format, baseURL, key, model, vision, site, maxTokensField, thirdParty, maxTokens, timeout, policy, system, composePrompt, visionPrompt, image, accountText }，
  *   自定义服务商还可能有 apiVersion（Azure）、userAgent、headers、body；
- *   失败时 { ok: false, error, issue?, provider?, label?, model? }（面板和 Siri 显示 error，账号名用简短的 issue）
+ *   失败时 { ok: false, error, issue?, provider?, label?, model?, imageOnly? }（imageOnly 区分整份配置和单独覆盖的模型）
  */
-export function resolveConfig(args, feature = "chat") {
+export function resolveConfig(args, feature = "chat", { catalog = false } = {}) {
 	const text = key => args[key] ?? "";
 	const task = feature === "compose" || feature === "vision" ? TASKS[feature] : "";
 	const provider = task && text(`${task}Provider`) ? `${task}Provider` : "Provider";
@@ -236,6 +239,12 @@ export function resolveConfig(args, feature = "chat") {
 	const account = providerAccount(args, name);
 	if (!account) return { ok: false, error: "内置服务商类型不正确，请在设置面板重新选择。" };
 	const base = account.id ? resolveCustom(args, account.id, override) : resolveBuiltin(account, text, override);
+	// 保留纯绘图配置的用途，即使旧任务单独指定了文本模型，也不能把绘图账号用于对话。
+	const supportsImage = account.preset?.image || (account.id && ["", "openai", "responses"].includes(text(account.prefix + "Format")));
+	const imageOnly = isImageOnlyModel(text(account.prefix + "Model")) ? "provider" : isImageOnlyModel(base.model) && "model";
+	if (!catalog && supportsImage && imageOnly) {
+		return { ok: false, imageOnly, issue: "仅限绘图", error: "此模型仅用于绘图，请为对话、写作和识图选择其他配置。", provider: name, label: base.label, model: base.model };
+	}
 	if (!base.ok) return base;
 
 	const image = resolveImage(args);

@@ -34,6 +34,7 @@ export function client(boot) {
 	let revision = 0;
 	let editingId = "";
 	let tested = [];
+	let imageOnlyPattern;
 	let modeInfo = null;
 	let modeRequest = null;
 	let catalogBusy = false;
@@ -122,6 +123,7 @@ export function client(boot) {
 	const editor = () => providers(val).find(item => item.id === editingId) || provider();
 	const keyName = item => item.arg + "Key";
 	const modelName = item => item.arg + "Model";
+	const imageOnly = item => !!item.image && imageOnlyPattern.test(val(modelName(item)).trim());
 	const keyOptional = item => item.relay || (item.custom && !item.builtin);
 	const seconds = ms => (ms / 1000).toFixed(1) + " 秒";
 	const featureOn = id => val(featureById(id).arg) !== "0";
@@ -142,13 +144,14 @@ export function client(boot) {
 		revision++;
 		const rename = !!ui.before && /Model$|Effort$|Speed$/.test(name);
 		let updateTasks = rename || Object.keys(ui.checks).length > 0;
+		let updateTest = !!ui.testResult || (rename && name === modelName(editor()));
 		if (rename) renderOne("name");
 		if (affectsModes(name)) {
 			if (shared.includes(name)) tested = [];
 			else if (tested.includes(editingId) && name.startsWith(editor().arg) && !name.endsWith("ImageModel")) {
 				tested = tested.filter(id => id !== editingId);
 				updateTasks = true;
-				renderOne("test");
+				updateTest = true;
 			}
 			modeRequest = null;
 			modeInfo = null;
@@ -158,7 +161,7 @@ export function client(boot) {
 			ui.checks = {};
 			renderOne("tasks");
 		}
-		if (ui.testResult) {
+		if (updateTest) {
 			ui.testResult = null;
 			renderOne("test");
 		}
@@ -463,7 +466,11 @@ export function client(boot) {
 	const option = item => ({ value: item.id, label: item.label });
 	const configured = p => p.custom || val(p.arg + "Name") || val(p.arg + "URL") || val(keyName(p)) ||
 		(!Object.hasOwn(draft, keyName(p)) && view.secrets[keyName(p)]) || val(modelName(p)) && val(modelName(p)) !== p.model || val(p.arg + "Effort") || val(p.arg + "Speed");
-	const autoName = p => [p.brand, val(modelName(p)) || p.model, ...["Effort", "Speed"].map(k => val(p.arg + k)).filter(v => v && v !== "original").map(modeLabel)].filter(Boolean).join(SEP);
+	const modelTitle = p => [p.brand, val(modelName(p)) || p.model].filter(Boolean).join(SEP);
+	const autoName = p => {
+		const modes = imageOnly(p) ? [] : ["Effort", "Speed"].map(k => val(p.arg + k)).filter(v => v && v !== "original").map(modeLabel);
+		return [modelTitle(p), ...modes].join(SEP);
+	};
 	const configs = () => {
 		const items = providers(val).filter(configured);
 		const names = new Set(items.map(p => val(p.arg + "Name").trim()));
@@ -471,7 +478,10 @@ export function client(boot) {
 			if (val(p.arg + "Name").trim()) continue;
 			const base = autoName(p);
 			p.label = base;
-			for (let i = 2; names.has(p.label); i++) p.label = base + " " + i;
+			for (let i = 2; names.has(p.label); i++) {
+				p.suffix = " " + i;
+				p.label = base + p.suffix;
+			}
 			names.add(p.label);
 		}
 		return items;
@@ -506,12 +516,26 @@ export function client(boot) {
 
 	const compareNames = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 	const byLabel = (a, b) => compareNames(a.label, b.label);
+	const selectedMode = (item, suffix, global) =>
+		val(item.arg + suffix) || (item.id === (val("Provider") || view.providers[0].id) && val("Chat" + suffix)) || val(global) || "original";
+	const providerInfo = p => {
+		const model = modelTitle(p);
+		const named = val(p.arg + "Name").trim();
+		const title = named || model + (p.suffix || "");
+		const level = (key, global) => {
+			const value = selectedMode(p, key, global);
+			return value === "original" ? "默认" : modeLabel(value);
+		};
+		return grow(paragraph("l1", title), named && paragraph("l2", model),
+			imageOnly(p) ? paragraph("l2", "仅绘图") : div("l2 provider-modes",
+				h("span", {}, "思考 " + level("Effort", "ReasoningEffort")),
+				h("span", {}, "速度 " + level("Speed", "Speed"))));
+	};
 	const modelCard = () => {
 		const items = configs().sort(byLabel);
 		const rows = items.map(p => div("provider-item",
 			h("button", { class: "row provider", "data-id": p.id, "aria-current": p.id === editingId ? "true" : null, onclick: () => switchEditor(p.id) },
-				brandChip(p), grow(paragraph("l1", p.label),
-					val(p.arg + "Name") && paragraph("l2", autoName(p))),
+				brandChip(p), providerInfo(p),
 				tested.includes(p.id) ? badge("已通过", "good") : badge("未测试"), icon("chevron", 16)),
 			h("button", { class: "delete-provider", "aria-label": "删除" + p.label, title: "删除", onclick: () => deleteProvider(p) }, icon("trash", 18))));
 		return card({ title: "模型供应商", action: linkButton("添加服务商", openTemplates) },
@@ -599,7 +623,7 @@ export function client(boot) {
 		edit(key, id);
 		if (prefix === "Image" && id) {
 			const item = pickProvider(val, key);
-			if (!item.image.model && !val(item.arg + "ImageModel")) {
+			if (!imageOnly(item) && !item.image.model && !val(item.arg + "ImageModel")) {
 				edit(item.arg + "ImageModel", view.providers.find(p => p.id === "openai").image.model);
 			}
 		}
@@ -629,7 +653,7 @@ export function client(boot) {
 			}
 			const name = prefix + "Provider";
 			const first = prefix ? [{ value: "", label: prefix === "Image" ? "不画图" : "跟随对话" }] : [];
-			const options = [...first, ...available.filter(p => prefix !== "Image" || p.image).map(option)];
+			const options = [...first, ...available.filter(p => prefix === "Image" ? p.image : !imageOnly(p)).map(option)];
 			const display = items.find(p => p.id === val(name))?.label || (pickProvider(val, name)?.missing ? "已删除的服务商" : first[0]?.label || "请选择");
 			const change = id => {
 				assign(prefix, id);
@@ -663,28 +687,36 @@ export function client(boot) {
 	const MODE_STATUS = { declared: "上游声明", tested: "实测通过", unsupported: "不支持" };
 	const modeCard = () => {
 		const item = editor();
+		if (imageOnly(item)) return foot("仅限绘图。测试会生成图片，可能收费。");
 		const rows = [];
 		for (const [field, title, global, suffix] of [["effort", "思考强度", "ReasoningEffort", "Effort"], ["speed", "响应速度", "Speed", "Speed"]]) {
 			const name = item.arg + suffix;
-			const legacy = (item.id === provider().id && val("Chat" + suffix)) || val(global);
 			const preset = modeInfo?.defaults?.[field];
 			const options = [{ value: "original", label: preset ? "默认（" + modeLabel(preset) + "）" : "默认" }];
 			for (const { value, status } of modeInfo?.[field] || view.modeOptions[field].map(value => ({ value }))) {
 				options.push({ value, label: [modeLabel(value), MODE_STATUS[status]].filter(Boolean).join(SEP), disabled: status === "unsupported" });
 			}
-			rows.push(selectRow({ title, name, options, fallback: legacy || "original" }));
+			rows.push(selectRow({ title, name, options, fallback: selectedMode(item, suffix, global) }));
 		}
 		const problem = [modeInfo?.conflict, modeInfo?.warning].filter(Boolean).join("\n");
 		if (problem) rows.unshift(row(grow(paragraph("err", problem))));
 		return list(rows);
 	};
 
-	const testButton = () => button({ text: "测试连接", primary: true, busy: ui.testBusy, disabled: !!ui.checking, glyph: "play", onclick: runTest });
-	const testReply = item => ui.testBusy ? wait("正在等待模型回答，最多 50 秒。") : ui.testResult?.id === item.id ? testResultRow(ui.testResult) : null;
-	const testCard = () => list([
-		actionRow(testButton(), !ui.testBusy && ui.testResult?.id !== editingId && tested.includes(editingId) && badge("已通过", "good")),
-		testReply(editor()),
-	]);
+	const testReply = (item, draw = imageOnly(item)) => {
+		if (ui.testBusy) return wait(draw ? "正在生成测试图片，最多 55 秒。" : "正在等待模型回答，最多 50 秒。");
+		if (ui.testResult?.id !== item.id) return null;
+		return draw ? checkFeedback("draw", ui.testResult) : testResultRow(ui.testResult);
+	};
+	const testCard = () => {
+		const item = editor();
+		const draw = imageOnly(item);
+		const test = button({ text: draw ? "测试绘图" : "测试连接", primary: true, busy: ui.testBusy, disabled: !!ui.checking, glyph: draw ? "image" : "play", onclick: runTest });
+		return list([
+			actionRow(test, !ui.testBusy && ui.testResult?.id !== editingId && tested.includes(editingId) && badge("已通过", "good")),
+			testReply(item, draw),
+		]);
+	};
 
 	const CHECKS = { chat: "对话", tools: "绘图工具调用", context: "多轮对话", compose: "写作格式", vision: "图片识别", draw: "实际绘图" };
 	const taskTestButton = (title, ids) => {
@@ -954,6 +986,7 @@ export function client(boot) {
 	function showSettings(result, remaining = {}) {
 		ui.before = null;
 		view = result;
+		imageOnlyPattern = new RegExp(view.imageOnlyPattern, "i");
 		revision++;
 		draft = remaining;
 		tested = changes() ? [] : result.testedProviders;
@@ -1102,20 +1135,24 @@ export function client(boot) {
 
 	async function runTest() {
 		const current = view;
+		const item = editor();
+		const id = item.id;
+		const draw = imageOnly(item);
 		ui.testBusy = true;
 		ui.testResult = null;
-		delete ui.checks.chat;
-		delete ui.checks.summary;
+		if (!draw || id === val("ImageProvider")) {
+			delete ui.checks[draw ? "draw" : "chat"];
+			delete ui.checks.summary;
+		}
 		renderTests();
 		const start = revision;
-		const id = editor().id;
-		const result = await api("test", { values: draft, editingProvider: id });
+		const result = await api(draw ? "draw" : "test", { values: draft, editingProvider: id });
 		ui.testBusy = false;
 		if (!view) return;
 		// 等回复时用户可能已经修改、保存或放弃了草稿。
 		if (start === revision) ui.testResult = { ...result, id, draft: !!changes() };
 		renderTests();
-		if (result.metrics) await loadModes();
+		if (draw || result.metrics) await loadModes();
 		if (view === current) reloadStatus();
 	}
 
@@ -1273,7 +1310,7 @@ export function client(boot) {
 		const columns = Object.keys(keys).filter(key => used.has(key));
 		const all = [...models, ...hidden].sort();
 		const items = div("list boxed");
-		let mode = "all";
+		let mode = "latest";
 		const search = h("input", { type: "search", class: "search", placeholder: "搜索模型", "aria-label": "搜索模型", autocapitalize: "off", autocomplete: "off", spellcheck: "false", oninput: () => fill() });
 		const filter = segmented(choicesOf({ all: "全部", latest: "每系最新" }), mode, value => {
 			mode = value;
@@ -1291,7 +1328,7 @@ export function client(boot) {
 			const pool = mode === "latest" && latest ? latest : all;
 			const shown = query ? pool.filter(id => id.toLowerCase().includes(query)) : pool;
 			const rows = shown.slice(0, limit).map(id => h("button", { class: "row pick", onclick: () => choose(id) },
-				h("span", { class: "grow" }, id), Object.hasOwn(features, id) && h("span", { class: "caps" },
+				h("span", { class: "grow", title: id }, id), Object.hasOwn(features, id) && h("span", { class: "caps" },
 					columns.filter(key => features[id].includes(key)).map(key => mark(key)))));
 			if (!rows.length) rows.push(div("row wait", all.length ? "没有匹配的模型" : "服务商没有返回任何模型"));
 			if (shown.length > limit) rows.push(h("button", { class: "row link-row", onclick: () => fill(limit + 200) }, "显示更多"));

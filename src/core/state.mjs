@@ -76,9 +76,9 @@ export function passedConnections({ connections, test }) {
 
 /**
  * 记录一次「测试模型」的结果（不计入累计次数）。只存这几项，模型的回答不存。
- * @param {{ok:boolean,ms:number,provider?:string,model?:string,configId?:string,connectionId?:string,error?:string}} result 测试结果
+ * @param {{ok:boolean,ms:number,provider?:string,model?:string,configId?:string,connectionId?:string,error?:string,kind?:"image"}} result 测试结果
  */
-export function recordTest({ ok, ms, provider, model, configId, connectionId, error }) {
+export function recordTest({ ok, ms, provider, model, configId, connectionId, error, kind }) {
 	const test = { ok, ms, provider, model, configId, t: Date.now(), error: error?.slice(0, 200) };
 	const state = readState();
 	const connections = passedConnections(state).filter(entry => {
@@ -88,7 +88,8 @@ export function recordTest({ ok, ms, provider, model, configId, connectionId, er
 	});
 	if (ok && provider && connectionId) connections.unshift({ provider, id: connectionId });
 	else if (ok && provider && configId) connections.unshift({ provider, id: configId, legacy: true });
-	patchState({ test, connections: connections.slice(0, KEEP_CONNECTIONS) }, state);
+	// 纯绘图只更新分配资格，保留概览中最近一次对话测试。
+	patchState({ ...(kind !== "image" && { test }), connections: connections.slice(0, KEEP_CONNECTIONS) }, state);
 }
 
 /** 只留上次账号响应的显示名和时间，不记录身份信息，也不计入模型请求。 */

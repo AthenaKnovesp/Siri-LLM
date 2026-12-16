@@ -890,6 +890,82 @@ test("选择模型：只有嵌入和绘图模型时仍展示完整列表，选�
 	assert.equal(panel.value(TASKS, "绘图"), "不画图");
 });
 
+test("GPT 副本：目录只有 ID 时提供能力图标，纯绘图测试只授权绘图，保存后仍使用所选模型", async t => {
+	const panel = await openPanel({ args: { Provider: "openai", OpenAIKey: "chat-key", OpenAIModel: "gpt-5.5" } });
+	const requests = stubProvider(t);
+	const gets = stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify({ data: [
+		{ id: "gpt-5.5", created: 1700000000 }, { id: "gpt-5.4-mini" }, { id: "gpt-4o-mini-tts" }, { id: "gpt-image-2" },
+	] })));
+	panel.go("模型");
+	panel.cardButton(CARD, "添加服务商").click();
+	panel.button("GPT").click();
+	panel.type(panel.input(CARD, "密钥"), "draw-key");
+	panel.cardButton(CARD, "选择").click();
+	await panel.settle();
+	const rows = panel.sheet().findAll(el => el.hasClass("pick"));
+	const icons = id => rows.find(el => el.textContent === id).findAll(el => el.hasClass("cap")).map(el => el.getAttribute("aria-label"));
+	assert.deepEqual(icons("gpt-5.5"), ["视觉", "思考", "工具", "加速"]);
+	assert.deepEqual(icons("gpt-5.4-mini"), icons("gpt-5.5"));
+	assert.deepEqual(icons("gpt-4o-mini-tts"), []);
+	assert.deepEqual(icons("gpt-image-2"), ["绘图"]);
+	rows.find(el => el.textContent === "gpt-image-2").click();
+	await panel.settle();
+	assert.equal(panel.hasRow(CARD, "思考强度"), false);
+	assert.equal(panel.hasRow(CARD, "响应速度"), false);
+	assert.match(panel.section(CARD).textContent, /可能收费/);
+	assert.equal(requests.length, 0);
+	assert.deepEqual(taskOptions(panel, "绘图"), ["不画图"]);
+	panel.cardButton(CARD, "测试绘图").click();
+	await panel.settle();
+	assert.ok(panel.section(CARD).querySelector(".view-image"));
+	assert.equal(panel.value(TASKS, "绘图"), "不画图");
+	const id = finish(panel);
+	for (const task of ["对话", "写作", "识图"]) assert.ok(!taskOptions(panel, task).includes("GPT · gpt-image-2"));
+	assign(panel, "绘图", id);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(readSettings().ImageProvider, id);
+	assert.deepEqual(panel.hero().findAll(el => el.hasClass("big")).slice(0, 2).map(el => el.textContent), ["gpt-5.5", "gpt-image-2"]);
+	await draw(panel);
+	assert.equal(gets.length, 1);
+	assert.equal(requests.length, 2);
+	for (const req of requests) {
+		assert.equal(req.url, "https://api.openai.com/v1/images/generations");
+		assert.equal(req.headers.Authorization, "Bearer draw-key");
+		assert.equal(JSON.parse(req.body).model, "gpt-image-2");
+	}
+});
+
+test("单独测试未分配的绘图配置，保留概览中的对话测试结果", async t => {
+	const panel = await openPanel({ args: { ...GROK, EnableCompose: "0", EnableVision: "0", OpenAIKey: "draw-key", OpenAIModel: "gpt-image-2" } });
+	stubProvider(t);
+	panel.button("测试连接").click();
+	await panel.settle();
+	const summary = panel.heroValue("最近测试");
+	assert.match(summary, /1\/1 通过/);
+	panel.go("模型");
+	openConfig(panel, "openai");
+	panel.cardButton(CARD, "测试绘图").click();
+	await panel.settle();
+	finish(panel);
+	panel.go("概览");
+	assert.equal(panel.heroValue("最近测试"), summary);
+});
+
+test("手填绘图型号切换测试按钮，切回文本恢复原档位，不自动发送任何请求", async t => {
+	const panel = await openPanel({ args: { ...GROK, OpenAIKey: "draw-key", OpenAISpeed: "fast" } });
+	const requests = stubProvider(t);
+	panel.go("模型");
+	openConfig(panel, "openai");
+	panel.type(panel.input(CARD, "模型"), "gpt-image-2");
+	assert.ok(panel.cardButton(CARD, "测试绘图"));
+	assert.equal(panel.input(CARD, "配置名称").attrs.placeholder, "GPT · gpt-image-2");
+	panel.type(panel.input(CARD, "模型"), "gpt-5.5");
+	assert.ok(panel.cardButton(CARD, "测试连接"));
+	assert.equal(panel.select(CARD, "响应速度").value, "fast");
+	assert.equal(requests.length, 0);
+});
+
 test("测试连接：自定义 Responses 模板默认使用 /responses，不增加额外请求头", async t => {
 	const up = await startFakeProvider({ chat: () => ({ body: { status: "completed", error: null, output: [{ type: "message", content: [{ type: "output_text", text: "来自 Responses 的回答" }] }] } }) });
 	t.after(() => up.close());

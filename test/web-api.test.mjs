@@ -569,7 +569,45 @@ test("models：用草稿里的地址和密钥列出模型（去重排序）；�
 	assert.deepEqual(readSettings(), {});
 });
 
-test("models：只标注上游明确声明的能力，隐藏项、绘图列表与缓存保留相同标注", async t => {
+test("models：旧缓存只有名称和时间时按目录补图标，未知用途不猜测，档位仍未验证", async () => {
+	const args = { Provider: "openai", OpenAIKey: "sample-key", OpenAIModel: "gpt-5.5" };
+	fresh(args);
+	const cfg = resolveConfig(args);
+	const ids = ["chat-latest", "gpt-4o-mini-2024-07-18", "gpt-4o-transcribe", "gpt-5.5", "gpt-image-2", "unknown"];
+	const capabilities = { "gpt-5.5": { created: 1700000000000 } };
+	saveCatalog(cfg, { ids, capabilities, t: Date.now() });
+	const result = await api("models", {});
+	assert.equal(result.cache.status, "cached");
+	assert.deepEqual(result.features, {
+		"chat-latest": ["vision", "tools"],
+		"gpt-4o-mini-2024-07-18": ["vision", "tools", "fast"],
+		"gpt-5.5": ["vision", "thinking", "tools", "fast"],
+		"gpt-image-2": ["image"],
+	});
+	assert.deepEqual(cachedCatalog(cfg).capabilities, capabilities);
+	const info = await api("model-capabilities", { cacheOnly: true });
+	assert.equal(info.speed.find(entry => entry.value === "fast").status, "unknown");
+	assert.equal(surge.calls.length, 0);
+});
+
+test("models：读取 Magpie 目录字段，明确否定优先，异常字段不用于能力判断", async t => {
+	const data = [
+		{ id: "openai/gpt-5.5", capabilities: { vision: false, tools: false, thinking: false }, service_tiers: ["default"] },
+		{ id: "openai/gpt-4o", modalities: { input: ["text"] }, service_tiers: ["default"] },
+		{ id: "demo", modalities: { input: ["text", "image"] }, tool_call: true, supported_reasoning_levels: [{ effort: "high" }], service_tiers: [{ id: "priority" }] },
+		{ id: "draw", kind: "image" },
+		{ id: "ark", modalities: { input_modalities: ["text"], output_modalities: ["image"] } },
+		{ id: "bad", modalities: ["image", {}], tools: "true", reasoning: 1, service_tiers: [{ id: "other" }], supported_reasoning_levels: [{ effort: 3 }] },
+	];
+	fresh({ Provider: "openai", OpenAIKey: "sample-key" });
+	const gets = stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify({ data })));
+	const expected = { "openai/gpt-4o": ["tools"], demo: ["vision", "thinking", "tools", "fast"], draw: ["image"], ark: ["image"] };
+	assert.deepEqual((await api("models", {})).features, expected);
+	assert.deepEqual((await api("models", {})).features, expected);
+	assert.equal(gets.length, 1);
+});
+
+test("models：上游声明的能力在隐藏项、绘图列表与缓存中保留相同标注", async t => {
 	const data = [
 		{ id: "full", capabilities: { vision: true, tools: { supported: true }, effort: ["high"], speed: ["standard", "fast"] }, output_modalities: ["image"] },
 		{ id: "gpt-image-1", capabilities: { thinking: { supported: true } }, output_modalities: ["image"] },
@@ -637,6 +675,97 @@ async function imageServer(t, bytes) {
 	return up;
 }
 const imageDraft = up => ({ ImageProvider: "relay", ImageModel: "img-model", RelayURL: `${up.url}/v1`, RelayKey: "k" });
+
+test("纯绘图配置：GPT 副本独立测试和分配使用同一绘图模型，不占用对话连接", async t => {
+	fresh({ Provider: "openai", OpenAIKey: "daily-key", OpenAIModel: "gpt-4o", ImageProvider: "grok", GrokKey: "old-key" });
+	const editingProvider = "custom:paint";
+	const values = {
+		CustomIds: "paint", Custom_paint_Builtin: "openai", Custom_paint_Name: "画图",
+		Custom_paint_Key: "paint-secret", Custom_paint_Model: "gpt-image-2", Custom_paint_ImageModel: "old",
+	};
+	const png = bytesToBase64(fakePng(64, 48));
+	let failed = false;
+	const posts = stubHttp(t, "post", (request, done) => {
+		if (request.url.endsWith("/chat/completions")) return done(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"}}]}');
+		if (failed) return done(null, { status: 404 }, '{"error":{"message":"not available"}}');
+		done(null, { status: 200 }, JSON.stringify({ data: [{ b64_json: png }] }));
+	});
+	assert.ok((await api("test", {})).ok);
+	const previous = readState().test;
+	assert.match((await api("test", { values, editingProvider })).error, /绘图/);
+	assert.equal(posts.length, 1, "纯绘图配置不能发文本请求");
+	const gets = stubHttp(t, "get", (_, done) => done(null, { status: 200 }, '{"data":[{"id":"gpt-4o"},{"id":"gpt-image-2"}]}'));
+	assert.ok((await api("models", { values, editingProvider })).ok);
+	assert.equal(gets[0].headers.Authorization, "Bearer paint-secret");
+	const set = { ...values, ImageProvider: editingProvider };
+	await rejects(api("save", { set }), 400, /测试/);
+	const result = await api("draw", { values, editingProvider });
+	assert.deepEqual([result.ok, result.model, result.b64], [true, "gpt-image-2", png]);
+	assert.deepEqual(readSettings(), {});
+	assert.equal(buildView().values.ImageProvider, "grok");
+	assert.deepEqual(readState().test, previous);
+	assert.ok(!JSON.stringify(readState()).includes("paint-secret"));
+	const tested = async patch => (await api("model-capabilities", { editingProvider, cacheOnly: true, values: { ...values, ...patch } })).testedProviders;
+	assert.deepEqual(await tested(), ["openai", editingProvider]);
+	for (const patch of [{ Custom_paint_Key: "new" }, { Custom_paint_Model: "gpt-image-1" }, { Custom_paint_Model: "gpt-4o" }, { Policy: "other" }]) {
+		assert.ok(!(await tested(patch)).includes(editingProvider));
+	}
+	const view = await api("save", { set });
+	assert.deepEqual(view.testedProviders, ["openai", editingProvider]);
+	assert.equal(view.config.image.model, "gpt-image-2");
+	assert.equal(resolveConfig(loadArgs()).image.model, "gpt-image-2");
+	assert.ok((await api("draw", {})).ok);
+	for (const request of posts.slice(1)) {
+		assert.equal(request.url, "https://api.openai.com/v1/images/generations");
+		assert.equal(request.headers.Authorization, "Bearer paint-secret");
+		const body = JSON.parse(request.body);
+		assert.deepEqual([body.model, body.output_format], ["gpt-image-2", "jpeg"]);
+	}
+	assert.equal(posts.length, 3);
+	failed = true;
+	assert.match((await api("draw", { editingProvider })).error, /404/);
+	assert.deepEqual(buildView().testedProviders, ["openai"]);
+	assert.deepEqual(readState().test, previous);
+});
+
+test("纯绘图配置：自定义 Responses 保留独立的地址、请求头和模型，普通绘图任务测试不授予资格", async t => {
+	const up = await imageServer(t, fakePng(128, 64));
+	const editingProvider = "custom:paint";
+	const args = {
+		Provider: "grok", GrokKey: "key", CustomIds: "paint", Custom_paint_Format: "responses",
+		Custom_paint_URL: up.url, Custom_paint_Model: "gpt-image-2", Custom_paint_Headers: "X-Route: blue",
+		Custom_paint_ImageModel: "other", ImageModel: "legacy",
+	};
+	fresh(args);
+	assert.ok((await api("draw", { values: { ImageProvider: editingProvider } })).ok);
+	assert.deepEqual(buildView().testedProviders, []);
+	assert.ok((await api("draw", { editingProvider })).ok);
+	assert.deepEqual(buildView().testedProviders, [editingProvider]);
+	for (const request of up.requests) {
+		assert.equal(request.url, "/v1/images/generations");
+		assert.equal(request.headers["x-route"], "blue");
+		assert.equal(request.body.model, "gpt-image-2");
+	}
+	moduleArgs({ ...args, Custom_paint_Headers: "X-Route: red" });
+	assert.deepEqual(buildView().testedProviders, []);
+});
+
+test("纯绘图配置：拒绝无效测试目标和对话、写作、识图分配，旧配置仍可改回文本", async () => {
+	fresh({ Provider: "grok", GrokKey: "key", OpenAIKey: "paint-key", OpenAIModel: "gpt-image-2" });
+	for (const id of ["custom:missing", "grok", null, 1, ["openai"]]) await rejects(api("draw", { editingProvider: id }), 400, /供应商|绘图/);
+	for (const field of ["Provider", "ComposeProvider", "VisionProvider"]) {
+		await rejects(api("save", { set: { [field]: "openai" } }), 400, /绘图/);
+	}
+	for (const field of ["ComposeModel", "VisionModel"]) {
+		await rejects(api("save", { set: { [field]: "gpt-image-2" } }), 400, /绘图/);
+	}
+	await rejects(api("save", { set: { GrokModel: "grok-imagine-image-2.0" } }), 400, /绘图/);
+	assert.equal(surge.calls.length, 0);
+	fresh({ Provider: "openai", OpenAIKey: "key", OpenAIModel: "gpt-image-2" });
+	assert.equal(resolveConfig(loadArgs()).ok, false);
+	assert.ok((await api("save", { set: { Timeout: "45" } })).ok);
+	assert.ok((await api("save", { set: { OpenAIModel: "gpt-4o" } })).config.ok);
+});
 
 test("draw：用草稿画一张图，返回图片内容、格式、尺寸、大小；请求里是你写的描述；不保存", async t => {
 	const png = fakePng(640, 480, 2000);

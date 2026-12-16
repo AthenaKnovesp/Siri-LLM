@@ -4,6 +4,7 @@ import { customName, parseProviderId } from "../config/custom.mjs";
 import { failureText } from "../llm/index.mjs";
 import { cacheSummary, modeView } from "../models/mode-view.mjs";
 import { latestModels } from "../models/model-family.mjs";
+import { isImageOnlyModel } from "../models/image-only.mjs";
 import { getCatalog, isChatModel } from "../models/models.mjs";
 import { TASKS } from "../models/modes.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../config/providers.mjs";
@@ -51,18 +52,29 @@ export async function modelCapabilities({ values, target = "chat", editingProvid
 	}
 }
 
-/** 只给模型列表标注上游声明的能力，未知的能力不按模型名推断。 */
+// 参考 Magpie，将 models.dev 和官方文档的常用型号资料与实时目录按 ID 合并。
+// 只补充图标，不写入账号的档位声明或实测记录。
+function catalogHints(id) {
+	const model = id.split("/").pop().toLowerCase().replace(/-20\d\d-?\d\d-?\d\d$/, "");
+	const fast = /^gpt-(?:4(?:o|\.1)(?:-mini)?|5\.[12456]|5\.3-codex|5\.4-mini|5\.6-(?:luna|sol|terra)|6-(?:luna|sol|astra)|6\.1-(?:terra|sol)|6\.2-(?:sol|astra)|6\.3-astra)$/.test(model)
+		|| /^claude-(?:opus-5(?:-5)?|fable-5-2)$/.test(model);
+	const known = fast || /^(?:chat-latest|gpt-4\.1-nano|gpt-5(?:-mini|-nano|\.4-nano|\.[245]-pro)?|grok-4\.[3567]|deepseek-(?:flash|v4-(?:flash|pro)))$/.test(model)
+		|| /^gemini-(?:2\.5-(?:flash|flash-lite|pro)|3\.[5-8]-flash|3\.[15]-flash-lite|3\.1-pro-preview|3-flash-preview|4-(?:argon|carbon|neon|hydrogen)|(?:flash|flash-lite|pro)-latest)$/.test(model)
+		|| /^claude-(?:opus-4-[5-8]|sonnet-4-[56]|haiku-4-5|sonnet-5(?:-5)?|haiku-5-5|fable-5(?:-1)?)$/.test(model);
+	return known ? { vision: model !== "deepseek-v4-pro", thinking: !/^(?:gpt-4|chat-latest)/.test(model), tools: true, fast } : {};
+}
+
 function modelFeatures(catalog) {
 	const features = {};
 	for (const id of catalog.ids) {
-		const caps = catalog.capabilities[id];
-		if (!caps) continue;
+		const caps = catalog.capabilities[id] ?? {};
+		const hints = catalogHints(id);
 		const names = [];
-		if (caps.vision) names.push("vision");
-		if (caps.thinking || caps.effort?.some(level => level !== "none")) names.push("thinking");
-		if (caps.tools) names.push("tools");
-		if (caps.speed?.some(level => level === "fast" || level === "ultrafast")) names.push("fast");
-		if (caps.image) names.push("image");
+		if (caps.vision ?? hints.vision) names.push("vision");
+		if (caps.thinking ?? caps.effort?.some(level => level !== "none") ?? hints.thinking) names.push("thinking");
+		if (caps.tools ?? hints.tools) names.push("tools");
+		if (caps.speed?.some(level => level === "fast" || level === "ultrafast") ?? (!caps.unsupportedSpeed && hints.fast)) names.push("fast");
+		if (caps.image ?? isImageOnlyModel(id)) names.push("image");
 		if (names.length) features[id] = names;
 	}
 	return features;
@@ -86,7 +98,7 @@ export async function models({ values, target = "chat", force = false, editingPr
 		// 画图接口是 OpenAI 风格的，列模型也用 OpenAI 的写法
 		source = { ...image, format: "openai", ...(args.Policy && { policy: args.Policy }) };
 	} else {
-		source = resolveConfig(withPlaceholderModels(args), target);
+		source = resolveConfig(withPlaceholderModels(args), target, { catalog: true });
 		if (!source.ok) return { ok: false, error: plain(source.error) };
 	}
 	try {

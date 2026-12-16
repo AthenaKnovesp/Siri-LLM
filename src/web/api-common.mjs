@@ -1,4 +1,6 @@
 import { resolveConfig } from "../config/config.mjs";
+import { buildImageRequest } from "../features/image.mjs";
+import { digest } from "../security/digest.mjs";
 import { customProviderId, parseIds } from "../config/custom.mjs";
 import { time } from "../core/deps.mjs";
 import { isEnabled } from "../features/features.mjs";
@@ -45,6 +47,9 @@ function isolatedArgs(args, id) {
 }
 
 export const providerConfig = (args, id) => resolveConfig(isolatedArgs(args, id));
+
+// 使用实际绘图接口、模型和请求头核对连接，不与同一供应商的文本测试混用。
+export const imageConnectionId = (image, policy) => digest(JSON.stringify(["draw", image.provider, policy || "", buildImageRequest(image, "")]));
 
 export function editorArgs(args, id, allowed = true) {
 	if (id === undefined) return args;

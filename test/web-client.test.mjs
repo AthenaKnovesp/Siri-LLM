@@ -477,16 +477,21 @@ test("未添加时显示空列表，弹窗可取消、完成和继续编辑，�
 	const entry = card().querySelector(".provider");
 	assert.ok(entry.querySelector("svg"));
 	assert.equal(entry.querySelector(".l1").textContent, "日常");
+	assert.equal(entry.querySelector(".l2").textContent, "GPT · gpt-demo");
+	const levels = () => card().querySelector(".provider-modes").children.map(el => el.textContent);
+	assert.deepEqual(levels(), ["思考 Low", "速度 Fast"]);
 	assert.equal(entry.querySelector(".badge").textContent, "未测试");
 	assert.equal(panel.select("任务分配", "对话").disabled, true);
 	entry.click();
 	panel.type(panel.input(title, "配置名称"), "");
 	panel.choose(panel.select(title, "响应速度"), "original");
 	panel.cardButton(title, "完成").click();
-	assert.equal(card().querySelector(".l1").textContent, "GPT · gpt-demo · Low");
+	assert.equal(card().querySelector(".l1").textContent, "GPT · gpt-demo");
+	assert.deepEqual(levels(), ["思考 Low", "速度 默认"]);
 	panel.button("保存").click();
 	await panel.settle();
-	assert.equal(card().querySelector(".l1").textContent, "GPT · gpt-demo · Low");
+	assert.equal(card().querySelector(".l1").textContent, "GPT · gpt-demo");
+	assert.deepEqual(levels(), ["思考 Low", "速度 默认"]);
 });
 
 test("模型供应商默认只显示常用项，中转显示地址，切换编辑对象不会切换对话", async t => {
@@ -853,7 +858,7 @@ test("选择模型：弹出列表（按字母排序），可以搜索，点一�
 	assert.equal(panel.barCount(), "2 项未保存", "新填的密钥和选的模型都是草稿");
 });
 
-test("模型搜索和每系最新可叠加，图标只展示上游声明的能力，筛选不发请求", async t => {
+test("模型默认每系最新，搜索和筛选可叠加，不重复查询", async t => {
 	const data = [
 		{ id: "gpt-5.9-mini", capabilities: { tools: true, vision: true } },
 		{ id: "gpt-5.10-mini", capabilities: { vision: true, thinking: true, tools: true, speed: ["fast"] } },
@@ -869,6 +874,9 @@ test("模型搜索和每系最新可叠加，图标只展示上游声明的能�
 	const features = row => row.findAll(e => e.hasClass("cap")).map(e => e.getAttribute("aria-label"));
 	const controls = panel.sheet().querySelector(".model-filter");
 	assert.ok(controls.querySelector("input") && controls.querySelector(".segmented"));
+	assert.equal(panel.button("每系最新").getAttribute("aria-pressed"), "true");
+	assert.deepEqual(panel.sheetItems(), ["gpt-5.10", "gpt-5.10-mini", "gpt-image-1"]);
+	panel.button("全部").click();
 	assert.deepEqual(panel.sheetItems(), ["gpt-5.10", "gpt-5.10-mini", "gpt-5.9-mini", "gpt-image-1"]);
 	assert.doesNotMatch(panel.sheet().textContent, /显示另外/);
 	assert.deepEqual(features(items()[0]), []);
@@ -1198,7 +1206,7 @@ test("概览：三个任务和账号名各有独立开关，绘图由任务分�
 	assert.equal(panel.isOn("设置页账号名"), true);
 });
 
-test("概览：缺少密钥仍能切换接管，长模型名完整显示", async () => {
+test("概览：缺少密钥仍能切换接管，长模型名保留完整文本", async () => {
 	const model = "long-model-" + "x".repeat(80);
 	const panel = await openPanel({ args: { ...RELAY, RelayModel: model, VisionProvider: "claude" } });
 	assert.equal(panel.heroValue("识图"), "未配置");

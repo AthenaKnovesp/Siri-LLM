@@ -4,7 +4,7 @@ import { surge } from "./surge-global.mjs";
 import { resolveConfig } from "../src/config/config.mjs";
 import { UpstreamError, apiRoot, authHeaders, buildRequest, configId } from "../src/llm/index.mjs";
 import { buildModelsRequest, getCatalog, isChatModel, listModels, parseModels } from "../src/models/models.mjs";
-import { reply, startUpstream } from "./helpers.mjs";
+import { reply, startUpstream, stubHttp } from "./helpers.mjs";
 
 test("apiRoot：去掉末尾的 /chat/completions 或 /messages 和多余的斜杠，其余原样", () => {
 	assert.equal(apiRoot("https://api.x.ai/v1"), "https://api.x.ai/v1");
@@ -136,6 +136,75 @@ test("listModels：Claude 格式的请求带 x-api-key 和版本头；没写策�
 	assert.equal(up.requests[0].headers["x-api-key"], "sk-ant-k");
 	assert.equal(up.requests[0].headers["anthropic-version"], "2023-06-01");
 	assert.ok(!("policy" in surge.calls[0]));
+});
+
+test("目录分页：保留线路、鉴权和限额，游标只作为查询值，跨页去重并缓存能力", async t => {
+	surge.reset();
+	const source = { provider: "relay", format: "anthropic", key: "test-key", policy: "proxy", baseURL: "https://example.test/v1?group=one%23a&group=b&limit=2" };
+	const calls = stubHttp(t, "get", (_, done, n) => done(null, { status: 200 }, JSON.stringify(n === 1
+		? { data: ["z", "a"], has_more: true, last_id: "a/b&group=x" }
+		: { data: ["a", { id: "b", capabilities: { tools: true } }], has_more: false })));
+	const catalog = await getCatalog(source);
+	assert.deepEqual(catalog.ids, ["a", "b", "z"]);
+	assert.deepEqual(catalog.capabilities, { b: { tools: true } });
+	assert.equal((await getCatalog(source)).status, "cached");
+	const url = "https://example.test/v1/models?group=one%23a&group=b&limit=2";
+	assert.deepEqual(calls.map(call => call.url), [url, url + "&after_id=a%2Fb%26group%3Dx"]);
+	assert.equal(calls[1].headers["x-api-key"], source.key);
+	assert.equal(calls[1].policy, source.policy);
+});
+
+test("仅 Gemini 原生目录按 nextPageToken 翻页，保留原认证头", async t => {
+	surge.reset();
+	const calls = stubHttp(t, "get", (_, done, n) => done(null, { status: 200 }, JSON.stringify(n === 2
+		? { models: [{ name: "models/b" }] }
+		: { models: [{ name: "models/a" }], nextPageToken: "x+/=" })));
+	const cfg = resolveConfig({ Provider: "gemini", GeminiKey: "gem-key" });
+	assert.deepEqual(await listModels(cfg), ["a", "b"]);
+	assert.equal(calls[1].url, calls[0].url + "&pageToken=x%2B%2F%3D");
+	assert.equal(calls[1].headers["x-goog-api-key"], "gem-key");
+	assert.equal(calls[1].headers.Authorization, undefined);
+	assert.deepEqual(await listModels({ ...cfg, provider: "relay", baseURL: "https://example.test/v1" }), ["a"]);
+	assert.equal(calls.length, 3);
+});
+
+test("分页失败、游标无效或重复均不以半份目录覆盖缓存", async t => {
+	surge.reset();
+	const cfg = { provider: "relay", format: "openai", baseURL: "https://example.test/v1", key: "test-key" };
+	let page = { data: ["old"] };
+	const calls = stubHttp(t, "get", ({ url }, done) => done(null, { status: url.includes("after_id=fail") ? 503 : 200 }, JSON.stringify(page)));
+	const old = await getCatalog(cfg);
+	for (const last_id of ["fail", undefined, {}, "repeat"]) {
+		page = { data: ["partial"], has_more: true, last_id };
+		const result = await getCatalog(cfg, { force: true });
+		assert.equal(result.status, "stale");
+		assert.deepEqual(result.ids, old.ids);
+		assert.equal(result.t, old.t);
+	}
+	assert.equal(calls.length, 7);
+	assert.deepEqual((await getCatalog(cfg)).ids, ["old"]);
+});
+
+test("分页共用超时，最多读取 20 页或 500 个模型", async t => {
+	surge.reset();
+	const cfg = { provider: "relay", format: "openai", baseURL: "https://example.test/v1?after_id=old", key: "" };
+	let now = Date.now(), elapsed = 0, size = 1;
+	t.mock.method(Date, "now", () => now);
+	const calls = stubHttp(t, "get", (_, done, n) => {
+		now += elapsed;
+		const data = Array.from({ length: size }, (_, i) => `model-${n}-${i}`);
+		done(null, { status: 200 }, JSON.stringify({ data, has_more: true, last_id: data.at(-1) }));
+	});
+	await assert.rejects(listModels(cfg), /分页异常/);
+	assert.equal(calls.length, 20);
+	assert.equal(calls[1].url, "https://example.test/v1/models?after_id=model-1-0");
+	size = 300;
+	assert.equal((await listModels(cfg)).length, 500);
+	assert.equal(calls.length, 22);
+	size = 1;
+	elapsed = 2000;
+	await assert.rejects(listModels(cfg, { timeout: 4 }), /超时/);
+	assert.deepEqual(calls.slice(22).map(call => call.timeout), [4, 2]);
 });
 
 test("listModels：上游报错、连不上，都抛出能直接给用户看的说明", async t => {

@@ -10,6 +10,7 @@ import { time } from "../core/deps.mjs";
 import { describeFeatures } from "../features/features.mjs";
 import { configId } from "../llm/index.mjs";
 import { modeView } from "../models/mode-view.mjs";
+import { IMAGE_ONLY_PATTERN } from "../models/image-only.mjs";
 import { EFFORTS, SPEEDS, TASKS } from "../models/modes.mjs";
 import { describeEntry, describeTest } from "../panel/panel.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../config/providers.mjs";
@@ -17,7 +18,7 @@ import { settingsSnapshot } from "../config/settings.mjs";
 import { passedConnections, readState } from "../core/state.mjs";
 import { matchingTest } from "../models/test-model.mjs";
 import { DEFAULT_VISION_PROMPT } from "../features/vision.mjs";
-import { plain, balanceDetails, modeTarget, providerConfig, providerIds } from "./api-common.mjs";
+import { plain, balanceDetails, modeTarget, providerConfig, providerIds, imageConnectionId } from "./api-common.mjs";
 
 /** 版本号：打包时由 esbuild 换成 package.json 里的值（见 bundle-options.mjs）；直接运行源码（测试、本地预览）时没有，面板里显示「开发版」 */
 const VERSION = typeof __SIRI_LLM_VERSION__ === "undefined" ? "" : __SIRI_LLM_VERSION__;
@@ -99,7 +100,10 @@ export function testedProviders(args, state, connections = passedConnections(sta
 	return providerIds(args).filter(id => {
 		const saved = connections.find(entry => entry.provider === id);
 		if (!saved) return false;
-		return matchesConnection(providerConfig(args, id), saved);
+		const cfg = providerConfig(args, id);
+		if (cfg.imageOnly !== "provider") return matchesConnection(cfg, saved);
+		const image = resolveImageConfig({ ...args, ImageProvider: id });
+		return image.ok && saved.id === imageConnectionId(image, args.Policy);
 	});
 }
 
@@ -175,6 +179,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache) {
 		saved: Object.keys(saved),
 		fromArgs: ["Provider", ...SECRET_NAMES].filter(name => args[name] && !Object.hasOwn(saved, name)),
 		providers: describeProviders(),
+		imageOnlyPattern: IMAGE_ONLY_PATTERN.source,
 		testedProviders: testedProviders(args, state, connections),
 		builtin: { plain: defaultSystemPrompt(false), draw: defaultSystemPrompt(true), compose: DEFAULT_COMPOSE_PROMPT, vision: DEFAULT_VISION_PROMPT },
 		limits: { timeout: TIMEOUT, custom: MAX_CUSTOM },
