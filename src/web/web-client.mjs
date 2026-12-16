@@ -744,6 +744,7 @@ export function client(boot) {
 			const taskLabel = p => image && p.oauth ? "请选择独立绘图配置" : image && p.image ? drawName(p) : p.label;
 			const choices = available.filter(p => image ? p.image : !imageOnly(p));
 			const options = [...first, ...choices.map(p => ({ value: p.id, label: taskLabel(p) }))];
+			if (image && items.some(p => p.oauth)) options.push({ value: "chatgpt-image", label: "ChatGPT · GPT Image（自动） · 不可用", disabled: true });
 			const display = selected ? taskLabel(selected) : pickProvider(val, name)?.missing ? "已删除的服务商" : first[0]?.label || "请选择";
 			const change = id => {
 				assign(prefix, id);
@@ -751,16 +752,13 @@ export function client(boot) {
 				loadModes();
 				return true;
 			};
-			const select = selectRow({ title, name, options, display, inline: true, intercept: id => !options.some(entry => entry.value === id) || change(id) });
+			const select = selectRow({ title, name, options, display, inline: true, intercept: id => !options.some(entry => !entry.disabled && entry.value === id) || change(id) });
 			const legacy = oldFields(prefix).map(key => val(key) === "original" ? "默认" : val(key));
 			const ids = tasks.includes(prefix) ? taskChecks(prefix) : [];
-			const addImage = image && !current && !choices.length && items.some(p => p.oauth);
 			const drawer = image && (current ? selected : choices.length === 1 && choices[0]);
 			const discover = drawer?.image && !imageOnly(drawer) && detectImage(drawer, !selected);
 			rows.push(assignment(
 				select,
-				addImage && h("button", { class: "link add-image", "aria-label": "添加独立绘图配置", onclick: () => addCustom({ builtin: "openai" }, defaultImageModel()) }, "添加"),
-				addImage && paragraph("hint", "绘图需另配 API Key，测试出图可能收费。"),
 				ids.length > 0 && taskTestButton(title, ids),
 				discover && selected ? actionRow(discover) : discover,
 				ids.map(id => ui.checks[id] && checkFeedback(id, ui.checks[id])),
@@ -1479,7 +1477,7 @@ export function client(boot) {
 		}
 	}
 	/** 先保留打开弹窗前的草稿，取消时一并撤销本次新增。 */
-	function addCustom(template, model) {
+	function addCustom(template) {
 		const ids = idsOf(val);
 		closeSheet();
 		if (ids.length >= view.limits.custom) return toast("最多添加 " + view.limits.custom + " 个自定义服务商。", "bad");
@@ -1490,7 +1488,6 @@ export function client(boot) {
 		if (template.id) edit(fieldName(id, "Template"), template.id);
 		if (template.builtin) edit(fieldName(id, "Builtin"), template.builtin);
 		else edit(fieldName(id, "Format"), template.format);
-		if (model) edit(fieldName(id, "Model"), model);
 		if (val("ReasoningEffort")) edit(fieldName(id, "Effort"), "original");
 		if (val("Speed")) edit(fieldName(id, "Speed"), "original");
 		if (template.url) edit(fieldName(id, "URL"), template.url);

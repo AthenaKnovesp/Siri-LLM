@@ -133,9 +133,9 @@ textarea[readonly]{color:var(--muted)}
 .assignments .row.chevron .value{flex:1;min-width:0;min-height:44px;padding-inline:10px 32px;line-height:26px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .image-task .row.chevron .value{white-space:normal;line-height:1.4;align-content:center}
 .task-off{grid-column:2/-1;justify-self:end;color:var(--muted);font-size:13px;white-space:nowrap}
-.check-action,.add-image{display:inline-grid;place-items:center;min-height:44px;min-width:44px;white-space:nowrap;touch-action:manipulation}
+.check-action{display:inline-grid;place-items:center;min-height:44px;min-width:44px;white-space:nowrap;touch-action:manipulation}
 .link.check-action:disabled{cursor:default;color:var(--muted);text-decoration:none}
-.assignment>.row:not(.chevron),.assignment>.hint,.check-feedback{grid-column:1/-1;min-width:0;padding:0;overflow-wrap:anywhere}
+.assignment>.row:not(.chevron),.check-feedback{grid-column:1/-1;min-width:0;padding:0;overflow-wrap:anywhere}
 .check-feedback{font-size:13px;color:var(--muted)}
 .check-head{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
 summary.check-head{flex-wrap:nowrap;min-height:44px;cursor:pointer;list-style:none}

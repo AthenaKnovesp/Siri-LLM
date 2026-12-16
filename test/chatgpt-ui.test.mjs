@@ -25,6 +25,11 @@ const addGPT = panel => {
 	panel.button("GPT").click();
 	panel.button("ChatGPT 账号").click();
 };
+const addImage = panel => {
+	panel.cardButton(CARD, "添加服务商").click();
+	panel.button("GPT").click();
+	panel.type(panel.input(CARD, "模型"), "gpt-image-2");
+};
 
 test("QX 账号名默认使用对话供应商和脱敏邮箱，设置页列出账号变量", async () => {
 	qx.reset();
@@ -162,7 +167,24 @@ test("QX GPT 副本按订阅顺序显示模型名称，传递 slug 和 Fast，�
 	assert.equal(readSettings()[`Custom_${provider.slice(7)}_AccountId`], account.id);
 });
 
-test("QX 账号对话可从绘图行添加独立配置，取消不改草稿，测试只发送绘图密钥", async t => {
+test("QX 多个 ChatGPT 配置只显示一个不可用的自动绘图选项，默认不画图", async () => {
+	qx.reset();
+	saveAccounts(account);
+	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set: {
+		...settings, CustomIds: "abc123", Custom_abc123_Builtin: "openai", Custom_abc123_Model: "gpt-a",
+		Custom_abc123_AuthType: "chatgpt", Custom_abc123_AccountId: account.id,
+	} }) });
+	const select = panel.select("任务分配", "绘图");
+	assert.deepEqual(select.children.map(item => item.textContent), ["不画图", "ChatGPT · GPT Image（自动） · 不可用"]);
+	const unavailable = select.children[1];
+	assert.ok(unavailable.disabled);
+	assert.equal(panel.value("任务分配", "绘图"), "不画图");
+	panel.choose(select, unavailable.value);
+	assert.equal(select.value, "");
+	assert.equal(panel.barShown(), false);
+});
+
+test("QX 绘图行不显示添加按钮，从供应商列表添加独立配置，取消不改草稿，测试只发送绘图密钥", async t => {
 	qx.reset();
 	saveAccounts(account);
 	unrefTimers(t);
@@ -171,13 +193,12 @@ test("QX 账号对话可从绘图行添加独立配置，取消不改草稿，�
 	}));
 	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set: settings }) });
 	const draw = () => panel.row("任务分配", "绘图");
-	assert.match(draw().textContent, /另配 API Key/);
+	assert.doesNotMatch(draw().textContent, /添加/);
 	assert.equal(draw().querySelector(".check-action"), null);
-	draw().querySelector(".add-image").click();
-	assert.match(panel.input(CARD, "模型").value, /^gpt-image/);
+	addImage(panel);
 	panel.button("取消").click();
 	assert.equal(panel.barShown(), false);
-	draw().querySelector(".add-image").click();
+	addImage(panel);
 	const id = panel.select(CARD, "供应商").value;
 	panel.type(panel.input(CARD, "密钥"), "image-key");
 	assert.equal(fetch.mock.callCount(), 0);
@@ -188,7 +209,7 @@ test("QX 账号对话可从绘图行添加独立配置，取消不改草稿，�
 	assert.equal(sent.headers.Authorization, "Bearer image-key");
 	assert.doesNotMatch(JSON.stringify(sent), /mock-access-token/);
 	panel.button("完成").click();
-	assert.equal(draw().querySelector(".add-image"), null);
+	assert.doesNotMatch(draw().textContent, /添加/);
 	panel.choose(panel.select("任务分配", "绘图"), id);
 	panel.button("保存").click();
 	await panel.settle();
@@ -208,7 +229,7 @@ test("QX 从账号对话添加绘图配置，只用独立密钥识别专用型�
 		] }),
 	}));
 	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set: settings }) });
-	panel.row("任务分配", "绘图").querySelector(".add-image").click();
+	addImage(panel);
 	panel.type(panel.input(CARD, "密钥"), "image-key");
 	panel.cardButton(CARD, "识别绘图模型").click();
 	await panel.settle();

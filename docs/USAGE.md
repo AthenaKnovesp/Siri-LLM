@@ -66,7 +66,7 @@ https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/dist/SiriLLM.oauth
 **可用范围**取决于[套餐、工作空间授权与可用模型](https://developers.openai.com/siwc/token-sharing-open-source)。连接测试也会消耗用量。账号模式固定走 Responses，支持对话、追问、写作和模型允许的识图。回答长度上限不生效。
 
 - **响应速度**默认由上游决定，账号和 API Key 的速度设置分开保存。选择 Fast 会请求[加速处理](https://developers.openai.com/api/docs/guides/fast-mode)，可能消耗更多额度。目录明确不支持时会禁用该选项。在「测试连接 → 详情」中看到「上游 Fast」即可确认加速。若上游拒绝，请改回「默认」。
-- **绘图**由 ChatGPT 判断是否需要画图。受[账号接口限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)，实际出图用单独的 API Key 或中转配置。已有配置可直接[识别绘图模型](#画图)。仅有账号配置时，在「任务分配 → 绘图」点「添加」，填写 GPT API Key，点「识别绘图模型」或手填专用型号，再点「测试绘图」。**测试会实际出图，可能收费。** 通过后点「完成」，在绘图下拉框中选中该配置并保存。
+- **绘图**默认选中「不画图」。受[账号接口限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)，下拉菜单中的「ChatGPT · GPT Image（自动）」标为不可用。配置独立的 API Key 或中转后，ChatGPT 可以判断绘图意图，由独立配置出图。已有配置可直接[识别绘图模型](#画图)。如需新增，点「模型供应商 → 添加服务商 → GPT」，填写 API Key 和绘图型号（如 `gpt-image-2`），点「测试绘图」。**测试会实际出图，可能收费。** 通过后点「完成」，在「任务分配 → 绘图」中选中该配置并保存。
 
 **故障排查**
 

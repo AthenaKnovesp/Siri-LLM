@@ -120,9 +120,9 @@ test("任务选择区对齐，保留操作列和触控空间，检测结果跨�
 	assert.match(STYLE, /\.assignments \.row\.chevron \.value\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
 	assert.match(STYLE, /\.image-task \.row\.chevron \.value\{white-space:normal/);
 	assert.match(STYLE, /\.assignments \.row\.chevron select\{inset:0;max-width:100%/);
-	assert.match(STYLE, /\.check-action,\.add-image\{[^}]*min-height:44px;min-width:44px[^}]*white-space:nowrap/);
+	assert.match(STYLE, /\.check-action\{[^}]*min-height:44px;min-width:44px[^}]*white-space:nowrap/);
 	assert.match(STYLE, /\.row\.assignment\{display:grid;grid-template-columns:max-content minmax\(0,1fr\) 44px/);
-	assert.match(STYLE, /\.assignment>\.row:not\(\.chevron\),\.assignment>\.hint,\.check-feedback\{grid-column:1\/-1/);
+	assert.match(STYLE, /\.assignment>\.row:not\(\.chevron\),\.check-feedback\{grid-column:1\/-1/);
 });
 
 test("任务检测摘要整行可点，详情链接靠右，展开时不改变摘要排版", () => {
