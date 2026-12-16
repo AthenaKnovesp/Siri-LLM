@@ -51,7 +51,7 @@ const definitions = [
 	},
 	{ name: "EnableChat", options: ON_OFF, desc: ["[接管] Siri 对话", "    ├ 1: 用你的模型回答（默认）", "    └ 0: 原样交给千问"] },
 	{ name: "EnableCompose", options: ON_OFF, desc: ["[接管] 写作工具里的「撰写」", "    ├ 1: 用你的模型来写（默认）", "    └ 0: 原样交给千问"] },
-	{ name: "EnableVision", options: ON_OFF, desc: ["[接管] 视觉智能（相机识图）", "    ├ 1: 用你的模型识图（默认），模型必须能识图", "    └ 0: 原样交给千问"] },
+	{ name: "EnableVision", options: ON_OFF, desc: ["[接管] 视觉智能（相机识图）", "    ├ 1: 询问和百度搜图都用你的识图模型（默认）", "    └ 0: 恢复千问和百度的原有服务"] },
 	{ name: "EnableAccount", options: ON_OFF, desc: ["[接管] 设置页里的账号名", "    ├ 1: 按账号名格式显示，默认是「模型名 · 余额」", "    └ 0: 显示千问原来的账号"] },
 	{ name: "LogLevel", options: ["OFF", "ERROR", "WARN", "INFO", "DEBUG", "ALL"], desc: ["[调试] 日志等级", "    ├ OFF: 关闭", "    ├ ERROR: 只记录错误", "    ├ WARN: 警告及以上（默认）", "    ├ INFO: 信息及以上", "    ├ DEBUG: 调试", "    └ ALL: 全部"] },
 ];

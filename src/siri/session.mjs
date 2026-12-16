@@ -6,6 +6,7 @@ export { conversationScope } from "./scope.mjs";
 /** 追问的请求里只有新的一句话，前文要自己记：回答之后把对话存下来，追问时按会话号取回 */
 const KEY = "SiriLLMSessions";
 const PHOTOS = "SiriLLMPhotos";
+const SEARCH_CARDS = "SiriLLMSearchCards";
 /** 一段对话隔多久没有后续就忘掉（千问自己的会话十分钟过期，这里放宽一些） */
 export const KEEP_MS = 60 * 60 * 1000;
 /** 最多记几段对话；每段最多几条消息、几个字（存储是整块读写，不能让它一直长） */
@@ -166,8 +167,28 @@ export function rememberConversation(id, messages, scope, now = Date.now()) {
 	}
 }
 
-/** 只清除追问的文字和照片，保留请求统计与生成的图片。 */
+/** 搜图没有追问会话，单独保存卡片，避免挤掉千问追问的照片。 */
+function searchCards(now) {
+	const cards = Storage.getItem(SEARCH_CARDS, []);
+	return Array.isArray(cards) ? cards.filter(card =>
+		Number.isFinite(card?.t) && now >= card.t && now - card.t < KEEP_MS &&
+		typeof card.text === "string" && typeof card.photo === "string"
+	) : [];
+}
+
+export function saveSearchCard(card) {
+	const cards = [card, ...searchCards(card.t)].slice(0, KEEP_SESSIONS);
+	let size = cards.reduce((sum, item) => sum + item.photo.length, 0);
+	while (size > KEEP_PHOTO_CHARS) size -= cards.pop().photo.length;
+	write(SEARCH_CARDS, cards);
+}
+
+export const searchAnswer = id => searchCards(Date.now()).find(card => card.id === id)?.text;
+export const searchPreview = id => searchCards(Date.now()).find(card => card.preview === id)?.photo;
+
+/** 清除追问的文字、照片和搜图卡片，保留请求统计与生成的图片。 */
 export function clearConversations() {
 	write(KEY, {});
 	write(PHOTOS, {});
+	write(SEARCH_CARDS, []);
 }

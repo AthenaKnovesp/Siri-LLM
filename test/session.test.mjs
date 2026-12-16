@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { KEEP_CHARS, KEEP_MESSAGES, KEEP_MS, KEEP_PHOTO_CHARS, KEEP_SESSIONS, clearConversations, conversationScope, recallConversation as recall, rememberConversation as remember } from "../src/siri/session.mjs";
+import { KEEP_CHARS, KEEP_MESSAGES, KEEP_MS, KEEP_PHOTO_CHARS, KEEP_SESSIONS, clearConversations, conversationScope, recallConversation as recall, rememberConversation as remember, saveSearchCard, searchAnswer, searchPreview } from "../src/siri/session.mjs";
 import { IMAGE_GONE } from "../src/siri/siri.mjs";
 
 const recallConversation = (id, now) => recall(id, "test", now);
@@ -289,4 +289,25 @@ test("存储写不进去（返回失败或抛错）：不抛出，返回 false�
 	}
 	assert.deepEqual(recallConversation("sess_a", 2), TALK);
 	assert.deepEqual(recallConversation("sess_b", 2), []);
+});
+
+test("搜图卡片：链接隔离，按照片总量和张数淘汰，过期不能访问", () => {
+	surge.reset();
+	const t = Date.now();
+	const card = { id: "first", preview: "preview", text: "第一张", photo: "a".repeat(KEEP_PHOTO_CHARS), t };
+	saveSearchCard(card);
+	assert.equal(searchAnswer(card.id), card.text);
+	assert.equal(searchAnswer(card.preview), undefined);
+	assert.equal(searchPreview(card.id), undefined);
+	saveSearchCard({ ...card, id: "second", preview: "preview2", photo: "b" });
+	assert.equal(searchAnswer(card.id), undefined);
+	assert.equal(searchPreview(card.preview), undefined);
+	for (let i = 0; i < KEEP_SESSIONS; i++) saveSearchCard({ ...card, id: String(i), preview: "p" + i, photo: "x" });
+	assert.equal(searchAnswer("second"), undefined);
+	assert.equal(searchPreview("p0"), "x");
+	const stored = JSON.parse(surge.store.get("SiriLLMSearchCards"));
+	assert.equal(stored.length, KEEP_SESSIONS);
+	surge.store.set("SiriLLMSearchCards", JSON.stringify([{ ...card, photo: "c", t: t - KEEP_MS }]));
+	assert.equal(searchAnswer(card.id), undefined);
+	assert.equal(searchPreview(card.preview), undefined);
 });

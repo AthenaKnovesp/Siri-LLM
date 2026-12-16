@@ -1,12 +1,12 @@
 import { ARGUMENTS, ON_OFF } from "./arguments.mjs";
-import { ENTRY_PATH, IMAGE_HOST, OAUTH_HOST, PATTERNS, SIRI_HOST } from "../core/constants.mjs";
+import { BAIDU_HOST, ENTRY_PATH, IMAGE_HOST, OAUTH_HOST, PATTERNS, SIRI_HOST } from "../core/constants.mjs";
 
 const NAME = "Siri 大模型";
 const AUTHOR = "baby";
 const REPOSITORY = "AthenaKnovesp/Siri-LLM";
 const HOMEPAGE = `https://github.com/${REPOSITORY}`;
 export const DEFAULT_SCRIPT_BASE = `https://raw.githubusercontent.com/${REPOSITORY}/main/dist`;
-const HOSTS = [SIRI_HOST, OAUTH_HOST, IMAGE_HOST];
+const HOSTS = [SIRI_HOST, OAUTH_HOST, IMAGE_HOST, BAIDU_HOST];
 /** iOS 设置里「千问 > 反馈与申诉」打开的地址，会直接跳到设置面板（Stash 磁贴点一下就到） */
 const ENTRY_URL = `https://${OAUTH_HOST}${ENTRY_PATH}`;
 const PANEL_TIMEOUT = 30;
@@ -124,13 +124,13 @@ export function renderLoon({ date, scriptBase = "" }) {
 /**
  * 生成 Quantumult X 重写（.quanx.conf）的文本。没有参数、没有面板：设置都在网页设置面板里改。
  * 需要请求体的用 script-analyze-echo-response（它会等请求体），其余用 script-echo-response。
- * @param {{scriptBase?:string,webHash?:string}} options 官方订阅按面板脚本内容更新地址，避免 QX 沿用旧脚本。
+ * @param {{scriptBase?:string,hashes?:Record<string,string>}} options 官方订阅按脚本内容更新地址，避免 QX 沿用旧脚本。
  * @returns {string} 重写文件内容
  */
-export function renderQuanX({ scriptBase = "", webHash }) {
+export function renderQuanX({ scriptBase = "", hashes = {} }) {
 	const at = scriptUrl(scriptBase);
 	const rules = HOOKS.map(({ name, pattern, wait }) => {
-		const version = name === "web" && scriptBase === DEFAULT_SCRIPT_BASE && webHash ? "?v=" + webHash : "";
+		const version = scriptBase === DEFAULT_SCRIPT_BASE && hashes[name] ? "?v=" + hashes[name] : "";
 		return `${pattern} url ${wait ? "script-analyze-echo-response" : "script-echo-response"} ${at(name)}${version}`;
 	});
 	return ["[rewrite_local]", ...rules, "", "[mitm]", `hostname = ${HOSTS.join(", ")}`, ""].join("\n");

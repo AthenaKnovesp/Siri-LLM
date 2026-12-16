@@ -183,7 +183,7 @@ test("概览：「统计数据」显示成功率（带进度条和颜色）、�
 	assert.equal(fill.getAttribute("width"), "67%");
 	assert.ok(fill.hasClass("warn"), "60% 到 90% 之间是橙色");
 	assert.equal(tiles["请求"].value, "3");
-	assert.equal(tiles["请求"].note, "原样交给千问 1 次");
+	assert.equal(tiles["请求"].note, "已放行 1 次");
 	assert.equal(tiles["余额"].value, "—");
 	assert.equal(tiles["余额"].note, "这家服务商查不了");
 	assert.equal(tiles["平均耗时"].value, "3.0 秒", "只算成功的：(2 秒 + 4 秒) ÷ 2");
@@ -206,6 +206,20 @@ test("概览：「统计数据」显示成功率（带进度条和颜色）、�
 	const recent = panel.section("最近请求");
 	assert.equal(recent.querySelector("details"), null, "无诊断数据时不显示空的详情");
 	assert.match(recent.textContent, /Siri 对话 · grok-4\.7/);
+});
+
+test("概览：最近请求区分百度搜图和视觉智能询问，放行显示原服务商", async () => {
+	const panel = await openPanel({ args: GROK, seed: () => {
+		recordPass("vision");
+		recordRequest(record("vision", { baidu: true }));
+		recordPass("vision", true);
+	} });
+	const log = panel.log();
+	assert.deepEqual(log.map(item => [item.title, item.badge]), [["百度搜图", "放行"], ["百度搜图", "成功"], ["视觉智能", "放行"]]);
+	assert.match(log[0].detail, /原样交给百度$/);
+	assert.match(log[2].detail, /原样交给千问$/);
+	assert.match(panel.section("最近请求").textContent, /百度搜图 · grok-4\.7/);
+	assert.equal(panel.tiles()["请求"].note, "已放行 2 次");
 });
 
 test("概览：成功率的颜色——90% 以上绿色、60% 以下红色；还没有请求时没有进度条", async () => {
@@ -1170,7 +1184,7 @@ test("写作工具提示词和视觉智能提示词：内置内容、说明各�
 	assert.equal(panel.area("写作工具提示词").getAttribute("readonly"), "");
 	assert.match(panel.section("写作工具提示词").querySelector(".foot").textContent, /输出格式的要求（正文加三条修改建议）会自动附在后面，不用写/);
 	assert.equal(panel.area("视觉智能提示词").value, DEFAULT_VISION_PROMPT);
-	assert.match(panel.section("视觉智能提示词").querySelector(".foot").textContent, /给相机识图用，照片会连同提示词一起交给模型/);
+	assert.match(panel.section("视觉智能提示词").querySelector(".foot").textContent, /「询问」和「搜索」都会把照片和提示词发给识图模型/);
 
 	panel.cardButton("写作工具提示词", "自定义").click();
 	assert.deepEqual(pressed(panel, "写作工具提示词"), ["自定义"]);
@@ -1248,13 +1262,13 @@ test("概览：缺少密钥仍能切换接管，长模型名保留完整文本",
 	assert.equal(panel.heroValue("识图"), "未配置");
 	assert.equal(panel.hero().querySelector(".big").textContent, model);
 	panel.toggle("视觉智能");
-	assert.equal(panel.heroValue("识图"), "由千问处理");
+	assert.equal(panel.heroValue("识图"), "由千问和百度处理");
 });
 
 test("接管：模块参数关闭时显示实际去向", async () => {
 	const panel = await openPanel({ args: { ...GROK, EnableVision: "0", EnableAccount: "0" } });
 	assert.equal(panel.isOn("视觉智能"), false);
-	assert.equal(panel.heroValue("识图"), "由千问处理");
+	assert.equal(panel.heroValue("识图"), "由千问和百度处理");
 	assert.equal(panel.isOn("写作工具"), true);
 	assert.equal(panel.isOn("设置页账号名"), false);
 	assert.equal(panel.switchOf("视觉智能").getAttribute("role"), "switch");
@@ -1267,7 +1281,7 @@ test("接管：点开关只改草稿（栏里多一项）；再点回去就不�
 	const panel = await openPanel({ args: GROK });
 	panel.toggle("视觉智能");
 	assert.equal(panel.isOn("视觉智能"), false);
-	assert.equal(panel.heroValue("识图"), "由千问处理");
+	assert.equal(panel.heroValue("识图"), "由千问和百度处理");
 	assert.equal(panel.barCount(), "1 项未保存");
 	assert.deepEqual(panel.pill(), { text: "已接管", tone: "good" }, "还没保存，实际运行的没变");
 	assert.equal(panel.calls.length, 1, "点开关不发请求");
@@ -1329,6 +1343,7 @@ test("维护：三项直接显示，单项和一键清除只弹确认框，取�
 		item.click();
 		assert.equal(panel.sheet(), null);
 		assert.equal(panel.dialog().querySelector("h3").textContent, title);
+		if (name === "对话记录" || name === "一键清除") assert.match(panel.dialog().textContent, /百度搜图卡片/);
 		panel.answer("取消");
 	}
 	await panel.settle();

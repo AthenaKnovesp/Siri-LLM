@@ -1,4 +1,6 @@
 import { secondsLeft } from "../core/budget.mjs";
+import { BAIDU_SEARCH_URL } from "../core/constants.mjs";
+import { isVisualSearch, readSearchPhoto, searchBody } from "../features/baidu.mjs";
 import { BLANK_REFINEMENTS, composeSystem, splitCompose } from "../features/compose.mjs";
 import { resolveConfig } from "../config/config.mjs";
 import { FEATURE_NAMES, identifyFeature, isEnabled } from "../features/features.mjs";
@@ -15,6 +17,7 @@ import { recordPass, recordRequest } from "../core/state.mjs";
 import { noVisionText, visionSummary } from "../features/vision.mjs";
 
 const SSE_HEADERS = { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" };
+const SEARCH_HEADERS = { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" };
 /** 配置有问题、拿不到服务商网址时，continue_url 用千问官网 */
 const FALLBACK_SITE = "https://m.qianwen.com/";
 /** 总共允许的时间用掉大半之后，剩下不足这么多秒就不再发起新的请求（画图、重试），直接说明原因 */
@@ -206,13 +209,24 @@ function buildBody({ mode, feature, contentKey, outcome, messages, continueUrl, 
 	return outcome.ok && outcome.kind === "image" ? buildSiriImageBody({ ...outcome.image, caption: outcome.text, summary, continueUrl, session }) : buildSiriBody({ text: outcome.text, continueUrl, summary, session });
 }
 
+/** 返回搜图错误时，即使本机无法写入统计也要阻止原请求发出。 */
+function searchError(status, error, entered) {
+	try {
+		recordRequest({ ok: false, kind: "text", feature: "vision", baidu: true, ms: Date.now() - entered, chars: 0, error });
+	} catch {
+		log.warn("无法保存百度搜图失败记录");
+	}
+	return { response: { status, headers: SEARCH_HEADERS, body: JSON.stringify({ error_code: status, error_msg: error }) } };
+}
+
 /**
- * http-request 脚本入口：拦下 Siri 发往千问的请求，改调你配置的模型，再按千问的格式把结果交给 Siri。
- * 任何环节出错都保证只调用一次 `$done`：看不懂的请求原样放行（同时弹一条通知），其余错误显示在 Siri 的回答里。
+ * 千问请求返回 SSE，百度搜图返回搜索卡片。已接管的搜图即使出错也不把照片转交百度。
  * @returns {Promise<void>} `$done` 被调用后结束
  */
 export async function run() {
 	const entered = Date.now();
+	const input = globalThis.$request ?? {};
+	const baidu = input.url?.split("?", 1)[0] === BAIDU_SEARCH_URL;
 	let finished = false;
 	const finish = payload => {
 		if (finished) return;
@@ -220,9 +234,10 @@ export async function run() {
 		complete(payload);
 	};
 	try {
+		if (baidu && !isVisualSearch(input)) return finish({});
 		const args = loadArgs();
 		setLogLevel(args.LogLevel);
-		const request = readRequest(globalThis.$request?.body, globalThis.$request?.headers);
+		const request = baidu ? { feature: "vision" } : readRequest(input.body, input.headers);
 		if (!request) {
 			log.warn("请求体不是预期的 Siri 格式，已原样放行");
 			notifyPassThrough("请求格式看不懂，已交给千问", lines("这条请求不是预期的 Siri 对话，没有用你的模型。", "把日志等级调到 DEBUG 再问一次，日志里会有请求的结构。"));
@@ -232,31 +247,36 @@ export async function run() {
 		const { mode, contentKey, feature } = request;
 		if (!isEnabled(args, feature)) {
 			log.info(`${FEATURE_NAMES[feature]}已在设置里关闭，原样放行`);
-			recordPass(feature);
+			recordPass(feature, baidu);
 			return finish({});
 		}
+		const photo = baidu && readSearchPhoto(input);
+		if (baidu && !photo) return finish(searchError(400, "搜图请求缺少有效的 JPEG 照片或照片过大", entered));
 		const cfg = resolveConfig(args, feature);
-		const scope = cfg.ok ? conversationScope(cfg) : null;
-		const { session, messages } = openSession(globalThis.$request?.url, request.messages, scope, cfg.vision);
+		const scope = !baidu && cfg.ok ? conversationScope(cfg) : null;
+		const { session, messages } = baidu
+			? { messages: [{ role: "user", parts: [photo.part] }] }
+			: openSession(input.url, request.messages, scope, cfg.vision);
 		const metrics = { calls: 0 };
 		const started = Date.now();
 		const outcome = cfg.ok ? await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started, metrics) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
-		if (outcome.ok) {
+		if (outcome.ok && !baidu) {
 			// 模型看不见照片就不存：存了也用不上，还占着本地存储
 			const talk = cfg.vision ? messages : stripImages(messages, IMAGE_GONE);
 			rememberConversation(session.id, [...talk, { role: "assistant", parts: [{ type: "text", text: outcome.text }] }], scope);
 		}
 
 		const continueUrl = cfg.site || FALLBACK_SITE;
-		const body = buildBody({ mode, feature, contentKey, outcome, messages, continueUrl, session });
+		const body = baidu ? searchBody(photo, outcome.text) : buildBody({ mode, feature, contentKey, outcome, messages, continueUrl, session });
 		const ms = Date.now() - entered;
 		metrics.localMs = Math.max(0, ms - (metrics.modelMs ?? 0) - (metrics.imageMs ?? 0) - (metrics.downloadMs ?? 0));
 		const target = outcome.kind === "image" ? cfg.image : cfg;
-		recordRequest({ ok: outcome.ok, kind: outcome.kind, feature, provider: target.provider, label: target.label, model: target.model, configId: cfg.ok ? configId(cfg) : undefined, ms, metrics, chars: outcome.text.length, error: outcome.error });
+		recordRequest({ ok: outcome.ok, kind: outcome.kind, feature, ...(baidu && { baidu }), provider: target.provider, label: target.label, model: target.model, configId: cfg.ok ? configId(cfg) : undefined, ms, metrics, chars: outcome.text.length, error: outcome.error });
 		log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${target.label ?? "-"} ${target.model ?? "-"} ${outcome.ok ? "成功" : `失败：${outcome.error}`} · ${ms} 毫秒 · ${outcome.text.length} 字`);
-		finish({ response: { status: 200, headers: SSE_HEADERS, body } });
+		finish({ response: { status: 200, headers: baidu ? SEARCH_HEADERS : SSE_HEADERS, body } });
 	} catch (error) {
 		log.error(reasonOf(error));
+		if (baidu) return finish(searchError(500, "无法生成识图结果", entered));
 		// 已经交出响应之后才出的错，请求并没有放行，不用通知
 		if (!finished) notifyPassThrough("脚本出错，请求已交给千问", lines(`原因：${safeReason(error)}`, `详细情况看 ${APP} 的日志。`));
 		finish({});

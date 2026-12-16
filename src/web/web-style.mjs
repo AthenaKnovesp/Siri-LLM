@@ -323,6 +323,8 @@ body:has(.mask){overflow:hidden}
 .notice .logo svg{width:28px;height:28px}
 .notice h1{font-size:22px;font-weight:700;letter-spacing:-.01em}
 .notice p{margin-top:10px;color:var(--muted);white-space:pre-line}
+.notice.answer{max-width:680px;margin-top:calc(env(safe-area-inset-top) + 24px)}
+.notice.answer p{text-align:left;color:var(--text);font-size:17px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
 
 @media (min-width:600px){
 .mask.bottom{align-items:center;padding:24px}

@@ -12,7 +12,7 @@
   <a href="#installation">Installation</a> · <a href="#screenshots">Screenshots</a> · <a href="#improvements-in-this-repository">Improvements</a> · <a href="docs/USAGE.md">User guide (中文)</a> · <a href="docs/DEVELOPMENT.md">Development and self-hosting (中文)</a>
 </p>
 
-Siri-LLM uses the Qianwen (千问) extension on iOS to route Siri questions, Compose in Writing Tools, and Visual Intelligence in the camera to models you choose. You can ask follow-up questions or have Siri generate images.
+Siri-LLM routes Siri questions, Compose in Writing Tools, and Visual Intelligence in the camera to models you choose. You can ask follow-up questions or have Siri generate images.
 
 The scripts run in a proxy app on your device. You don’t need to host a separate server. Supported providers include Grok, Claude, GPT, Gemini, DeepSeek, and [custom providers](docs/USAGE.md#自定义服务商). Quantumult X also supports [ChatGPT sign-in](#chatgpt-sign-in-on-quantumult-x) for eligible plans. Other providers may require API credentials and charge for requests.
 
@@ -145,7 +145,8 @@ These measurements compare the [earlier version](https://github.com/AthenaKnoves
 
 ## Usage notes and limitations
 
-- **Your selected provider receives questions, relevant context, and images** for enabled features. Qianwen continues to handle requests for disabled features. Enter credentials in the key field in the panel or proxy app. Keep them out of URLs and the repository.
+- **Your selected provider receives questions, relevant context, and images** for enabled features. Ask and Search in [Visual Intelligence](docs/USAGE.md#视觉智能) share the Vision switch. Turning it off restores Qianwen for Ask and Baidu for Search. Enter credentials in the key field in the panel or proxy app. Keep them out of URLs and the repository.
+- The summary, photo preview, and full answer link on Baidu image search cards still need device testing.
 - The proxy app stores your keys. The scripts add no separate encryption, and the panel shows only whether a key is set. If you change a relay’s scheme, host, or port in the panel, you must re-enter the credentials. **HTTP sends keys and conversations in plain text.** Use HTTPS whenever possible.
 - **Siri displays the answer all at once**, even when the provider streams it.
 - For a relay, enter the base URL or the full chat endpoint. Chat, model listing, and image generation preserve routing parameters such as `?channel=1`. Leave credentials and URL fragments (`#`) out of the address.

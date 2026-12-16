@@ -1,7 +1,7 @@
 /**
  * 视觉智能（用相机对着东西拍一下）：提示词、不能识图时的说明、给回答起标题。
  *
- * 它的请求和 Siri 对话是同一个格式（要的返回也是 content / suggestions / summary），
+ * 「询问」的请求和 Siri 对话是同一个格式（要的返回也是 content / suggestions / summary），
  * 区别是：用户消息里只有一张照片，没有文字；服务端的真实响应结束时 model 是 qwenapp-apple-vqa-siri。
  */
 
@@ -20,7 +20,7 @@ export const DEFAULT_VISION_PROMPT = [
  * @param {{label:string,model:string}} cfg resolveConfig 的成功结果
  * @returns {string} 分行的说明
  */
-export const noVisionText = cfg => ["当前的模型不能识图", `服务商：${cfg.label} · ${cfg.model}`, "视觉智能需要能识图的模型，Grok、Claude、GPT、Gemini 和 DeepSeek 的 deepseek-flash 都可以。", "也可以在设置面板的「概览」里关闭「识图」并保存，交给千问处理。"].join("\n");
+export const noVisionText = cfg => ["当前的模型不能识图", `服务商：${cfg.label} · ${cfg.model}`, "视觉智能需要能识图的模型，Grok、Claude、GPT、Gemini 和 DeepSeek 的 deepseek-flash 都可以。", "也可以在设置面板的「概览」里关闭「识图」并保存，让千问处理「询问」，百度处理「搜索」。"].join("\n");
 
 /** 标题里不要的符号：Markdown 的加粗、标题、引用、代码、分割线 */
 const MARKDOWN = /[*#>`_~-]+/g;

@@ -72,6 +72,23 @@ export function base64ToBytes(text) {
  */
 export const randomHex = length => Array.from({ length }, () => Math.floor(Math.random() * 16).toString(16)).join("");
 
+/** JPEG：FF D8 开头，逐段找 SOF 标记（C0~CF，去掉 C4 / C8 / CC） */
+export function jpegSize(bytes) {
+	if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+	const be16 = i => (bytes[i] << 8) | bytes[i + 1];
+	let i = 2;
+	while (i + 9 < bytes.length) {
+		if (bytes[i] !== 0xff) {
+			i++;
+			continue;
+		}
+		const marker = bytes[i + 1];
+		if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return { width: be16(i + 7), height: be16(i + 5) };
+		i += marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7) ? 2 : 2 + be16(i + 2);
+	}
+	return null;
+}
+
 /** 图片格式 → 文件扩展名 */
 const EXTENSIONS = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
 
@@ -83,7 +100,6 @@ const EXTENSIONS = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "web
  */
 export function describeImage(bytes) {
 	const be32 = i => ((bytes[i] << 24) | (bytes[i + 1] << 16) | (bytes[i + 2] << 8) | bytes[i + 3]) >>> 0;
-	const be16 = i => (bytes[i] << 8) | bytes[i + 1];
 	const le16 = i => bytes[i] | (bytes[i + 1] << 8);
 	const le24 = i => bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16);
 	const ascii = (i, length) => String.fromCharCode(...bytes.subarray(i, i + length));
@@ -92,19 +108,9 @@ export function describeImage(bytes) {
 	// PNG：8 字节签名，宽高在 IHDR 里
 	if (bytes.length >= 24 && bytes[0] === 0x89 && ascii(1, 3) === "PNG") return result("image/png", be32(16), be32(20));
 
-	// JPEG：FF D8 开头，逐段找 SOF 标记（C0~CF，去掉 C4 / C8 / CC）
 	if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
-		let i = 2;
-		while (i + 9 < bytes.length) {
-			if (bytes[i] !== 0xff) {
-				i++;
-				continue;
-			}
-			const marker = bytes[i + 1];
-			if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return result("image/jpeg", be16(i + 7), be16(i + 5));
-			i += marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7) ? 2 : 2 + be16(i + 2);
-		}
-		return result("image/jpeg", 1024, 1024);
+		const size = jpegSize(bytes);
+		return result("image/jpeg", size?.width ?? 1024, size?.height ?? 1024);
 	}
 
 	// WebP：RIFF....WEBP，后面是 VP8X / VP8L / VP8 三种之一

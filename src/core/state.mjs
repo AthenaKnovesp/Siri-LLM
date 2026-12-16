@@ -45,7 +45,7 @@ const pushHistory = (history, entry) => [entry, ...(Array.isArray(history) ? his
 
 /**
  * 记录一次请求的结果，并累加成功 / 失败次数。
- * @param {{ok:boolean,kind:"text"|"image",feature?:"chat"|"compose"|"vision",provider?:string,label?:string,model?:string,configId?:string,ms:number,chars:number,error?:string}} result 本次结果
+ * @param {{ok:boolean,kind:"text"|"image",feature?:"chat"|"compose"|"vision",baidu?:boolean,provider?:string,label?:string,model?:string,configId?:string,ms:number,chars:number,error?:string}} result 本次结果
  */
 export function recordRequest(result) {
 	const state = readState();
@@ -59,12 +59,13 @@ export function recordRequest(result) {
 }
 
 /**
- * 记录一次「原样交给千问」：这一类功能在设置里关掉了。不计入成功 / 失败，只累加放行次数并留一条记录。
+ * 功能关闭时记录一次放行，不计入成功 / 失败。
  * @param {"chat"|"compose"|"vision"} feature 是哪一类功能的请求
+ * @param {boolean} baidu 是否来自百度搜图
  */
-export function recordPass(feature) {
+export function recordPass(feature, baidu = false) {
 	const state = readState();
-	patchState({ passed: (state.passed ?? 0) + 1, history: pushHistory(state.history, { pass: true, feature, t: Date.now() }) }, state);
+	patchState({ passed: (state.passed ?? 0) + 1, history: pushHistory(state.history, { pass: true, feature, ...(baidu && { baidu }), t: Date.now() }) }, state);
 }
 
 /** 各配置通过的连接指纹。 */

@@ -5,8 +5,8 @@ import vm from "node:vm";
 import { build } from "esbuild";
 import { bundleOptions } from "../bundle-options.mjs";
 import { bytesToBase64 } from "../src/core/bytes.mjs";
-import { ENTRY_PATH, OAUTH_HOST, PANEL_PATH, SIRI_HOST } from "../src/core/constants.mjs";
-import { AGENTS, argString, composeBody, fakePng, joinDeltas, parseFrames, reply, siriBody, startFakeProvider, startUpstream, visionBody } from "./helpers.mjs";
+import { BAIDU_SEARCH_URL, ENTRY_PATH, OAUTH_HOST, PANEL_PATH, PATTERNS, SIRI_HOST } from "../src/core/constants.mjs";
+import { AGENTS, argString, composeBody, fakeJpeg, fakePng, joinDeltas, parseFrames, reply, siriBody, startFakeProvider, startUpstream, visionBody } from "./helpers.mjs";
 import { createLoon, createQuantumultX, createStash } from "./platform-env.mjs";
 import { createSurge } from "./surge-env.mjs";
 
@@ -806,4 +806,133 @@ test("Quantumult X：从选模型到 Siri 追问，账号续期保留测试记�
 	await run(qx, "SiriLLM.request.js", { body: ask, url });
 	assert.equal(calls.at(-1).headers.Authorization, "Bearer private-api-key");
 	assert.equal(calls.at(-1).url, "https://api.openai.com/v1/chat/completions");
+});
+
+const searchPhoto = bytesToBase64(fakeJpeg(300, 400));
+const search = {
+	url: BAIDU_SEARCH_URL,
+	headers: { "User-Agent": "SearchPartnerInferenceProvider/297.15.13.1 Network/6681.62.1 iOS/27.3", "Content-Type": "application/x-www-form-urlencoded", Authorization: "Bearer search-only" },
+	body: "image=" + encodeURIComponent(searchPhoto),
+};
+
+test("Quantumult X：百度搜图只调用指定识图模型，卡片、缩略图和全文均由本机提供", async t => {
+	const answer = "一只橘猫。\n第二行 <script>test()</script> & 详情";
+	const up = await startFakeProvider({ chat: () => ({ body: openaiReply(answer) }) });
+	t.after(() => up.close());
+	const qx = createQuantumultX();
+	const post = await openQxPanel(qx);
+	const set = {
+		...relaySettings(up), EnableChat: "0", VisionProvider: "custom:camera", CustomIds: "camera", VisionPrompt: "请识别动物",
+		Custom_camera_URL: up.url + "/camera", Custom_camera_Key: "camera-key", Custom_camera_Model: "viewer",
+	};
+	assert.equal((await post("save", { set })).ok, true);
+	const out = await run(qx, "SiriLLM.request.js", search);
+	assert.equal(out.status, "HTTP/1.1 200 OK");
+	assert.match(out.headers["Content-Type"], /^text\/plain/);
+	assert.equal(qx.done.length, 1);
+	const req = up.requests[0];
+	assert.equal(req.headers.authorization, "Bearer camera-key");
+	assert.equal(req.body.model, "viewer");
+	assert.match(req.body.messages[0].content, /请识别动物/);
+	assert.deepEqual(req.body.messages[1].content, [{ type: "image_url", image_url: { url: "data:image/jpeg;base64," + searchPhoto } }]);
+	assert.equal(req.body.tools, undefined);
+	assert.doesNotMatch(JSON.stringify(req), /search-only/);
+
+	const { error_code, result } = JSON.parse(out.body);
+	assert.equal(error_code, 0);
+	assert.equal(result.err_code, 0);
+	assert.equal(result.res_data.res_items.length, 1);
+	const [guess] = result.guessword_res;
+	const [item] = result.res_data.res_items;
+	assert.deepEqual([guess.word, item.title, item.width, item.height], ["一只橘猫", "一只橘猫", 300, 400]);
+	assert.equal(item.thumburl, guess.img_url);
+	assert.equal(item.objurl, item.thumburl);
+	assert.equal(item.detail_page, guess.word_search_url);
+	assert.equal(item.fromurl, item.detail_page);
+	assert.match(item.detail_page, new RegExp(PATTERNS.web));
+	assert.match(item.thumburl, new RegExp(PATTERNS.image));
+	assert.doesNotMatch(out.body, /第二行|search-only|camera-key|baidu/);
+	assert.ok(!out.body.includes(searchPhoto));
+	const page = (url = item.detail_page) => run(qx, "SiriLLM.web.js", { method: "GET", url });
+	const thumb = () => run(qx, "SiriLLM.image.js", { method: "GET", url: item.thumburl });
+	const preview = await thumb();
+	assert.equal(preview.headers["Cache-Control"], "no-store");
+	assert.deepEqual(Buffer.from(preview.bodyBytes), Buffer.from(searchPhoto, "base64"));
+	const detail = await page();
+	assert.equal(detail.headers["Cache-Control"], "no-store");
+	assert.match(detail.body, /一只橘猫。\n第二行 &lt;script&gt;test\(\)&lt;\/script&gt; &amp; 详情/);
+	assert.doesNotMatch(detail.body, /<script|camera-key|search-only/);
+	const previewId = item.thumburl.split("/").at(-1).slice(0, -4);
+	assert.equal((await page(item.detail_page.slice(0, -32) + previewId)).status, "HTTP/1.1 404 Not Found");
+	assert.equal(qx.store.has("SiriLLMSessions"), false);
+	const { history } = await post("state");
+	assert.deepEqual(history.map(row => [row.feature, row.baidu, row.model, row.ok]), [["vision", true, "viewer", true]]);
+	assert.equal((await post("clear-conversations")).ok, true);
+	assert.equal((await page()).status, "HTTP/1.1 404 Not Found");
+	assert.equal((await thumb()).status, "HTTP/1.1 404 Not Found");
+	assert.deepEqual(qx.calls.map(call => call.url), [up.url + "/camera/chat/completions"]);
+});
+
+test("Quantumult X：关闭识图时百度按原表单搜索，其他客户端不受接管影响", async () => {
+	const qx = createQuantumultX();
+	const sent = [];
+	qx.globals.$task.fetch = async request => {
+		sent.push(request);
+		return { statusCode: 200, headers: {}, body: "原站结果" };
+	};
+	saveSettings(qx, { EnableVision: "0" });
+	assert.equal((await run(qx, "SiriLLM.request.js", search)).body, "原站结果");
+	saveSettings(qx, { EnableVision: "1" });
+	const other = { ...search, headers: { ...search.headers, "User-Agent": "other/1.1" } };
+	assert.equal((await run(qx, "SiriLLM.request.js", other)).body, "原站结果");
+	assert.equal(sent.length, 2);
+	for (const req of sent) {
+		assert.equal(req.url, BAIDU_SEARCH_URL);
+		assert.equal(req.body, search.body);
+		assert.equal(req.headers.Authorization, search.headers.Authorization);
+	}
+	const { history } = JSON.parse(qx.store.get("SiriLLM"));
+	assert.deepEqual(history.map(row => [row.feature, row.baidu, row.pass]), [["vision", true, true]]);
+});
+
+test("Quantumult X：百度搜图表单异常、模型拒绝、卡片写入失败都不会把照片发给百度", async t => {
+	const qx = createQuantumultX();
+	const up = await startFakeProvider({ chat: () => ({ status: 401, body: { error: { message: "无效凭据" } } }) });
+	t.after(() => up.close());
+	saveSettings(qx, relaySettings(up));
+	for (const body of [undefined, "image=%ZZ", "image=AAAA", search.body + "&image=x", search.body + "!", "image=" + searchPhoto.slice(0, -4), "image=" + "A".repeat(2_400_004)]) {
+		const out = await run(qx, "SiriLLM.request.js", { ...search, body });
+		assert.equal(out.status, "HTTP/1.1 400 Bad Request");
+	}
+	assert.equal(qx.calls.length, 0);
+	const result = await run(qx, "SiriLLM.request.js", search);
+	const { word_search_url } = JSON.parse(result.body).result.guessword_res[0];
+	const error = await run(qx, "SiriLLM.web.js", { url: word_search_url, method: "GET" });
+	assert.match(error.body, /请求失败/);
+	const { last } = JSON.parse(qx.store.get("SiriLLM"));
+	assert.deepEqual([last.ok, last.feature, last.baidu], [false, "vision", true]);
+	const write = qx.globals.$prefs.setValueForKey;
+	qx.globals.$prefs.setValueForKey = (value, key) => key === "SiriLLMSearchCards" ? false : write(value, key);
+	assert.equal((await run(qx, "SiriLLM.request.js", search)).status, "HTTP/1.1 500 Internal Server Error");
+	assert.equal(JSON.parse(qx.store.get("SiriLLM")).last.error, "无法生成识图结果");
+	assert.deepEqual(qx.calls.map(call => call.url), [up.url + "/v1/chat/completions", up.url + "/v1/chat/completions"]);
+});
+
+test("Surge、Loon 和 Stash：百度搜图跟随对话配置，关闭识图后放行", async t => {
+	const up = await startFakeProvider({ chat: () => ({ body: openaiReply("一张书桌。桌上有书。") }) });
+	t.after(() => up.close());
+	for (const env of [createSurge(), createLoon(), createStash()]) {
+		saveSettings(env, relaySettings(up));
+		const { response } = await run(env, "SiriLLM.request.js", { ...search, url: search.url + "?x=1" });
+		const [item] = JSON.parse(response.body).result.res_data.res_items;
+		assert.equal(item.title, "一张书桌");
+		const page = await run(env, "SiriLLM.web.js", { url: item.detail_page, method: "GET" });
+		assert.match(page.response.body, /一张书桌。桌上有书。/);
+		const preview = await run(env, "SiriLLM.image.js", { url: item.thumburl, method: "GET" });
+		assert.equal(Buffer.from(preview.response.body).toString("base64"), searchPhoto);
+		saveSettings(env, { EnableVision: "0" });
+		assert.equal(JSON.stringify(await run(env, "SiriLLM.request.js", search)), "{}");
+		assert.equal(env.calls.length, 1);
+	}
+	assert.deepEqual(up.requests.map(req => req.body.model), ["m", "m", "m"]);
 });

@@ -8,7 +8,7 @@
  * 所以按 User-Agent 的开头来认，版本号不管。User-Agent 没认出来时，再看请求体里的
  * response_configuration_group_id（siri.…、compose_…、siri.visualIntelligence…）。
  *
- * 每一项都有开关：打开 = 用你设置的模型处理；关闭 = 原样交给千问。默认全部打开。
+ * 视觉智能的「搜索」走百度搜图接口，与千问的「询问」共用识图开关。默认全部打开。
  * 另外「设置页账号名」不是模型请求，而是 iOS 设置里千问账号信息的接口，也能单独开关。
  */
 
@@ -21,12 +21,12 @@ export const FEATURES = [
 		id: "vision",
 		arg: "EnableVision",
 		name: "视觉智能",
-		agent: "VisualIntelligence",
+		agent: "VisualIntelligence 或 SearchPartnerInferenceProvider",
 		userAgent: /^VisualIntelligence\b/i,
 		group: /visualintelligence/i,
-		summary: "用相机对着东西拍一下，让 iPhone 告诉你这是什么。",
-		on: "打开：由你设置的模型识图并说明。这个模型必须能识图。",
-		off: "关闭：原样交给千问。",
+		summary: "视觉智能的「询问」和「搜索」共用识图开关。",
+		on: "打开：「询问」和「搜索」都把照片交给你设置的识图模型。",
+		off: "关闭：「询问」交给千问，「搜索」交给百度。",
 	},
 	{
 		id: "compose",

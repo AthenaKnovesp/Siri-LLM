@@ -1073,8 +1073,8 @@ test("state：接管项清单（名字、说明、识别依据、开没开）；
 		],
 	);
 	assert.deepEqual([view.values.EnableChat, view.values.EnableCompose, view.values.EnableVision, view.values.EnableAccount], ["1", "0", "1", "1"]);
-	assert.equal(view.features[0].basis, "请求的 User-Agent 以 VisualIntelligence 开头");
-	assert.equal(view.features[0].on, "打开：由你设置的模型识图并说明。这个模型必须能识图。");
+	assert.equal(view.features[0].basis, "请求的 User-Agent 以 VisualIntelligence 或 SearchPartnerInferenceProvider 开头");
+	assert.equal(view.features[0].on, "打开：「询问」和「搜索」都把照片交给你设置的识图模型。");
 	for (const item of view.features) assert.ok(!(item.arg in view.secrets), "开关不是密钥");
 	assert.equal(view.values.VisionPrompt, "");
 });

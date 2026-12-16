@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ARGUMENTS } from "../src/build/arguments.mjs";
 import { parseArgument, resolveConfig } from "../src/config/config.mjs";
-import { ENTRY_PATH, IMAGE_HOST, IMAGE_PATH, OAUTH_HOST, PANEL_PATH, PATTERNS, SIRI_HOST } from "../src/core/constants.mjs";
+import { BAIDU_HOST, BAIDU_SEARCH_URL, ENTRY_PATH, IMAGE_HOST, IMAGE_PATH, OAUTH_HOST, PANEL_PATH, PATTERNS, SIRI_HOST } from "../src/core/constants.mjs";
 import { renderModule } from "../src/build/module.mjs";
 
 const mod = renderModule({ version: "1.2.3", date: "2026-11-05 03:12:00" });
@@ -88,6 +88,14 @@ test("四条拦截规则各自只命中该命中的地址，且都不含逗号�
 	assert.ok(!request.test(`https://${SIRI_HOST}/v1/sessions/a/b/responses`));
 	assert.ok(!request.test(`https://${SIRI_HOST}/v1/sessions`));
 	assert.ok(!request.test(`http://${SIRI_HOST}/v1/sessions/responses`));
+	assert.equal(BAIDU_SEARCH_URL, "https://qianfan.baidubce.com/v1/images/search");
+	assert.ok(request.test(BAIDU_SEARCH_URL));
+	assert.ok(request.test(`${BAIDU_SEARCH_URL}?x=1`));
+	assert.ok(!request.test(`${BAIDU_SEARCH_URL}/abc`));
+	assert.ok(!request.test(`http://${BAIDU_HOST}/v1/images/search`));
+	assert.ok(!request.test(`https://${BAIDU_HOST}/v1/sessions/responses`));
+	assert.ok(!request.test(`https://${SIRI_HOST}/v1/images/search`));
+	assert.ok(!request.test(`https://${BAIDU_HOST}.example.com/v1/images/search`));
 
 	const account = new RegExp(PATTERNS.account);
 	assert.ok(account.test(`https://${OAUTH_HOST}/gateway/oauth2/me`));
@@ -102,6 +110,15 @@ test("四条拦截规则各自只命中该命中的地址，且都不含逗号�
 	assert.ok(image.test(`${local}.webp`));
 	assert.ok(!image.test(`${local}.gif`));
 	assert.ok(!image.test(`https://${IMAGE_HOST}/yabuli/image-generation/prod/final/20261105/a6a1d2df97c07a8fcd0b22f6dcdb9420.png`), "千问真实生成的图片不拦截");
+	const preview = `https://${IMAGE_HOST}${IMAGE_PATH}vision/0123456789abcdef0123456789abcdef`;
+	assert.ok(image.test(`${preview}.jpg`));
+	assert.ok(image.test(`${preview}.jpg?x=1`));
+	assert.ok(!image.test(`${preview.slice(0, -1)}.jpg`));
+	assert.ok(!image.test(`${preview}0.jpg`));
+	assert.ok(!image.test(`${preview.slice(0, -1)}g.jpg`));
+	assert.ok(!image.test(`${preview}.png`));
+	assert.ok(!image.test(`${preview}.webp`));
+	assert.ok(!image.test(`${preview}.jpg/abc`));
 
 	const web = new RegExp(PATTERNS.web);
 	assert.ok(web.test(`https://${OAUTH_HOST}${ENTRY_PATH}`), "「反馈与申诉」页面");
@@ -123,7 +140,7 @@ test("五个脚本、面板、MITM 三段配置互相对得上", () => {
 	assert.ok(find("SiriLLM = script-name=SiriLLM.panel,"), "面板引用的脚本名必须存在");
 	assert.ok(find("SiriLLM.panel = type=generic,"));
 	for (const name of ["request", "account", "image", "web"]) assert.ok(find(`SiriLLM.${name} = type=http-request,`), name);
-	assert.equal(find("hostname = "), `hostname = %APPEND% ${SIRI_HOST}, ${OAUTH_HOST}, ${IMAGE_HOST}`);
+	assert.equal(find("hostname = "), `hostname = %APPEND% ${SIRI_HOST}, ${OAUTH_HOST}, ${IMAGE_HOST}, ${BAIDU_HOST}`);
 });
 
 test("请求脚本的超时比「最多等」的上限大，保证先由脚本自己报错而不是被 Surge 掐断；图片脚本用二进制模式", () => {

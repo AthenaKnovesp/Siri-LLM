@@ -71,7 +71,10 @@ test("describeFeatures：给设置面板的清单，带上现在开没开；账�
 		],
 	);
 	assert.equal(list.find(item => item.id === "chat").basis, "请求的 User-Agent 以 Siri 开头");
-	assert.equal(list.find(item => item.id === "vision").basis, "请求的 User-Agent 以 VisualIntelligence 开头");
+	const vision = list.find(item => item.id === "vision");
+	assert.equal(vision.basis, "请求的 User-Agent 以 VisualIntelligence 或 SearchPartnerInferenceProvider 开头");
+	assert.match(vision.summary, /「询问」和「搜索」共用识图开关/);
+	assert.equal(vision.off, "关闭：「询问」交给千问，「搜索」交给百度。");
 	assert.equal(list.find(item => item.id === "account").basis, "请求账号信息的接口");
 	assert.deepEqual(Object.keys(list[0]).sort(), ["arg", "basis", "enabled", "id", "name", "off", "on", "summary"]);
 });

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ARGUMENTS } from "../src/build/arguments.mjs";
 import { bundleOptions } from "../bundle-options.mjs";
-import { ENTRY_PATH, IMAGE_HOST, OAUTH_HOST, PATTERNS, SIRI_HOST } from "../src/core/constants.mjs";
+import { BAIDU_HOST, ENTRY_PATH, IMAGE_HOST, OAUTH_HOST, PATTERNS, SIRI_HOST } from "../src/core/constants.mjs";
 import { DEFAULT_SCRIPT_BASE, renderLoon, renderModule, renderQuanX, renderQuanXOAuth, renderStash } from "../src/build/module.mjs";
 
 /**
@@ -14,7 +14,7 @@ const BASE = "https://raw.example.com/me/repo/main/dist";
 const ICON = "https://raw.example.com/me/repo/main/docs/icon.png";
 const options = { version: "1.2.3", date: "2026-11-05 03:12:00", scriptBase: BASE };
 const files = { Surge: renderModule(options), Loon: renderLoon(options), "Quantumult X": renderQuanX(options), Stash: renderStash(options) };
-const HOSTS = [SIRI_HOST, OAUTH_HOST, IMAGE_HOST];
+const HOSTS = [SIRI_HOST, OAUTH_HOST, IMAGE_HOST, BAIDU_HOST];
 const HOOKS = ["request", "account", "image", "web"];
 const names = ARGUMENTS.map(({ name }) => name);
 const lines = text => text.split("\n");
@@ -138,13 +138,15 @@ test("Quantumult X：只有 [rewrite_local] 和 [mitm]，没有注释和参数�
 	assert.deepEqual(section(files["Quantumult X"], "[mitm]"), [`hostname = ${HOSTS.join(", ")}`]);
 });
 
-test("Quantumult X：发布面板更新时只改变官方重写中的面板脚本地址", () => {
+test("Quantumult X：搜图依赖的请求、图片和网页脚本分别按内容更新官方订阅地址", () => {
 	const official = { scriptBase: DEFAULT_SCRIPT_BASE };
 	const plain = renderQuanX(official);
-	for (const webHash of ["14718f94be2a", "123456789abc"]) {
-		assert.equal(renderQuanX({ ...official, webHash }), plain.replace("SiriLLM.web.js", "SiriLLM.web.js?v=" + webHash));
+	for (const name of ["request", "image", "web"]) {
+		const file = `SiriLLM.${name}.js`;
+		const hashes = { [name]: "14718f94be2a" };
+		assert.equal(renderQuanX({ ...official, hashes }), plain.replace(file, file + "?v=" + hashes[name]));
 		for (const scriptBase of ["", BASE]) {
-			assert.equal(renderQuanX({ scriptBase, webHash }), renderQuanX({ scriptBase }));
+			assert.equal(renderQuanX({ scriptBase, hashes }), renderQuanX({ scriptBase }));
 		}
 	}
 });

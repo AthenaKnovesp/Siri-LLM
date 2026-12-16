@@ -132,7 +132,6 @@ export function client(boot) {
 	const seconds = ms => (ms / 1000).toFixed(1) + " 秒";
 	const featureOn = id => val(featureById(id).arg) !== "0";
 	const featureById = id => view.features.find(item => item.id === id);
-	const featureName = id => featureById(id)?.name || id;
 
 	// 输入时清掉旧预览，结束后再读取本地缓存。
 	const shared = ["Timeout", "MaxTokens", "Policy"];
@@ -363,7 +362,7 @@ export function client(boot) {
 		const id = taskId(prefix);
 		const control = !image && featureSwitch(id);
 		const inactive = (text, tone = "") => row(label(title), h("span", { class: "value " + tone }, text), control);
-		if (!taskEnabled(prefix)) return inactive(image ? "跟随对话" : "由千问处理");
+		if (!taskEnabled(prefix)) return inactive(image ? "跟随对话" : id === "vision" ? "由千问和百度处理" : "由千问处理");
 		const task = prefix || "Chat";
 		const info = image ? view.config.image : view.modes[task.toLowerCase()];
 		if (!info) return inactive("未启用");
@@ -428,18 +427,18 @@ export function client(boot) {
 				"div",
 				{ class: "stats" },
 				tile("成功率", rate === null ? "—" : rate + "%", stats.total ? "成功 " + stats.ok + " 次" + SEP + "失败 " + stats.fail + " 次" : "还没有请求", rate === null ? null : meter(rate, rate >= 90 ? "good" : rate >= 60 ? "warn" : "bad")),
-				tile("请求", String(stats.total), "原样交给千问 " + stats.passed + " 次"),
+				tile("请求", String(stats.total), "已放行 " + stats.passed + " 次"),
 				tile("余额", status.balance || "—", status.balanceSupported ? "在上面可以刷新" : "这家服务商查不了"),
 				tile("平均耗时", stats.average || "—", "最近成功的请求"),
 			),
 		);
 	};
 
-	const logRow = ({ pass, ok, feature, kind, when, seconds, chars, model, metrics, error }) => {
+	const logRow = ({ pass, ok, feature, baidu, kind, when, seconds, chars, model, metrics, error }) => {
 		const image = kind === "image";
-		const name = featureName(feature) + (image ? SEP + "绘图" : "");
+		const name = baidu ? "百度搜图" : (featureById(feature)?.name || feature) + (image ? SEP + "绘图" : "");
 		const title = div("log-title", h("span", { class: "l1" }, name), model && SEP + model);
-		const meta = pass ? [when, "原样交给千问"] : [when, seconds, chars && chars + " 字"];
+		const meta = pass ? [when, baidu ? "原样交给百度" : "原样交给千问"] : [when, seconds, chars && chars + " 字"];
 		const heading = [
 			grow(title, paragraph("l2", meta.filter(Boolean).join(SEP))),
 			pass ? badge("放行", "muted") : ok ? badge("成功", "good") : badge("失败", "bad"),
@@ -846,7 +845,7 @@ export function client(boot) {
 	const PROMPTS = {
 		SystemPrompt: { feature: "chat", title: "Siri 对话提示词", builtin: () => (val("ImageProvider") ? view.builtin.draw : view.builtin.plain), notes: "每次提问，手机上的当前时间会自动附在最后。" },
 		ComposePrompt: { feature: "compose", title: "写作工具提示词", builtin: () => view.builtin.compose, notes: "给写作工具里的「撰写」用。\n输出格式的要求（正文加三条修改建议）会自动附在后面，不用写。\n每次请求，手机上的当前时间会自动附在最后。" },
-		VisionPrompt: { feature: "vision", title: "视觉智能提示词", builtin: () => view.builtin.vision, notes: "给相机识图用，照片会连同提示词一起交给模型。\n每次请求，手机上的当前时间会自动附在最后。" },
+		VisionPrompt: { feature: "vision", title: "视觉智能提示词", builtin: () => view.builtin.vision, notes: "「询问」和「搜索」都会把照片和提示词发给识图模型。\n末尾会自动附上手机的当前时间。" },
 	};
 
 	/** 一份提示词：折叠着只显示是「内置」还是「自定义」，点开才能看和改。选自定义时先带出内置内容，方便在它的基础上改 */
@@ -1318,7 +1317,7 @@ export function client(boot) {
 	// ---------- 维护 ----------
 
 	async function clearConversations() {
-		if (!(await ask("清除对话记录", "清除本地追问用的文字和照片？保留设置、统计和生成的图片。", { confirm: "清除", danger: true }))) return;
+		if (!(await ask("清除对话记录", "清除本地追问用的文字、照片和百度搜图卡片？保留设置、统计和生成的图片。", { confirm: "清除", danger: true }))) return;
 		const result = await api("clear-conversations");
 		toast(result.ok ? "已清除对话记录" : result.error, result.ok ? "" : "bad");
 	}
@@ -1331,7 +1330,7 @@ export function client(boot) {
 	async function clearWithCache(all) {
 		if (waitCatalog()) return;
 		const message = all
-			? "清除所有对话记录（含追问照片）、请求统计、测试结果和模型缓存？设置和已生成的图片会保留。"
+			? "清除所有对话记录（含追问照片和百度搜图卡片）、请求统计、测试结果和模型缓存？设置和已生成的图片会保留。"
 			: "清除本机所有服务商的模型列表、能力和验证结果？已保存的设置和对话记录会保留。";
 		if (!(await ask(all ? "一键清除" : "清除模型缓存", message, { confirm: "清除", danger: true }))) return;
 		const request = updateCatalog(all ? api("clear-all") : api("clear-model-cache"));

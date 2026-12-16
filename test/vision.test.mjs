@@ -21,7 +21,7 @@ test("noVisionText：说明当前模型不能识图、给出两条出路（换�
 		"当前的模型不能识图",
 		"服务商：DeepSeek · deepseek-v4-pro",
 		"视觉智能需要能识图的模型，Grok、Claude、GPT、Gemini 和 DeepSeek 的 deepseek-flash 都可以。",
-		"也可以在设置面板的「概览」里关闭「识图」并保存，交给千问处理。",
+		"也可以在设置面板的「概览」里关闭「识图」并保存，让千问处理「询问」，百度处理「搜索」。",
 	]);
 });
 

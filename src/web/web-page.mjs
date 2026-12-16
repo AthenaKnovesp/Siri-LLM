@@ -68,10 +68,10 @@ const LOGO =
 	'<span class="logo"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span>';
 
 /** 一个只有标志、大标题和一段话的简单页面 */
-const simplePage = ({ nonce, heading, lines }) =>
+const simplePage = ({ nonce, heading, lines, answer }) =>
 	shell({
 		nonce,
-		body: `<main class="notice">
+		body: `<main class="notice${answer ? " answer" : ""}">
 ${LOGO}
 <h1>${escapeHtml(heading)}</h1>
 <p>${escapeHtml(lines.join("\n"))}</p>
@@ -94,7 +94,7 @@ export function renderPanelPage({ token, nonce }) {
 
 /**
  * 链接过期、打不开之类的提示页。
- * @param {{heading:string,lines:string[],nonce:string}} options heading 是大标题；lines 是正文，每项一行
+ * @param {{heading:string,lines:string[],nonce:string,answer?:boolean}} options heading 是大标题；lines 是正文，每项一行
  * @returns {string} 网页
  */
-export const renderNoticePage = ({ heading, lines, nonce }) => simplePage({ nonce, heading, lines });
+export const renderNoticePage = simplePage;

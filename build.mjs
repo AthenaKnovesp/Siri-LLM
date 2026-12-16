@@ -16,7 +16,10 @@ const scriptBase = process.env.SCRIPT_BASE ?? DEFAULT_SCRIPT_BASE;
 
 mkdirSync("dist", { recursive: true });
 await build({ ...bundleOptions, logLevel: "info" });
-const webHash = createHash("sha256").update(readFileSync("dist/SiriLLM.web.js")).digest("hex").slice(0, 12);
+// 搜图卡片由请求、图片和网页脚本共同提供，订阅更新时各自刷新有变化的脚本。
+const hashes = Object.fromEntries(["request", "image", "web"].map(name => [
+	name, createHash("sha256").update(readFileSync(`dist/SiriLLM.${name}.js`)).digest("hex").slice(0, 12),
+]));
 
 const pad = n => String(n).padStart(2, "0");
 const now = new Date();
@@ -25,7 +28,7 @@ const options = { version, date, scriptBase };
 const files = {
 	"Siri.LLM.sgmodule": renderModule(options),
 	"Siri.LLM.lpx": renderLoon(options),
-	"Siri.LLM.quanx.conf": renderQuanX({ ...options, webHash }),
+	"Siri.LLM.quanx.conf": renderQuanX({ ...options, hashes }),
 	"Siri.LLM.oauth.quanx.conf": renderQuanXOAuth(options),
 	"Siri.LLM.stoverride": renderStash(options),
 };

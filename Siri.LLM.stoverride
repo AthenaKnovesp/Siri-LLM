@@ -144,7 +144,7 @@ arguments:
   EnableVision:
     type: switch
     title: '[接管] 视觉智能（相机识图）'
-    description: '开启：用你的模型识图，模型必须能识图；关闭：原样交给千问'
+    description: '开启：询问和百度搜图都用你的识图模型；关闭：恢复千问和百度的原有服务'
     default: true
   EnableAccount:
     type: switch
@@ -174,8 +174,9 @@ http:
     - prod-yabuli.qianwen.com
     - oauth2-open.qianwen.com
     - yabuli-sh-prod.oss-cn-shanghai.aliyuncs.com
+    - qianfan.baidubce.com
   script:
-    - match: '^https:\/\/prod-yabuli\.qianwen\.com\/v1\/sessions\/(?:[\w-]+\/)?responses(?:\?.*)?$'
+    - match: '^https:\/\/(?:prod-yabuli\.qianwen\.com\/v1\/sessions\/(?:[\w-]+\/)?responses|qianfan\.baidubce\.com\/v1\/images\/search)(?:\?.*)?$'
       name: SiriLLM.request
       type: request
       require-body: true
@@ -187,7 +188,7 @@ http:
       type: request
       timeout: 30
       argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"ImageProvider":${args.ImageProvider|json},"ImageModel":${args.ImageModel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
-    - match: '^https:\/\/yabuli-sh-prod\.oss-cn-shanghai\.aliyuncs\.com\/yabuli\/image-generation\/prod\/final\/siri-llm\/[0-9a-f]+\.(?:png|jpg|webp)(?:\?.*)?$'
+    - match: '^https:\/\/yabuli-sh-prod\.oss-cn-shanghai\.aliyuncs\.com\/yabuli\/image-generation\/prod\/final\/siri-llm\/(?:[0-9a-f]+\.(?:png|jpg|webp)|vision\/[0-9a-f]{32}\.jpg)(?:\?.*)?$'
       name: SiriLLM.image
       type: request
       binary-mode: true

@@ -2,6 +2,7 @@ import { ENTRY_PATH, OAUTH_HOST, PANEL_PATH } from "../core/constants.mjs";
 import { complete, log, setLogLevel } from "../core/log.mjs";
 import { headerOf } from "../core/headers.mjs";
 import { safeError } from "../security/redact.mjs";
+import { searchAnswer } from "../siri/session.mjs";
 import { loadArgs } from "../config/settings.mjs";
 import { ApiError, handleApi } from "./web-api.mjs";
 import { checkToken, issueToken, randomToken } from "../security/web-auth.mjs";
@@ -16,13 +17,17 @@ const reasonOf = error => error instanceof SyntaxError ? "数据格式有误" : 
 /**
  * 看请求落在哪个地址上。
  * @param {string} url 请求地址
- * @returns {{kind:"entry"|"page"|"api"|"missing",token?:string,action?:string}} entry 是「反馈与申诉」页面；page 是面板页面（token 是地址里带的令牌）；api 是面板接口（action 是操作名）
+ * @returns {{kind:"entry"|"page"|"api"|"vision"|"missing",token?:string,action?:string}} vision 只读单张搜图卡片，与面板令牌无关。
  */
 export function route(url) {
 	const match = /^https:\/\/[^/?#]+(\/[^?#]*)(?:\?([^#]*))?/.exec(url);
 	if (!match) return { kind: "missing" };
 	const [, path, query = ""] = match;
 	if (path === ENTRY_PATH) return { kind: "entry" };
+	if (path.startsWith(PANEL_PATH)) {
+		const card = /^vision\/([0-9a-f]{32})$/.exec(path.slice(PANEL_PATH.length));
+		if (card) return { kind: "vision", token: card[1] };
+	}
 	if (path === PANEL_PATH) return { kind: "page", token: /(?:^|&)t=([0-9a-f]+)(?:&|$)/.exec(query)?.[1] ?? "" };
 	if (path.startsWith(`${PANEL_PATH}api/`)) return { kind: "api", action: path.slice(PANEL_PATH.length + 4) };
 	return { kind: "missing" };
@@ -76,8 +81,7 @@ async function api(request, action) {
 }
 
 /**
- * http-request 脚本入口：负责两个地址 ——
- * 「反馈与申诉」页面（跳到设置面板）和设置面板（页面 + 接口）。这些地址都不会真的访问千问。
+ * http-request 脚本入口。在本机处理面板入口、页面、接口和搜图详情。
  * @returns {Promise<void>} `$done` 被调用后结束
  */
 export async function run() {
@@ -89,6 +93,14 @@ export async function run() {
 		log.debug(`设置面板请求：${request.method} ${target.kind}`);
 		if (target.kind === "entry") return complete(entry());
 		if (target.kind === "page") return complete(panel(target.token));
+		if (target.kind === "vision") {
+			const nonce = newNonce();
+			const answer = searchAnswer(target.token);
+			return complete(html(answer ? 200 : 404, nonce, renderNoticePage({
+				heading: answer ? "识图结果" : "识图结果已过期",
+				lines: [answer || "请重新打开视觉智能进行搜索。"], nonce, answer: Boolean(answer),
+			})));
+		}
 		if (target.kind === "api") return complete(await api(request, target.action));
 		complete(respond(404, { "Content-Type": "text/plain; charset=utf-8" }, "Not Found"));
 	} catch (error) {

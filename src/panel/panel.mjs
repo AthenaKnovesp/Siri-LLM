@@ -119,12 +119,13 @@ export async function runPanel() {
 
 /**
  * 请求记录里的一条，整理成设置面板「最近请求」要显示的样子。
- * @param {{t:number,feature?:string,pass?:boolean,ok?:boolean,kind?:string,ms?:number,chars?:number,label?:string,model?:string,error?:string}} entry 一条记录
- * @returns {{when:string,feature:string,pass:boolean,ok:boolean,kind:string,seconds:string,chars:number,label:string,model:string,error:string}} 整理后的一条
+ * @param {{t:number,feature?:string,baidu?:boolean,pass?:boolean,ok?:boolean,kind?:string,ms?:number,chars?:number,label?:string,model?:string,error?:string}} entry 一条记录
+ * @returns {{when:string,feature:string,baidu?:boolean,pass:boolean,ok:boolean,kind:string,seconds:string,chars:number,label:string,model:string,error:string}} 整理后的一条
  */
 export const describeEntry = entry => ({
 	when: stamp(entry.t),
 	feature: entry.feature ?? "chat",
+	...(entry.baidu === true && { baidu: true }),
 	pass: entry.pass === true,
 	ok: entry.ok === true,
 	kind: entry.kind ?? "text",

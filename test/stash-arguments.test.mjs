@@ -76,7 +76,7 @@ test("arguments：select 的选项——值是字符串且不重复，和参数�
 
 test("arguments：说明文字——开关写清开和关各是什么，选项的说明不重复列选项，没有 ${ 之类会被误当成引用的写法", () => {
 	assert.equal(declared.EnableChat.description, "开启：用你的模型回答；关闭：原样交给千问");
-	assert.equal(declared.EnableVision.description, "开启：用你的模型识图，模型必须能识图；关闭：原样交给千问");
+	assert.equal(declared.EnableVision.description, "开启：询问和百度搜图都用你的识图模型；关闭：恢复千问和百度的原有服务");
 	assert.equal(declared.EnableAccount.description, "开启：按账号名格式显示，默认是「模型名 · 余额」；关闭：显示千问原来的账号");
 	assert.equal(declared.Provider.description, "想换一家，只改这一项。");
 	assert.equal(declared.LogLevel.description, undefined);
