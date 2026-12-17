@@ -456,6 +456,10 @@ test("QX 诊断默认折叠，仅主动刷新时检查本机后端，保留草�
 	const section = panel.expand("诊断");
 	assert.deepEqual(calls, []);
 	assert.match(section.textContent, /用量暂停/);
+	const accountRow = panel.row("诊断", "ChatGPT");
+	assert.ok(accountRow.hasClass("diagnostic-detail"));
+	assert.match(accountRow.querySelector(".value").textContent, /\n用量暂停(?:\n|$)/);
+	assert.ok(panel.row("诊断", "上次账号响应").hasClass("diagnostic-detail"));
 	assert.match(section.textContent, /上次名称/);
 	assert.match(section.textContent, /宿主网络超时/);
 	assert.match(section.textContent, /1\.2\.1.*1\.2\.2/);

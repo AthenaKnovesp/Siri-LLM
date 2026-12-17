@@ -115,8 +115,16 @@ button.row{border:0;background:none;text-align:left}
 .label{flex:none;font-weight:500}
 .row>.label{flex:0 0 7.2em}
 .value{flex:1;min-width:0;text-align:right;color:var(--muted);overflow-wrap:anywhere;white-space:pre-line}
-.page[data-page=settings] .row:has(>.value)>.label{flex-basis:auto;white-space:nowrap}
 .page[data-page=settings] .foot{overflow-wrap:anywhere}
+.general-fields .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8em),1fr))}
+.general-fields .row>.label{min-width:0}
+.general-fields .row.chevron .value{width:100%;margin:0}
+.general-fields .row.field-wide{grid-template-columns:minmax(0,1fr);gap:8px}
+.diagnostic-fields .row>.label{flex-basis:auto;white-space:nowrap}
+.diagnostic-fields .diagnostic-detail{display:block;padding-block:12px}
+.diagnostic-detail>.label{display:block;margin-bottom:4px;color:var(--muted);font-size:.88rem}
+.diagnostic-detail>.value{display:block;text-align:left;color:var(--text)}
+.license{white-space:nowrap}
 .value.good{color:var(--good)}
 .value.bad{color:var(--bad)}
 .row input,.search{display:block;flex:1;width:100%;min-width:0;height:44px;padding:0 14px;border:1px solid var(--line-strong);border-radius:14px;outline:0;background:var(--field);color:var(--text);font-size:16px;-webkit-appearance:none;appearance:none;transition:border-color .15s,box-shadow .15s}

@@ -480,7 +480,7 @@ test("诊断区保留真实失败和分组，询问、搜索与绘图各自统�
 	assert.match(card.textContent, /成功率 0%/);
 	assert.match(card.textContent, /Token：输入 13/);
 	assert.doesNotMatch(card.textContent, /Token 未知|已上报用量/);
-	assert.match(card.textContent, /下载图片.*宿主网络超时/);
+	assert.match(card.textContent, /下载图片[\s\S]*宿主网络超时/);
 	assert.doesNotMatch(card.textContent, /undefined|NaN/);
 });
 

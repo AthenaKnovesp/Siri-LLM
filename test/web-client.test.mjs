@@ -1367,6 +1367,8 @@ test("通用设置：日志等级默认显示「警告（默认）」，选项�
 	assert.equal(panel.value("通用", "日志等级"), "调试");
 	assert.equal(panel.input("通用", "最多等待（秒）").attrs.placeholder, "60");
 	assert.equal(panel.input("通用", "账号名").value, "{model} · {balance}");
+	assert.equal(panel.input("通用", "账号名").tagName, "INPUT");
+	assert.ok(panel.row("通用", "账号名").hasClass("field-wide"));
 });
 
 test("维护：三项直接显示，单项和一键清除只弹确认框，取消不清理数据", async () => {
@@ -1475,7 +1477,7 @@ test("关于：显示版本和运行位置，底部只保留版权声明", async
 	assert.equal(panel.value("关于", "运行位置"), "Surge · 本机");
 	assert.doesNotMatch(panel.section("关于").textContent, /接管的请求在手机本地处理|只有你选的模型服务商会收到问题/);
 	const notice = panel.section("关于").children.at(-1).textContent;
-	assert.match(notice, /版权声明.*仅供学习交流.*严禁冒名倒卖.*第三方销售.*与项目作者及维护者无关/);
+	assert.match(notice, /版权声明.*仅供学习交流.*严禁冒名倒卖.*第三方销售由卖方负责/);
 	assert.match(notice, /Copyright \(c\) 2026 baby \(Yu9191\) · MIT License/);
 });
 

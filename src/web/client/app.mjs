@@ -167,7 +167,8 @@ function mount(boot) {
 	const foot = text => paragraph("foot", text);
 	const row = (...kids) => div("row", ...kids);
 	const list = rows => div("list", rows.filter(Boolean));
-	const staticRow = (title, value, tone) => row(label(title), h("span", { class: "value " + (tone || "") }, value));
+	const staticRow = (title, value, tone, stacked) =>
+		h("div", { class: "row" + (stacked ? " diagnostic-detail" : "") }, label(title), h("span", { class: "value " + (tone || "") }, value));
 	const wait = text => div("row wait", h("span", { class: "spin" }), text);
 	const badge = (text, tone) => h("span", { class: "badge " + (tone || "") }, text);
 	const linkButton = (text, onclick) => h("button", { class: "link", onclick }, text);
@@ -182,8 +183,9 @@ function mount(boot) {
 
 	const card = ({ title, hint, action }, ...body) => h("section", { class: "card" }, title ? div("card-head", grow(h("h2", {}, title), hint ? paragraph("hint", hint) : null), action || null) : null, ...body);
 
-	const textRow = ({ title, name, value = val(name), placeholder, numeric, after, onedit, disabled }) => {
+	const textRow = ({ title, name, value = val(name), placeholder, numeric, after, onedit, disabled, wide }) => {
 		const input = h("input", {
+			"aria-label": title,
 			type: isSecret(name) ? "password" : "text",
 			disabled,
 			value,
@@ -201,7 +203,7 @@ function mount(boot) {
 				onedit?.(input.value);
 			},
 		});
-		return row(h("span", { class: "label", onclick: () => input.focus() }, title), input, after);
+		return h("div", { class: "row" + (wide ? " field-wide" : "") }, h("span", { class: "label", onclick: () => input.focus() }, title), input, after);
 	};
 
 	const choicesOf = labels => Object.entries(labels).map(([value, label]) => ({ value, label }));
@@ -854,10 +856,10 @@ function mount(boot) {
 			textRow({ title: "最多等待（秒）", name: "Timeout", placeholder: String(view.limits.timeout.default), numeric: true }),
 			textRow({ title: "回答长度上限", name: "MaxTokens", placeholder: "不限制", numeric: true }),
 			textRow({ title: "请求策略", name: "Policy", placeholder: "自动" }),
-			textRow({ title: "账号名", name: "AccountText", disabled: !featureOn("account"), placeholder: featureOn("account") ? view.defaults.accountText : "账号名接管已关闭" }),
+			textRow({ title: "账号名", name: "AccountText", wide: true, disabled: !featureOn("account"), placeholder: featureOn("account") ? view.defaults.accountText : "账号名接管已关闭" }),
 			selectRow({ title: "日志等级", name: "LogLevel", options: levels, fallback: "WARN" }),
 		];
-		const help = "等待范围 " + view.limits.timeout.min + "–" + view.limits.timeout.max + " 秒，回答完成后显示。\n请求策略可填代理策略组名称。";
+		const help = "等待 " + view.limits.timeout.min + "–" + view.limits.timeout.max + " 秒；策略可填代理组。";
 		const variables = [
 			"{provider} 服务商",
 			view.accounts && "{account} ChatGPT 脱敏邮箱",
@@ -867,11 +869,11 @@ function mount(boot) {
 			"{latency} 最近成功耗时",
 			"{count} 累计请求数",
 		].filter(Boolean);
-		return card({ title: "通用" }, list(rows), foot(help),
+		return card({ title: "通用" }, div("list general-fields", rows), foot(help),
 			div("foot", h("details", {},
 				h("summary", { class: "check-head" }, grow("账号名变量"), icon("chevron", 16)),
 				paragraph("hint", variables.join("\n")),
-				paragraph("hint", "用「 · 」分隔，空项隐藏。需在概览开启账号名接管，下次查询生效。"))));
+				paragraph("hint", "「 · 」分隔，空项隐藏；需在概览启用账号名接管。"))));
 	};
 
 	const maintenanceCard = () => {
@@ -904,8 +906,8 @@ function mount(boot) {
 		}, grow(h("h2", {}, "诊断")));
 		if (!open) return h("section", { class: "card" }, head);
 		return h("section", { class: "card open" }, head,
-			list(diagnosticRows(view, backend).map(([name, value]) => staticRow(name, value))),
-			foot("使用已保存设置；账号响应不代表 iOS 已刷新。"),
+			div("list diagnostic-fields", diagnosticRows(view, backend).map(([name, value, stacked]) => staticRow(name, value, null, stacked))),
+			foot("诊断使用已保存设置。"),
 			view.performance.length > 0 && div("row block", h("details", {},
 				h("summary", { class: "check-head" }, grow("近期模型表现"), icon("chevron", 16)),
 				div("performance-list", view.performance.map(group => paragraph("hint check-body", groupSummary(group)))))),
@@ -918,8 +920,8 @@ function mount(boot) {
 		list([staticRow("版本", view.version || "开发版"), staticRow("运行位置", tool + " · 本机")]),
 		div("foot",
 			h("strong", {}, "版权声明"),
-			h("p", {}, "本项目免费分享，仅供学习交流。严禁冒名倒卖或谎称获得官方授权。第三方销售由卖方自行负责，与项目作者及维护者无关。"),
-			paragraph("hint", "Copyright (c) 2026 baby (Yu9191) · MIT License"),
+			h("p", {}, "免费分享，仅供学习交流。严禁冒名倒卖或虚假授权，第三方销售由卖方负责。"),
+			paragraph("hint", ["Copyright (c) 2026 baby (Yu9191) · ", h("span", { class: "license" }, "MIT License")]),
 		),
 	);
 
