@@ -60,7 +60,6 @@ async function device(task) {
 			return json({ token_type: "Bearer", expires_in: 3600, access_token: owner + "-access-" + rotation, refresh_token: owner + "-refresh-" + rotation });
 		}
 		if (request.url === responses) return reply();
-		if (request.url === relay + "/chat/completions") return json({ choices: [{ finish_reason: "stop", message: { content: "pong" } }] });
 		if (request.url === generate) return json({ data: [{ b64_json: png.toString("base64") }] });
 		throw new Error("非预期请求");
 	};
@@ -78,11 +77,11 @@ async function device(task) {
 		{ "x-siri-token": ticket, "sec-fetch-site": "same-origin" })).body);
 	const feature = task.feature ?? "chat";
 
-	const image = task.draw && { ImageProvider: "relay", RelayURL: relay, RelayKey: "images-only", RelayModel: "relay-chat", RelayImageModel: "gpt-image-2" };
+	const image = task.draw && { ImageProvider: "relay", RelayURL: relay, RelayKey: "images-only", RelayModel: "gpt-image-2" };
 	if (image) {
-		const tested = await post("test", { values: { ...image, Timeout: "30" }, editingProvider: "relay" });
+		const tested = await post("draw", { values: { ...image, Timeout: "30" }, editingProvider: "relay" });
 		assert.equal(tested.ok, true, tested.error);
-		assert.deepEqual(qx.calls.map(call => call.url), [relay + "/chat/completions"]);
+		assert.deepEqual(qx.calls.map(call => call.url), [generate]);
 	}
 
 	async function assign(account, name) {

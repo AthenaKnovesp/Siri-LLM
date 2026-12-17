@@ -6,14 +6,15 @@ import { cachedBalanceInfo, supportsBalance } from "../features/balance.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "../features/compose.mjs";
 import { TIMEOUT, defaultSystemPrompt, resolveConfig, resolveImageConfig } from "../config/config.mjs";
 import { USER_AGENT } from "../core/constants.mjs";
-import { CUSTOM_FIELDS, FORMATS, MAX_CUSTOM, TEMPLATES, customName, parseBody, parseHeaders, parseIds } from "../config/custom.mjs";
+import { CUSTOM_FIELDS, FORMATS, MAX_CUSTOM, TEMPLATES, customName, parseBody, parseHeaders, parseIds, parseProviderId } from "../config/custom.mjs";
 import { origin } from "../config/urls.mjs";
 import { time } from "../core/deps.mjs";
 import { describeFeatures } from "../features/features.mjs";
 import { configId } from "../llm/index.mjs";
 import { checkModes, modeContext, modeView, supportsVision, wireConfig } from "../models/mode-view.mjs";
 import { EFFORTS, SPEEDS, TASKS } from "../models/modes.mjs";
-import { IMAGE_ONLY_PATTERN } from "../models/image-only.mjs";
+import { cachedCatalog } from "../models/model-cache.mjs";
+import { IMAGE_ONLY_PATTERN, isImageOnlyModel } from "../models/image-only.mjs";
 import { describeEntry } from "../panel/panel.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../config/providers.mjs";
 import { loadArgs, settingsSnapshot } from "../config/settings.mjs";
@@ -169,16 +170,47 @@ export function savedIds(image) {
 	return ids;
 }
 
+// 多选生成的副本只有一份目录。仅复用相同接口、凭据的图片输出声明，测试资格仍按各配置核对。
+export function drawingModels(args, cache) {
+	const models = {}, sources = [], catalogs = new Map();
+	const local = { ...cache, readOnly: true };
+	for (const id of providerIds(args)) {
+		const cfg = resolveConfig({ ...args, Provider: id }, "chat", { catalog: true, cache });
+		if (!cfg.ok || cfg.authType || !["openai", "responses"].includes(cfg.format)) continue;
+		const preset = PROVIDERS[cfg.builtin || id];
+		if (preset && !preset.image) continue;
+		const isolated = cfg.headers || cfg.userAgent || (!preset && cfg.body);
+		const group = isolated ? id : JSON.stringify([cfg.builtin || (preset ? id : "relay"), cfg.baseURL, cfg.format, cfg.key]);
+		const catalog = cachedCatalog(cfg, local);
+		if (catalog && catalog.t > (catalogs.get(group)?.t ?? 0)) catalogs.set(group, catalog);
+		const model = cfg.body?.model ? args[customName(parseProviderId(id), "Model")] : cfg.model;
+		sources.push({ id, group, model });
+	}
+	for (const { id, group, model } of sources) {
+		const caps = catalogs.get(group)?.capabilities[model];
+		const only = isImageOnlyModel(model) || !!caps?.imageOnly;
+		if (caps?.image ?? only) models[id] = { model, only };
+	}
+	return models;
+}
+
+// 编辑器测试纯绘图别名时始终发送选中的型号，不套用旧的模块参数。
+export function drawingArgs(args, id, model) {
+	const prefix = PROVIDERS[id]?.arg ?? customName(parseProviderId(id), "");
+	return { ...args, ImageProvider: id, [prefix + "ImageModel"]: model };
+}
+
 /** 同一组资格用于任务分配、草稿和面板提交。只接受对应指纹，不能拿草稿替代已保存配置。 */
 export function connectionStatus(args, state, cache = {}) {
 	const { connections = [], imageTests = [] } = state;
 	const testedProviders = [], toolProviders = [], visionProviders = [], toolIssues = {};
+	const imageProviders = drawingModels(args, cache);
 	for (const id of providerIds(args)) {
 		const saved = connections.filter(entry => entry.provider === id);
 		if (!saved.length && !imageTests.some(entry => entry.provider === id)) continue;
 		const cfg = providerConfig(args, id, cache);
-		if (cfg.imageOnly === "provider") {
-			const image = resolveImageConfig({ ...args, ImageProvider: id });
+		if (imageProviders[id]?.only) {
+			const image = resolveImageConfig(drawingArgs(args, id, imageProviders[id].model));
 			if (!image?.ok) continue;
 			const fingerprint = imageConnectionId(image, args.Policy);
 			if (imageTests.some(entry => entry.id === fingerprint && entry.ok && entry.provider === id)) testedProviders.push(id);
@@ -196,7 +228,7 @@ export function connectionStatus(args, state, cache = {}) {
 		if (check.conflict || check.pending) toolIssues[id] = check.conflict || check.pending;
 		else toolProviders.push(id);
 	}
-	return { testedProviders, toolProviders, visionProviders, toolIssues };
+	return { testedProviders, toolProviders, visionProviders, imageProviders, toolIssues };
 }
 
 /**

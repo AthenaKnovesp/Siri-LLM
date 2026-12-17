@@ -81,13 +81,14 @@ Tests use built-in samples and don’t read personal messages or photos. Editing
 
 ### Image generation costs
 
-ChatGPT can recognize drawing requests. Generating an image requires [a separate image-capable API key or relay profile](docs/USAGE.md#画图). **识别绘图模型** checks the catalog. **测试工具组合** calls the chat model to check tool arguments. Neither generates an image. The script sends at most one image generation request per task. A timed-out request may still incur charges, so check before trying again.
+ChatGPT can recognize drawing requests. Generating an image requires [a separate image-capable API key or relay profile](docs/USAGE.md#画图). Choose a model that supports image output from the provider’s catalog. Once the profile passes its test, select it under **任务分配 → 绘图** (Task assignments → Image generation). **测试工具组合** checks tool arguments with the chat model without generating an image. The script sends at most one image generation request per task. A timed-out request may still incur charges, so check before trying again.
 
 ### Models and drafts
 
+- **模型供应商** (Providers) groups profiles by brand. ChatGPT accounts and GPT API keys appear separately. Relays are grouped by endpoint. Tap a provider to see each model’s tiers and test status, then edit, test, or delete individual profiles.
 - When adding a provider, tap **选择 → 多选** (Select → Select multiple) next to the model field. Each selected model gets a separate profile with the endpoint and key you entered. Set tiers, test, and assign tasks separately for each profile. Adding another relay preserves the existing one.
 - Canceling a tested draft preserves the saved profile’s test status. Renaming preserves it too. Changing the account, key, endpoint, model, or request parameters requires rechecking. Edits made during a save remain in your draft.
-- New assignments require compatible profiles that passed the relevant test. Writing and vision can follow chat. Turning off chat also pauses image generation and keeps the assignments. To disable only drawing, select **不画图**.
+- New assignments require compatible profiles that passed the relevant test. Each dropdown lists profiles in ASCII order by display name, with **跟随对话** (Follow chat) or **不画图** (Off) first where applicable. Writing and vision can follow chat. Turning off chat also pauses image generation and keeps the assignments. To disable only drawing, select **不画图**.
 - Models appear in ASCII order by display name. Search by name or request ID. **每系最新** marks the newest model in each family and specification with a dashed line. Older models stay selectable. Catalogs are isolated by account, endpoint, protocol, and credentials. A failed refresh preserves the previous catalog and timestamp. Regular Siri requests skip catalog lookups over the network.
 - A successful test verifies the [reasoning effort and speed](docs/USAGE.md#思考与速度) sent in that request, even if the provider reports a lower tier, another value, or no tier at all. Expand the test details to see what the provider reported. **Fast and Ultrafast may cost more.**
 

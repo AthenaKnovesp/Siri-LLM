@@ -120,6 +120,8 @@ function validateAssignments(view, args, previous) {
 		const target = view.targets[task];
 		const id = target?.provider ?? resolveProviderName(args[key]);
 		const rejected = !view.testedProviders.includes(id);
+		if (task === "draw" && !rejected && view.imageProviders[id]?.model !== target?.model) throw new ApiError("该模型不支持绘图。", 400, id, "image");
+		if (task !== "draw" && view.imageProviders[id]?.only) throw new ApiError("该模型仅用于绘图。", 400, id, task);
 		const issue = target?.issue || (rejected ? "请先用当前配置通过连接测试。" : "");
 		if (issue) throw new ApiError(issue, 400, id, task === "draw" ? "image" : task);
 	}

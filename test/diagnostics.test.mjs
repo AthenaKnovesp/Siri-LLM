@@ -250,10 +250,13 @@ test("未启用绘图时一键测试按三个任务汇总，普通和多轮对�
 	const panel = await openPanel({ args: { ...args, ImageProvider: "" } });
 	stubHttp(t, "post", (_, done) => done(null, { status: 401 }, "{}"));
 	panel.expand("任务分配");
+	const draw = taskButton(panel, "绘图");
+	assert.equal(draw.disabled, true);
+	draw.click();
 	panel.button("一键测试").click();
 	await panel.approveBatch();
 	await panel.settle();
-	assert.equal(taskButton(panel, "绘图"), null);
+	assert.equal(taskButton(panel, "绘图").disabled, true);
 	assert.deepEqual(panel.calls.filter(c => ["test", "draw"].includes(c.action)).map(c => c.body.capability), [undefined, "context", "compose", "vision"]);
 	assert.match(panel.row("任务分配", "对话").querySelector(".check-error").textContent, /普通对话：[\s\S]*多轮对话：/);
 	assert.equal(panel.row("任务模型", "对话").querySelector(".badge")?.textContent, "未通过");

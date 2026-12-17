@@ -647,7 +647,7 @@ test("Quantumult X：管理入口只接受面板票据，账号绑定限定 GPT�
 	assert.equal(qx.calls.length, 0);
 });
 
-test("Quantumult X：ChatGPT 判断绘图意图，只有绘图请求才使用中转密钥和推荐型号", async () => {
+test("Quantumult X：ChatGPT 判断绘图意图，只有绘图请求才使用中转密钥和所选型号", async () => {
 	const qx = createQuantumultX();
 	const post = await openQxPanel(qx);
 	login(qx);
@@ -666,8 +666,8 @@ test("Quantumult X：ChatGPT 判断绘图意图，只有绘图请求才使用中
 		return ok("data: " + JSON.stringify({ type: "response.completed", response: { status: "completed", output } }) + "\n\n");
 	};
 	const catalog = await post("models", { target: "image", values });
-	assert.equal(catalog.imageModels[0], "gpt-image-2");
-	const saved = await post("save", { set: { ...values, RelayImageModel: catalog.imageModels[0] } });
+	assert.deepEqual(catalog.models, ["chat", "gpt-image-1", "gpt-image-2"]);
+	const saved = await post("save", { set: { ...values, RelayImageModel: "gpt-image-2" } });
 	assert.equal(saved.status.accountName, "ChatGPT · a...@example.org");
 	assert.equal(joinDeltas(parseFrames((await run(qx, "SiriLLM.request.js", { body: ask })).body)).json.content, "你好");
 	draw = true;

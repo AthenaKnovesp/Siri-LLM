@@ -147,7 +147,7 @@ test("设置列表截断长名称，选择器和概览支持换行、动态字�
 	assert.match(STYLE, /\.provider-meta\{display:flex;align-items:center;flex-wrap:wrap/);
 	assert.match(STYLE, /\.provider-meta \.badge\{margin-left:auto/);
 	assert.match(STYLE, /\.provider-modes\{display:flex;flex-wrap:wrap/);
-	assert.match(STYLE, /:is\(\.row\.provider,\.hero\) \.chip\{[^}]*var\(--thin\)/);
+	assert.match(STYLE, /:is\(\.row\.provider-group,\.row\.provider,\.hero\) \.chip\{[^}]*var\(--thin\)/);
 	assert.match(STYLE, /\.hero \.row\{[^}]*overflow-wrap:anywhere/);
 	assert.match(STYLE, /\.hero \.badge\{[^}]*margin-left:0/);
 	assert.doesNotMatch(STYLE, /\.connection\b/);

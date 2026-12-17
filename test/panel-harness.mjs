@@ -66,9 +66,12 @@ export async function openPanel({ args = {}, app: tool, seed, runner, transport 
 	const form = title => {
 		const card = panel.section(title);
 		if (title !== "模型供应商" || card.querySelector(".editor-mask")) return card;
-		const active = card.findAll(el => el.hasClass("provider") && el.getAttribute("aria-current") === "true")[0];
-		if (active) active.click();
-		else {
+		const current = el => el.getAttribute("aria-current") === "true";
+		const active = card.findAll(el => el.hasClass("provider-group") && current(el))[0];
+		if (active) {
+			active.click();
+			panel.sheet().findAll(el => el.hasClass("provider") && current(el))[0].click();
+		} else {
 			panel.cardButton(title, "添加服务商").click();
 			panel.button("Grok").click();
 		}

@@ -125,7 +125,7 @@ test("模型目录校验能力声明和创建时间，只缓存支持标记与�
 	]));
 	const expected = {
 		a: { created: 1700000000000, vision: true, tools: true },
-		b: { created: Date.UTC(2024, 1, 29), vision: true, image: true },
+		b: { created: Date.UTC(2024, 1, 29), vision: true, image: true, imageOnly: true },
 		c: { created: Date.UTC(2025, 0, 1), thinking: true },
 	};
 	assert.deepEqual((await getCatalog(cfg)).capabilities, expected);
@@ -244,7 +244,7 @@ test("缓存内容结构损坏时不向设置页传递无效能力，下次主�
 		{ capabilities: { alpha: { speed: {} } } }, { capabilities: { alpha: { effort: ["unknown"] } } },
 		{ capabilities: { alpha: { adaptive: "false" } } }, { capabilities: { alpha: { thinking: 1 } } },
 		{ capabilities: { alpha: { vision: "true" } } }, { capabilities: { alpha: { tools: 1 } } },
-		{ capabilities: { alpha: { image: [] } } }, { capabilities: { alpha: { created: "1700000000000" } } },
+		{ capabilities: { alpha: { image: [] } } }, { capabilities: { alpha: { imageOnly: "true" } } }, { capabilities: { alpha: { created: "1700000000000" } } },
 		{ capabilities: { alpha: { created: 0 } } }, { capabilities: { alpha: { created: 1.5 } } },
 	]) {
 		surge.store.set(key, JSON.stringify({ ...data, ...patch }));

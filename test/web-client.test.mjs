@@ -37,6 +37,11 @@ const seedHistory = () => {
 /** 卡片里被按下的分段按钮（内置 / 自定义） */
 const pressed = (panel, title) => panel.section(title).findAll(element => element.getAttribute("aria-pressed") === "true").map(element => element.textContent);
 
+const openOnlyProvider = panel => {
+	panel.section("模型供应商").querySelector(".provider-group").click();
+	return panel.sheet().querySelector(".provider");
+};
+
 // ---------- 启动与概览 ----------
 
 test("启动：先取一次状态（带令牌、不带 cookie），画出概览页和四个导航标签；密钥只显示填写状态，每一页里都没有明文", async () => {
@@ -442,14 +447,14 @@ test("清除统计：概览、任务分配和供应商测试结果都保留，�
 	await panel.settle();
 	assert.equal(panel.heroValue("最近测试"), latest);
 	assert.match(panel.row("任务分配", "对话").textContent, /未通过/);
-	panel.section("模型供应商").querySelector(".provider").click();
+	openOnlyProvider(panel).click();
 	assert.equal(panel.section("模型供应商").querySelector(".reply").textContent, "pong");
 	assert.equal(panel.select("任务分配", "对话").children.length, 1);
 	assert.equal(up.requests.length, count);
 	panel.cardButton("维护", "一键清除").click();
 	panel.answer("清除");
 	await panel.settle();
-	panel.section("模型供应商").querySelector(".provider").click();
+	openOnlyProvider(panel).click();
 	assert.equal(panel.section("模型供应商").querySelector(".result"), null);
 	assert.equal(panel.select("任务分配", "对话").children.length, 0);
 	panel.go("概览");
@@ -539,11 +544,16 @@ test("未添加时显示空列表，弹窗可取消、完成和继续编辑，�
 	assert.equal(panel.input(title, "配置名称").value, "日常");
 	panel.cardButton(title, "完成").click();
 	assert.equal(card().querySelector("input"), null);
-	const entry = card().querySelector(".provider");
+	assert.equal(card().querySelector(".provider-item"), null);
+	const group = card().querySelector(".provider-group");
+	assert.equal(group.querySelector(".l1").textContent, "GPT");
+	assert.equal(group.querySelector(".badge").textContent, "1 个模型");
+	assert.doesNotMatch(group.textContent, /日常|gpt-demo|未测试/);
+	const entry = openOnlyProvider(panel);
 	assert.ok(entry.querySelector("svg"));
 	assert.equal(entry.querySelector(".l1").textContent, "日常");
 	assert.equal(entry.querySelector(".l2").textContent, "GPT · gpt-demo");
-	const levels = () => card().querySelector(".provider-modes").children.map(el => el.textContent);
+	const levels = () => panel.sheet().querySelector(".provider-modes").children.map(el => el.textContent);
 	assert.deepEqual(levels(), ["思考 Low", "速度 Fast"]);
 	assert.equal(entry.querySelector(".badge").textContent, "未测试");
 	assert.equal(panel.select("任务分配", "对话").disabled, true);
@@ -551,17 +561,21 @@ test("未添加时显示空列表，弹窗可取消、完成和继续编辑，�
 	panel.type(panel.input(title, "配置名称"), "");
 	panel.choose(panel.select(title, "响应速度"), "original");
 	panel.cardButton(title, "完成").click();
-	assert.equal(card().querySelector(".l1").textContent, "GPT · gpt-demo");
+	assert.equal(openOnlyProvider(panel).querySelector(".l1").textContent, "GPT · gpt-demo");
 	assert.deepEqual(levels(), ["思考 Low", "速度 默认"]);
+	panel.sheet().click();
 	panel.button("保存").click();
 	await panel.settle();
-	assert.equal(card().querySelector(".l1").textContent, "GPT · gpt-demo");
+	assert.equal(openOnlyProvider(panel).querySelector(".l1").textContent, "GPT · gpt-demo");
 	assert.deepEqual(levels(), ["思考 Low", "速度 默认"]);
 });
 
 test("模型供应商默认只显示常用项，中转显示地址，切换编辑对象不会切换对话", async t => {
 	const panel = await openPanel({ args: { ...GROK, ...RELAY, RelayKey: "k" } });
 	mockConnections(t);
+	const groups = panel.section("模型供应商").findAll(el => el.hasClass("provider-group"));
+	assert.deepEqual(groups.map(group => group.querySelector(".l1").textContent), ["Grok", "中转"]);
+	assert.equal(groups[1].querySelector(".l2").textContent, RELAY.RelayURL);
 	const relayLabels = ["供应商", "地址", "密钥", "模型", "思考强度", "响应速度", "配置名称"];
 	assert.deepEqual(panel.labels("模型供应商"), relayLabels);
 	assert.equal(panel.section("任务分配").querySelector(".card-head").getAttribute("aria-expanded"), "true");
@@ -1021,10 +1035,12 @@ test("任务分配：检测与对应配置同组，折叠后重新展开保留�
 		...group.findAll(el => el.tagName === "BUTTON").map(el => el.getAttribute("aria-label")),
 	]), [
 		["对话", "测试对话"],
-		["绘图", "测试绘图", "识别绘图模型"],
+		["绘图", "测试绘图"],
 		["写作", "测试写作"],
 		["识图", "测试识图"],
 	]);
+	assert.equal(panel.value(title, "绘图"), "中转 · img");
+	assert.equal(panel.row(title, "绘图").querySelector(".check-action").disabled, false);
 	assert.match(card.textContent, /含实际绘图，可能收费/);
 	panel.row(title, "对话").querySelector(".check-action").click();
 	await panel.settle();
@@ -1037,40 +1053,47 @@ test("任务分配：检测与对应配置同组，折叠后重新展开保留�
 	for (const request of post) assert.equal(JSON.parse(request.body).tools, undefined);
 });
 
-test("绘图任务只选择已测试且支持绘图的供应商，启用后才能测试绘图", async t => {
-	const panel = await openPanel({ args: { Provider: "relay", RelayURL: "http://127.0.0.1:1/v1", RelayModel: "m1", RelayKey: "k", GrokKey: "xai-abcdefghijkl" } });
+test("绘图任务只列出目录声明能输出图片且已测试的双模模型，启用后才能测试绘图", async t => {
+	const panel = await openPanel({ args: { ...GROK, ...RELAY, RelayKey: "k" } });
 	panel.expand("任务分配");
 	mockConnections(t);
-	assert.deepEqual(panel.select("任务分配", "绘图").children.map(option => option.textContent), ["不画图"]);
+	const options = () => panel.select("任务分配", "绘图").children.map(option => option.textContent);
+	const testButton = () => panel.row("任务分配", "绘图").querySelector(".check-action");
+	assert.deepEqual(options(), ["不画图"]);
+	assert.equal(testButton().textContent, "测试");
+	assert.equal(testButton().disabled, true);
 	await testConnection(panel);
 	panel.choose(panel.select("模型供应商", "供应商"), "grok");
 	await testConnection(panel);
 	panel.choose(panel.select("模型供应商", "供应商"), "relay");
 	assert.deepEqual(panel.labels("任务分配"), ["对话", "绘图", "写作", "识图"]);
-	assert.ok(!panel.row("任务分配", "绘图").querySelector(".check-action"));
+	assert.deepEqual(options(), ["不画图"], "对话测试通过不自动生成默认绘图型号");
 	assert.equal(panel.value("任务分配", "绘图"), "不画图");
-	assert.deepEqual(
-		panel.select("任务分配", "绘图").children.map(option => option.textContent),
-		["不画图", "Grok · grok-imagine-image-2.0", "中转 · gpt-image-2.6-flare"],
-		"只列能画图的",
-	);
+	const data = [{ id: "m1", input_modalities: ["image"], output_modalities: ["text"] }, { id: "dual", output_modalities: ["text", "image"] }];
+	stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify({ data })));
+	panel.cardButton("模型供应商", "选择").click();
+	await panel.settle();
+	panel.button("dual").click();
+	await panel.settle();
+	assert.deepEqual(options(), ["不画图"], "新选的双模模型还未测试");
+	await testConnection(panel);
+	assert.deepEqual(options(), ["不画图", "中转 · dual"]);
 
 	panel.choose(panel.select("任务分配", "绘图"), "relay");
-	assert.equal(panel.value("任务分配", "绘图"), "中转 · gpt-image-2.6-flare");
-	assert.equal(panel.value("任务分配", "对话"), "中转 · m1");
-	assert.ok(panel.row("任务分配", "绘图").querySelector(".check-action"));
+	assert.equal(panel.value("任务分配", "绘图"), "中转 · dual");
+	assert.equal(panel.value("任务分配", "对话"), "中转 · dual");
+	assert.equal(testButton().disabled, false);
 
-	panel.choose(panel.select("任务分配", "绘图"), "grok");
 	assert.deepEqual(panel.labels("任务分配"), ["对话", "绘图", "写作", "识图"]);
 	assert.equal(panel.value("模型供应商", "供应商"), "中转");
 	panel.choose(panel.select("模型供应商", "供应商"), "grok");
 	assert.equal(panel.hasRow("模型供应商", "绘图模型"), false);
 	assert.equal(panel.input("模型供应商", "密钥").attrs.placeholder, "已填写");
-	assert.equal(panel.value("任务分配", "对话"), "中转 · m1");
+	assert.equal(panel.value("任务分配", "对话"), "中转 · dual");
 	assert.equal(panel.hasButton("清除密钥"), false);
 
 	panel.choose(panel.select("任务分配", "绘图"), "");
-	assert.ok(!panel.row("任务分配", "绘图").querySelector(".check-action"));
+	assert.equal(testButton().disabled, true);
 });
 
 test("测试绘图：只在点击查看时打开本次图片，关闭再看不重复出图，失败后移除入口", async t => {
@@ -1201,13 +1224,16 @@ test("Siri 对话提示词：默认是内置（只读）；切到自定义，直
 });
 
 test("Siri 对话提示词：选了绘图服务商，内置提示词就换成带「画图」说明的那一版", async t => {
-	const panel = await openPanel({ args: GROK });
-	mockConnections(t);
-	await testConnection(panel);
+	const panel = await openPanel({ args: { ...GROK, OpenAIKey: "draw-key", OpenAIModel: "gpt-image-2" } });
+	const data = [{ b64_json: bytesToBase64(fakePng(640, 480, 2048)) }];
+	stubHttp(t, "post", (_, done) => done(null, { status: 200 }, JSON.stringify({ data })));
+	panel.choose(panel.select("模型供应商", "供应商"), "openai");
+	panel.cardButton("模型供应商", "测试绘图").click();
+	await panel.settle();
 	panel.expand("Siri 对话提示词");
 	assert.equal(panel.area("Siri 对话提示词").value, defaultSystemPrompt(false));
 	panel.expand("任务分配");
-	panel.choose(panel.select("任务分配", "绘图"), "grok");
+	panel.choose(panel.select("任务分配", "绘图"), "openai");
 	panel.go("提示词");
 	assert.equal(panel.area("Siri 对话提示词").value, defaultSystemPrompt(true));
 	assert.match(panel.area("Siri 对话提示词").value, /generate_image/);

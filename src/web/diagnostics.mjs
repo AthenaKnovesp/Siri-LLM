@@ -3,7 +3,7 @@ import { fingerprint } from "../core/records.mjs";
 import { requestSecrets } from "../security/redact.mjs";
 import { describeAccount } from "../panel/account.mjs";
 import { getBalanceInfo, supportsBalance } from "../features/balance.mjs";
-import { savedIds } from "./view.mjs";
+import { drawingModels, drawingArgs, savedIds } from "./view.mjs";
 import { testCapability } from "../models/capability.mjs";
 import { resolveConfig, resolveImageConfig } from "../config/config.mjs";
 import { generateImage, imageBase64, inspectImage } from "../features/image.mjs";
@@ -65,9 +65,10 @@ async function testConnection({ prompt, capability, editingProvider, temporary, 
  */
 async function testImage({ prompt, editingProvider, temporary }, args, cache) {
 	if (editingProvider !== undefined) {
-		const cfg = resolveConfig(editorArgs(args, editingProvider));
-		if (cfg.imageOnly !== "provider") throw new ApiError("请先选择纯绘图模型。");
-		args.ImageProvider = editingProvider;
+		editorArgs(args, editingProvider);
+		const selected = drawingModels(args, cache)[editingProvider];
+		if (!selected?.only) throw new ApiError("请先选择纯绘图模型。");
+		args = drawingArgs(args, editingProvider, selected.model);
 	}
 	const image = resolveImageConfig(args);
 	if (!image) return { ok: false, error: "还没有选绘图的服务商。" };

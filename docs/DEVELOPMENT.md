@@ -143,11 +143,13 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 
 - `Provider`、`ComposeProvider`、`VisionProvider`、`ImageProvider` 保存任务分配。编辑对象仅在前端记录，获取模型和测试时临时传入相应的配置。保存时发生档位冲突，接口返回 `providerId` 和可选的 `task`，用于定位错误。
 - 内置服务使用品牌参数前缀。新增配置使用 `Custom_<编号>_` 前缀，`Builtin` 指向官方预设，留空表示自定义服务。每份配置保存自己的 `Name`、`Model`、`Key`、`Effort`、`Speed` 和适用的 `ImageModel`。任务只引用配置，写作和识图留空时跟随对话。旧版全局档位、任务档位和任务模型覆盖不再参与解析。`original` 使用请求体、服务商预设或上游默认值。
+- 面板按品牌展示供应商，ChatGPT 账号与 GPT API Key 分组显示，中转按地址分组。点开供应商后按配置展示各模型的档位、测试结果及编辑和删除入口。分组仅用于展示，每份配置仍独立保存、测试和分配。
 - 添加服务商时多选模型，面板按模型生成独立草稿，沿用本次填写的地址和密钥。每份配置单独测试和分配，创建草稿不会自动调用模型。重复添加中转会使用新的自定义配置。品牌副本与自定义配置合计最多 20 份。
 - GPT API Key 默认使用 Responses，可选 Chat Completions。仅 QX 的 GPT 配置可使用 ChatGPT 账号，固定 Responses，速度独立读取 `AccountSpeed`，默认不指定，Fast 请求 `service_tier: "priority"`。其他官方服务用 API Key，自建接口可免密。
-- `state` 和 `model-capabilities` 返回 `targets` 中的实际目标，另给出连接通过的 `testedProviders`、支持图片的 `visionProviders`、能带工具的 `toolProviders` 和冲突原因 `toolIssues`。文字配置先核对本机 `connectionId`，再检查目标组合的档位。改名不改变连接指纹，清除统计保留测试记录。纯绘图配置单独核对绘图指纹。
+- `state` 和 `model-capabilities` 返回 `targets` 中的实际目标，另给出连接通过的 `testedProviders`、支持图片输入的 `visionProviders`、按配置 ID 记录可出图型号和纯绘图标记的 `imageProviders`、能带工具的 `toolProviders` 和冲突原因 `toolIssues`。文字配置先核对本机 `connectionId`，再检查目标组合的档位。改名不改变连接指纹，清除统计保留测试记录。纯绘图配置单独核对绘图指纹。
 - `models` 返回 `models`、`hidden`、`cache` 及可选 `warning`。`model-capabilities` 接受草稿 `values`、任务 `target`（`chat`、`compose`、`vision`）及可选的 `editingProvider`。两者共享目录，`force: true` 手动刷新。能力接口的 `cacheOnly: true` 只读本机，不能同时强制刷新。`state.modes` 给出已保存配置的三项预览。
-- 目录查询参考 [Magpie 的实时列表与能力合并](https://github.com/yetone/magpie/blob/6e7acb5ee271f5d041bed06b6a4816221bd6d563/internal/catalog/live.go)，只列出当前服务商返回的 ID。GPT API Key 查询 `/v1/models`，订阅读取账号目录。上游明确返回 `has_more` 和 `last_id` 时通过 `after_id` 翻页，Gemini 官方原生目录使用 `nextPageToken`。最多 20 页或 500 个模型，共享超时预算。翻页失败保留已有缓存。本地型号提示只帮助显示和筛选，不能单独授予档位。列表按实际 ID 选择，保留旧型号，初次只渲染前 200 项。
+- 目录查询参考 [Magpie 的实时列表与能力合并](https://github.com/yetone/magpie/blob/6e7acb5ee271f5d041bed06b6a4816221bd6d563/internal/catalog/live.go)，只列出当前服务商返回的 ID。GPT API Key 查询 `/v1/models`，订阅读取账号目录。上游明确返回 `has_more` 和 `last_id` 时通过 `after_id` 翻页，Gemini 官方原生目录使用 `nextPageToken`。最多 20 页或 500 个模型，共享超时预算。翻页失败保留已有缓存。本地型号提示只帮助显示和筛选，不能单独授予档位。
+- 绘图候选需通过相应测试并支持图片输出，优先按目录声明判断，未声明时参考内置的公开型号清单。清单按 [Models.dev](https://models.dev/api.json) 的 `modalities.output` 和 [OpenRouter 图片输出目录](https://openrouter.ai/api/v1/models?output_modalities=image) 整理，更新时排除纯编辑、批处理、自动路由和仅能借助工具绘图的型号。仅支持图片输入的模型不列入绘图候选。模型目录和各任务下拉框按显示名称的 ASCII 升序排列，「跟随对话」和「不画图」置顶。目录按实际 ID 选择，保留旧型号，初次只渲染前 200 项。
 - 目录按服务商、地址、协议、凭据、请求头和请求体中的认证字段摘要隔离。失败时保留上次成功数据与时间，晚到的旧结果不能覆盖较新目录。索引 `SiriLLMModelIndex` 管理独立的 `SiriLLMModels_*` 记录，最多 26 个来源，合计 90 万字符。`SiriLLMModelChecks` 最多保存 100 条实测组合，另区分模型、规格、是否携带工具、思考和速度。缓存不按时间过期。`clear-model-cache` 删除目录和验证记录，仅留清理时间以阻止迟到的旧结果写回，不影响设置、会话、余额及请求统计。
 - `clear-stats` 只重置成功、失败、放行次数和请求记录（`last`、`history`），保留账号响应、连接与绘图测试记录，以及页面上的临时测试结果。
 - 设置页的「一键清除」调用 `clear-all`，清理对话、请求统计和模型缓存，同时删除账号响应和测试结果，返回更新后的面板状态。保留设置、余额和已生成的图片。

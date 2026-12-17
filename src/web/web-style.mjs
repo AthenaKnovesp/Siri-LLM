@@ -61,29 +61,29 @@ a{color:inherit}
 button.row{border:0;background:none;text-align:left}
 .row.block{display:block}
 .row.wait{gap:10px;font-size:14px;color:var(--muted)}
-.row.pick,.row.tpl,.row.provider{min-height:48px;font-size:15px;overflow-wrap:anywhere}
-.row.pick:active,.row.tpl:active,.row.provider:active{background:var(--soft)}
+.row.pick,.row.tpl,.row:is(.provider,.provider-group){min-height:48px;font-size:15px;overflow-wrap:anywhere}
+.row.pick:active,.row.tpl:active,.row:is(.provider,.provider-group):active{background:var(--soft)}
 .provider-item{display:flex;align-items:center}
-.row.provider{min-width:0;gap:10px;padding:12px 8px 12px 18px}
+.row:is(.provider,.provider-group){min-width:0;gap:10px;padding:12px 8px 12px 18px}
 .delete-provider{display:grid;place-items:center;flex:none;width:44px;height:44px;margin-right:6px;border:0;border-radius:12px;background:none;color:var(--bad)}
 .delete-provider:is(:hover,:active){background:var(--thin)}
-.row.provider .l1{font-size:15px}
-.provider .l1,.provider p.l2:not(.provider-account){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row:is(.provider,.provider-group) .l1{font-size:15px}
+.provider-group .l2,.provider .l1,.provider p.l2:not(.provider-account){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pick>.grow,.hero .big,.hero .eyebrow{overflow-wrap:anywhere;white-space:normal}
 .provider-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:4px}
 .provider-meta .badge{margin-left:auto;padding-inline:8px}
 .provider-modes{display:flex;flex-wrap:wrap;gap:2px 10px}
 .provider-modes span{white-space:nowrap}
 @media (max-width:380px){
-.row.provider{gap:6px;padding-inline:12px 4px}
+.row:is(.provider,.provider-group){gap:6px;padding-inline:12px 4px}
 .provider-modes{column-gap:6px}
 }
-:is(.row.provider,.hero) .chip{color:var(--text);background:var(--thin)}
-:is(.row.provider,.hero) .chip .ic{width:23px;height:23px}
-:is(.row.provider,.hero) .chip:has(use[href="#ic-relay"]){color:var(--link);background:var(--soft)}
+:is(.row.provider-group,.row.provider,.hero) .chip{color:var(--text);background:var(--thin)}
+:is(.row.provider-group,.row.provider,.hero) .chip .ic{width:23px;height:23px}
+:is(.row.provider-group,.row.provider,.hero) .chip:has(use[href="#ic-relay"]){color:var(--link);background:var(--soft)}
 .sprites{position:absolute}
-.row.provider>.ic{color:var(--faint)}
-.row.provider:focus-visible,.row.pick:focus-visible{outline-offset:-3px}
+.row:is(.provider,.provider-group)>.ic{color:var(--faint)}
+.row:is(.provider,.provider-group):focus-visible,.row.pick:focus-visible{outline-offset:-3px}
 .caps,.cap{display:inline-flex;align-items:center;gap:5px}
 .caps{flex:none}
 .pick .caps{margin-left:auto;justify-content:flex-end}
@@ -386,13 +386,13 @@ input,textarea,.row input,.search{font-size:14px}
 .btn:hover{border-color:var(--link)}
 .link:hover{text-decoration:underline}
 .cleanup-item:hover .ic{color:var(--bad)}
-.tab:not([aria-current=page]):hover,.cleanup-item:hover,.card-head.click:hover,.row.pick:hover,.row.tpl:hover,.row.provider:hover{background:var(--thin)}
+.tab:not([aria-current=page]):hover,.cleanup-item:hover,.card-head.click:hover,.row.pick:hover,.row.tpl:hover,.row:is(.provider,.provider-group):hover{background:var(--thin)}
 .row.chevron:has(select:enabled:hover):not(:focus-within) .value{background:var(--field);border-color:var(--line-strong)}
 @supports not (appearance:base-select){.row.chevron select{left:auto;right:18px;max-width:min(var(--select-w),100% - 36px)}}
 }
 @supports (font:-apple-system-body){
 html{font:-apple-system-body}
-body,.row.pick,.row.provider,.btn,.value,.link,.hero .big{font-size:1rem}
+body,.row.pick,.row:is(.provider,.provider-group),.btn,.value,.link,.hero .big{font-size:1rem}
 .card-head h2,.dialog h3,.sheet-head strong{font-size:1.08rem}
 .hint,.foot,.dialog p,.l2,.eyebrow,.log-title{font-size:.88rem}
 input,textarea,select,.row input,.search{font-size:max(16px,1rem)}

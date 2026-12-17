@@ -103,6 +103,7 @@ function modelCapabilities(item, deepseek) {
 	if (tools !== undefined) result.tools = tools;
 	if (image !== undefined) result.image = image;
 	else if (item.kind === "image" || item.domain === "ImageGeneration") result.image = true;
+	if (result.image && (lists(outputs, "text") === false || item.kind === "image" || item.domain === "ImageGeneration")) result.imageOnly = true;
 	const supported = declared(thinking);
 	if (supported !== undefined) result.thinking = supported;
 	if (thinking?.types?.adaptive?.supported === false) result.adaptive = false;

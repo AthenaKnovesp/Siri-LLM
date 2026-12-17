@@ -667,14 +667,13 @@ test("models：给绘图列模型时用绘图服务商的地址和密钥（OpenA
 	fresh({ Provider: "grok", GrokKey: "xai-abcdefghijkl" });
 	const result = await api("models", { target: "image", values: { ImageProvider: "relay", RelayURL: `${up.url}/v1`, RelayKey: "img-key" } });
 	assert.deepEqual(result.models, ["img-1", "img-2"]);
-	assert.deepEqual(result.imageModels, []);
 	assert.equal(up.requests[0].headers.authorization, "Bearer img-key");
 
 	assert.deepEqual(await api("models", { target: "image" }), { ok: false, error: "还没有选绘图的服务商。" });
 	assert.deepEqual(await api("models", { target: "image", values: { ImageProvider: "openai" } }), { ok: false, error: "GPT 的密钥没填，画图要用它。" });
 });
 
-test("models：绘图只推荐图片输出和专用型号，GPT Image 按数字版本和规格排序，不改变完整目录", async t => {
+test("models：绘图返回完整目录和通用能力图标，不再筛选或推荐型号", async t => {
 	const data = [
 		"openai/gpt-image-2.10-mini", "gpt-image-2.9", "gpt-image-2.10-flare", "gpt-image-2.10-sunburst", "gpt-image-2.10",
 		"black-forest-labs/FLUX.1-dev", "grok-imagine-video", { id: "sdxl", capabilities: { image_generation: false } },
@@ -687,25 +686,55 @@ test("models：绘图只推荐图片输出和专用型号，GPT Image 按数字�
 	t.after(() => up.close());
 	fresh({ ImageProvider: "relay", RelayURL: up.url + "/v1" });
 	const result = await api("models", { target: "image" });
-	assert.deepEqual(result.imageModels, [
-		"gpt-image-2.10", "gpt-image-2.10-sunburst", "gpt-image-2.10-flare", "openai/gpt-image-2.10-mini", "gpt-image-2.9",
-		"artist", "black-forest-labs/FLUX.1-dev", "paint",
+	assert.ok(!Object.hasOwn(result, "imageModels"));
+	assert.deepEqual(Object.keys(result.features).filter(id => result.features[id].includes("image")), [
+		"artist", "black-forest-labs/FLUX.1-dev", "gpt-image-2.10", "gpt-image-2.10-flare", "gpt-image-2.10-sunburst", "gpt-image-2.9", "openai/gpt-image-2.10-mini", "paint",
 	]);
 	assert.deepEqual(result.models, data.map(item => item.id ?? item).sort());
-	assert.deepEqual((await api("models", { target: "image" })).imageModels, result.imageModels);
+	assert.deepEqual((await api("models", { target: "image" })).models, result.models);
 	assert.deepEqual(up.requests.map(req => req.url), ["/v1/models"]);
 	assert.deepEqual(readSettings(), {});
 });
 
-test("models：原生 Gemini 绘图跳过已下线的 Imagen，优先同系列新版", async t => {
+test("多选副本只复用相同接口和凭据的图片输出声明，不继承测试资格", async t => {
+	const args = { Provider: "relay", RelayURL: "https://relay.test/v1", RelayKey: "shared-key", RelayModel: "reader" };
+	fresh(args);
+	const source = resolveConfig(args);
+	saveCatalog(source, { ids: ["alias", "reader"], capabilities: { alias: { image: true, imageOnly: true }, reader: { vision: true, image: false } }, t: Date.now() });
+	const draft = { CustomIds: "paint", Custom_paint_Model: "alias", Custom_paint_URL: args.RelayURL, Custom_paint_Key: args.RelayKey };
+	const preview = patch => api("model-capabilities", { values: { ...draft, ...patch }, cacheOnly: true });
+	const view = await preview();
+	assert.deepEqual(view.imageProviders, { "custom:paint": { model: "alias", only: true } });
+	assert.deepEqual(view.testedProviders, []);
+	for (const patch of [{ Key: "different-key" }, { URL: "https://another.test/v1" }, { Format: "responses" }, { Headers: "X-Route: other" }, { Body: '{"tenant":"other"}' }]) {
+		const [[key, value]] = Object.entries(patch);
+		assert.deepEqual((await preview({ ["Custom_paint_" + key]: value })).imageProviders, {});
+	}
+	stubHttp(t, "post", (_, done) => done(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"}}]}'));
+	assert.ok((await api("test", {})).ok);
+	await rejects(api("save", { panel: true, set: { ImageProvider: "relay", RelayImageModel: "reader" } }), 400, /不支持绘图/);
+	assert.equal(readSettings().ImageProvider, undefined);
+});
+
+test("公开绘图型号清单支持厂商前缀和版本，不将图片编辑、视频、自动路由或识图模型列为绘图", async t => {
+	const supported = ["black-forest-labs/flux-3-1-image", "google/gemini-3.1-flash-lite-image", "bytedance-seed/seedream-5-5", "qwen/qwen-image-3-pro",
+		"microsoft/mai-image-2.7-flash", "minimax/minimax-h3-image", "recraft/recraft-v4.1", "tencent/hy-image-v3.5-preview", "meta/muse-image-2"];
+	const other = ["openrouter/auto", "qwen/qwen-image-edit-2511", "grok-imagine-video", "gpt-6-luna", "gemini-3.5-flash-lite", "openai/gpt-image-2.6-flare:batch"];
+	fresh({ Provider: "relay", RelayURL: "https://relay.test/v1", RelayModel: "chat" });
+	stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify([...supported, ...other])));
+	const { features } = await api("models", {});
+	for (const id of supported) assert.ok(features[id]?.includes("image"), id);
+	for (const id of other) assert.ok(!features[id]?.includes("image"), id);
+});
+
+test("models：原生 Gemini 绘图保留完整目录，按名称升序展示各版本", async t => {
 	fresh({ ImageProvider: "gemini", GeminiKey: "gemini-secret" });
 	stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify({ models: [
 		{ name: "models/imagen-4", output_modalities: ["image"] },
 		{ name: "models/gemini-nano-banana-2" }, { name: "models/gemini-nano-banana-3" },
 	] })));
 	const result = await api("models", { target: "image" });
-	assert.deepEqual(result.imageModels, ["gemini-nano-banana-3", "gemini-nano-banana-2"]);
-	assert.ok(result.models.includes("imagen-4"));
+	assert.deepEqual(result.models, ["gemini-nano-banana-2", "gemini-nano-banana-3", "imagen-4"]);
 });
 
 test("models：ChatGPT 账号不能查询绘图目录，保留的 API Key 不会自动发出", async () => {
