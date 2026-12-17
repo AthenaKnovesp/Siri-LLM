@@ -74,6 +74,23 @@ test("清除请求统计后，迟到的概览和能力响应不能恢复历史�
 	assert.equal(panel.select("任务分配", "对话").children.length, 0);
 });
 
+test("等待保存时打开另一轮编辑，保存返回不关闭编辑器，取消只放弃后续修改", async () => {
+	const { panel, release } = await delayed("save");
+	panel.type(panel.input("通用", "等待秒数"), "80");
+	panel.button("保存").click();
+	panel.openModel();
+	const input = panel.input("模型供应商", "模型");
+	panel.type(input, "temporary");
+	release();
+	await panel.settle();
+	assert.equal(panel.section("模型供应商").querySelector(".editor-mask").querySelector("input"), input);
+	panel.cardButton("模型供应商", "取消").click();
+	await panel.settle();
+	assert.equal(panel.barShown(), false);
+	assert.equal(readSettings().Timeout, "80");
+	assert.equal(panel.sheet().querySelector(".l1").textContent, "m");
+});
+
 test("保存中编辑同一字段、改回原值和新增字段都保留，下次只提交差异", async () => {
 	const { panel, release } = await delayed("save");
 	const type = (field, text) => panel.type(panel.input("模型供应商", field), text);

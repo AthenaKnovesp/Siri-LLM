@@ -57,11 +57,12 @@ function pool(source, browser = false) {
 		}
 	}
 	visit(parse(source, { ecmaVersion: "latest", sourceType: "module" }));
-	// 网页脚本直接复用重复字符串，交给 esbuild 缩短变量名。代理端仍压缩整张文案表。
+	// 网页脚本直接复用重复字符串。长中文文案合并编码，每个汉字用 4 位十六进制代替 6 位转义。
+	const longLabel = text => text.length >= 6 && text.replace(/[\x00-\x7f]/g, "").length >= text.length * 0.8;
 	const texts = new Map();
 	let code = "", offset = 0;
 	for (const { start, end, text, template } of edits.sort((a, b) => a.start - b.start)) {
-		if (browser && counts.get(text) < 2) continue;
+		if (browser && counts.get(text) < 2 && !longLabel(text)) continue;
 		if (!texts.has(text)) texts.set(text, texts.size);
 		const lookup = browser ? `panelLabel${texts.get(text)}` : `panelText[${texts.get(text)}]`;
 		code += source.slice(offset, start) + (template ? "${" + lookup + "}" : " " + lookup + " ");
@@ -69,7 +70,14 @@ function pool(source, browser = false) {
 	}
 	code += source.slice(offset);
 	if (browser) {
-		const labels = [...texts].map(([text, i]) => `panelLabel${i}=${JSON.stringify(text)}`);
+		const labels = [], names = [], values = [];
+		for (const [text, i] of texts) {
+			if (longLabel(text)) {
+				names.push("panelLabel" + i);
+				values.push(Buffer.from(text, "utf16le").swap16().toString("hex"));
+			} else labels.push(`panelLabel${i}=${JSON.stringify(text)}`);
+		}
+		labels.push(`[${names.join(",")}]="${values.join("-")}".split("-").map(s=>s.replace(/..../g,v=>String.fromCharCode(parseInt(v,16))))`);
 		return `function client(boot){"use strict";const ${labels.join(",")};(${code})(boot)}`;
 	}
 	return `const panelText = JSON.parse(${packed(JSON.stringify([...texts.keys()]))});\n${code}`;

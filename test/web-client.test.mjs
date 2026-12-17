@@ -1052,9 +1052,16 @@ test("选择模型：弹出列表（按字母排序），可以搜索，点一�
 	assert.deepEqual(panel.sheetItems(), ["<img>", "model-a", "model-b"], "过滤不能保存的含空格名称，其他名称按文本展示");
 	assert.equal(panel.count("IMG"), 0, "模型名里的网页代码没有被执行");
 
-	const search = panel.sheet().querySelector("input");
+	let search = panel.sheet().querySelector("input");
 	panel.type(search, "MODEL-A");
 	assert.deepEqual(panel.sheetItems(), ["model-a"], "搜索不分大小写");
+	panel.button("全部").click();
+	panel.button("刷新模型").click();
+	await panel.settle();
+	search = panel.sheet().querySelector("input");
+	assert.equal(search.value, "MODEL-A");
+	assert.equal(panel.button("全部").getAttribute("aria-pressed"), "true");
+	assert.deepEqual(panel.sheetItems(), ["model-a"]);
 	panel.type(search, "没有这个");
 	assert.deepEqual(panel.sheetItems(), []);
 	assert.match(panel.sheet().textContent, /没有匹配的模型/);
@@ -1319,6 +1326,26 @@ test("提示词：三份提示词折叠着，只显示「使用内置」还是�
 	assert.equal(head().getAttribute("aria-expanded"), "true");
 });
 
+test("提示词输入不中断，字数实时更新，临时查看内置不丢自定义内容", async () => {
+	const panel = await openPanel({ args: GROK });
+	panel.go("提示词");
+	for (const title of panel.titles()) {
+		panel.expand(title);
+		assert.equal(panel.area(title).getAttribute("aria-label"), title);
+		panel.cardButton(title, "自定义").click();
+		const area = panel.area(title);
+		assert.equal(area.getAttribute("aria-label"), title);
+		panel.type(area, "你好𠮷");
+		assert.equal(panel.area(title), area);
+		assert.equal(panel.section(title).querySelector(".hint").textContent, "自定义 · 3 字");
+		panel.cardButton(title, "内置").click();
+		panel.cardButton(title, "自定义").click();
+		assert.equal(panel.area(title).value, "你好𠮷");
+	}
+	panel.button("放弃").click();
+	assert.equal(panel.barShown(), false);
+});
+
 test("Siri 对话提示词：默认是内置（只读）；切到自定义，直接带出内置内容，没改就不算修改；改了才算，保存；切回内置保存空字符串", async () => {
 	const panel = await openPanel({ args: GROK });
 	const builtin = defaultSystemPrompt(false);
@@ -1574,6 +1601,7 @@ test("维护：「恢复为模块参数」先确认，点取消什么都不做�
 
 	panel.cardButton("维护", "恢复为模块参数").click();
 	assert.equal(panel.dialog().querySelector("h3").textContent, "恢复为模块参数");
+	assert.match(panel.dialog().textContent, /未保存的修改将被放弃/);
 	assert.match(panel.dialog().textContent, /清掉面板里保存的设置，改用 Surge 模块参数里填的值？\n自定义供应商会保留。/);
 	panel.answer("取消");
 	panel.cardButton("维护", "请求统计").click();

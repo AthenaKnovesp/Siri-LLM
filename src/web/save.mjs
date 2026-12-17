@@ -1,6 +1,6 @@
 import { isQX } from "../security/chatgpt.mjs";
 import { resolveConfig, resolveImageConfig } from "../config/config.mjs";
-import { customName, customProviderId, parseBody, parseIds, parseProviderId } from "../config/custom.mjs";
+import { customName, customProviderId, parseBody, parseCustomName, parseIds, parseProviderId } from "../config/custom.mjs";
 import { origin } from "../config/urls.mjs";
 import { isEnabled } from "../features/features.mjs";
 import { readState } from "../core/state.mjs";
@@ -24,7 +24,12 @@ function panelValues(raw, remove = []) {
 		delete input[name];
 	}
 	const { values, errors } = normalizeValues(input);
-	if (errors.length) throw new ApiError(errors.map(item => item.error).join("\n"));
+	if (errors.length) {
+		const { name } = errors[0];
+		const custom = parseCustomName(name);
+		const provider = custom ? customProviderId(custom.id) : Object.keys(PROVIDERS).find(id => name.startsWith(PROVIDERS[id].arg));
+		throw new ApiError(errors.map(item => item.error).join("\n"), 400, provider);
+	}
 	if (!copies.length) return values;
 	const saved = loadArgs(), sources = providerIds(saved), ids = parseIds(values.CustomIds);
 	for (const [id, from] of copies) {

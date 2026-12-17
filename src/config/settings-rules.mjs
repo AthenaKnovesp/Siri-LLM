@@ -132,7 +132,7 @@ const RULES = {
 			.replace(/\r\n?/g, "\n")
 			.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
 			.trim();
-		return value.length > LIMIT.prompt ? fail(`系统提示词太长了，最多 ${LIMIT.prompt} 个字。`) : ok(value);
+		return Array.from(value).length > LIMIT.prompt ? fail(`系统提示词太长了，最多 ${LIMIT.prompt} 个字。`) : ok(value);
 	},
 	MaxTokens: integer("回答长度上限", 1, 1_000_000),
 	Timeout: integer("最多等待的秒数", TIMEOUT.min, TIMEOUT.max),

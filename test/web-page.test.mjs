@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 import "./surge-global.mjs";
@@ -121,10 +122,12 @@ test("网页端程序：不使用任何会把文字当成网页代码或可以�
 });
 
 test("网页端程序：调用的接口都存在，而且后端的每个接口它都用到了；请求头里的令牌名和路由一致；请求不带 cookie", () => {
-	const used = [...source.matchAll(/api\((?:\w+\?)?"([a-z-]+)"(?::"([a-z-]+)")?/g)].flatMap(([, first, second]) => second ? [first, second] : [first]);
+	// 压缩后 api 形参也会被重命名，从原始调用点读取动作名，再核对生成的脚本。
+	const calls = ["app", "tasks"].map(file => readFileSync(new URL(`../src/web/client/${file}.mjs`, import.meta.url), "utf8")).join("\n");
+	const used = [...calls.matchAll(/\bapi\((?:\w+\s*\?\s*)?"([a-z-]+)"(?:\s*:\s*"([a-z-]+)")?/g)].flatMap(([, first, second]) => second ? [first, second] : [first]);
 	assert.ok(used.length > 8);
 	for (const name of used) assert.ok(ACTION_NAMES.includes(name), `网页端调用了不存在的接口：${name}`);
-	for (const name of ACTION_NAMES) assert.ok(used.includes(name), `后端的接口没人用：${name}`);
+	for (const name of ACTION_NAMES) assert.ok(used.includes(name) && source.includes(JSON.stringify(name)), `后端的接口没人用：${name}`);
 	assert.ok(source.includes('"X-Siri-Token"'));
 	assert.match(source, /credentials:\s*"omit"/);
 	assert.match(source, /cache:\s*"no-store"/);

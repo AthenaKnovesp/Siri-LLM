@@ -382,6 +382,86 @@ test("供应商按品牌 ASCII 升序，修改型号后保留品牌顺序和原�
 	assert.deepEqual(readSettings(), { GrokModel: "Alpha" });
 });
 
+test("添加中转时切换供应商不保存空模板，填写再清空也一样", async () => {
+	const panel = await openPanel({ args: { ...GROK, RelayModel: "first", RelayURL: "https://relay.test/v1" } });
+	panel.cardButton(CARD, "添加供应商").click();
+	panel.button("中转").click();
+	const picker = panel.select(CARD, "供应商");
+	assert.equal(optionValue(picker, "中转 · first"), "relay");
+	panel.type(panel.input(CARD, "密钥"), "temporary");
+	panel.type(panel.input(CARD, "密钥"), "");
+	panel.choose(picker, "deepseek");
+	panel.type(panel.input(CARD, "模型"), "second");
+	finish(panel);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.deepEqual(readSettings(), { DeepSeekModel: "second" });
+});
+
+test("地址校验错误重新打开对应的供应商，允许直接修正", async () => {
+	const panel = await openPanel({ args: { ...GROK, RelayModel: "first" } });
+	panel.cardButton(CARD, "添加供应商").click();
+	panel.button("中转").click();
+	panel.type(panel.input(CARD, "地址"), "invalid");
+	panel.type(panel.input(CARD, "模型"), "second");
+	const id = finish(panel);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.ok(panel.section(CARD).querySelector(".editor-mask"));
+	assert.equal(panel.select(CARD, "供应商").value, id);
+	assert.equal(panel.input(CARD, "地址").value, "invalid");
+	panel.type(panel.input(CARD, "地址"), "https://new.test/v1");
+	finish(panel);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(field(savedId(), "Model"), "second");
+});
+
+test("删除后重新添加中转，清空临时密钥及多选都不能恢复旧密钥", async t => {
+	const url = "https://relay.test/v1";
+	const panel = await openPanel({ args: { ...GROK, RelayModel: "old", RelayURL: url, RelayKey: "old-key" } });
+	const gets = stubHttp(t, "get", (_, done) => done(null, { status: 200 }, '["alpha","beta"]'));
+	panel.go("模型");
+	deleteButton(panel, "relay").click();
+	panel.answer("删除");
+	await panel.settle();
+	panel.cardButton(CARD, "添加供应商").click();
+	panel.button("中转").click();
+	panel.type(panel.input(CARD, "地址"), url);
+	panel.type(panel.input(CARD, "密钥"), "temporary");
+	panel.type(panel.input(CARD, "密钥"), "");
+	panel.cardButton(CARD, "选择").click();
+	await panel.settle();
+	assert.equal(gets[0].headers.Authorization, undefined);
+	for (const text of ["多选", "alpha", "beta", "完成"]) panel.button(text).click();
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(readSettings().RelayKey, "");
+	assert.equal(field(savedId(), "Key"), undefined);
+	assert.equal(field(savedId(), "Model"), "beta");
+	assert.equal(field(savedId(), "URL"), url);
+});
+
+test("删除免密中转后在新地址多选，不复制旧地址", async t => {
+	const panel = await openPanel({ args: { ...GROK, RelayModel: "old", RelayURL: "https://old.test/v1" } });
+	stubHttp(t, "get", (_, done) => done(null, { status: 200 }, '["alpha","beta"]'));
+	panel.go("模型");
+	deleteButton(panel, "relay").click();
+	panel.answer("删除");
+	await panel.settle();
+	panel.cardButton(CARD, "添加供应商").click();
+	panel.button("中转").click();
+	panel.type(panel.input(CARD, "地址"), "https://new.test/v1");
+	panel.cardButton(CARD, "选择").click();
+	await panel.settle();
+	for (const text of ["多选", "alpha", "beta", "完成"]) panel.button(text).click();
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(panel.toast().textContent, "已保存");
+	assert.equal(readSettings().RelayURL, "https://new.test/v1");
+	assert.equal(field(savedId(), "URL"), readSettings().RelayURL);
+});
+
 test("再次添加中转使用独立配置，同一地址的两个模型互不覆盖", async t => {
 	const args = { Provider: "relay", RelayURL: "https://relay.test/v1", RelayKey: "first-key", RelayModel: "first" };
 	const panel = await openPanel({ args });

@@ -127,7 +127,7 @@ function mount(boot) {
 
 	/** 改回原值就取消修改。密钥留空表示不动，null 表示清除。 */
 	const edit = (name, value) => {
-		if (isSecret(name) ? value === "" : value === saved(name)) delete draft[name];
+		if (isSecret(name) ? value === "" && ui.before?.[name] !== "" : value === saved(name)) delete draft[name];
 		else draft[name] = value ?? "";
 		revision++;
 		const modelChanged = !!ui.before && /Model$|Effort$|Speed$/.test(name);
@@ -249,9 +249,6 @@ function mount(boot) {
 			options.map(option => h("button", { value: option.value, "aria-pressed": String(option.value === current), onclick: () => onpick(option.value) }, option.label)),
 		);
 
-	const areaRow = ({ value, readonly, rows, oninput }) =>
-		div("row block", h("textarea", { value, rows, readonly, spellcheck: "false", autocapitalize: "off", autocorrect: "off", oninput }));
-
 	const viewImage = result => h("button", {
 		class: "link view-image", "aria-label": "查看图片", title: "查看图片", "aria-haspopup": "dialog",
 		onclick: event => {
@@ -268,11 +265,26 @@ function mount(boot) {
 			body && div("reply", body));
 	};
 
+	// 弹层可能叠在编辑器或另一张弹层上。即使列表重绘导致失焦，也只操作最上层。
+	document.addEventListener?.("keydown", event => {
+		if (event.isComposing || event.key !== "Tab" && event.key !== "Escape") return;
+		const mask = Array.from(document.querySelectorAll(".mask")).at(-1);
+		if (!mask) return;
+		event.preventDefault();
+		if (event.key === "Escape") return mask.querySelector("button").click();
+		const controls = Array.from(mask.querySelectorAll("button:enabled,input:enabled,select:enabled,summary,a[href]"));
+		const index = controls.indexOf(document.activeElement);
+		const next = index === -1 ? 0 : (index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length;
+		controls[next].focus();
+	}, true);
+
 	const ask = (title, message, options) =>
 		new Promise(resolve => {
+			const trigger = document.activeElement;
 			const { confirm, danger } = { confirm: "确定", danger: false, ...options };
 			const finish = answer => {
 				mask.remove();
+				trigger?.focus({ preventScroll: true });
 				resolve(answer);
 			};
 			const mask = h(
@@ -283,9 +295,10 @@ function mount(boot) {
 						if (event.target === mask) finish(false);
 					},
 				},
-				h("div", { class: "dialog", role: "alertdialog", "aria-label": title }, h("h3", {}, title), h("p", {}, message), div("actions", button({ text: "取消", onclick: () => finish(false) }), button({ text: confirm, primary: !danger, danger, onclick: () => finish(true) }))),
+				h("div", { class: "dialog", role: "alertdialog", "aria-modal": "true", "aria-label": title }, h("h3", {}, title), h("p", {}, message), div("actions", button({ text: "取消", onclick: () => finish(false) }), button({ text: confirm, primary: !danger, danger, onclick: () => finish(true) }))),
 			);
 			layer.append(mask);
+			mask.querySelector("button").focus();
 		});
 
 	// ---------- 概览页 ----------
@@ -435,7 +448,9 @@ function mount(boot) {
 			onkeydown: event => {
 				if (event.key !== "Enter" && event.key !== " ") return;
 				event.preventDefault();
+				const slot = event.currentTarget.closest?.(".slot");
 				toggle();
+				slot?.querySelector(".card-head")?.focus({ preventScroll: true });
 			},
 		}, kids, h("span", { class: "chev" }, icon("chevron", 18)));
 
@@ -450,6 +465,7 @@ function mount(boot) {
 	const configs = () => labelConfigs(providers(val).filter(configured), autoName);
 
 	function finishEditor(cancel) {
+		ui.template = null;
 		if (cancel) {
 			draft = ui.before;
 			editingId = editor().id;
@@ -469,12 +485,15 @@ function mount(boot) {
 		ui.group = group;
 		ui.adding = adding;
 		ui.before ??= { ...draft };
-		if (id === editingId) return renderOne("model");
-		editingId = id;
-		revision++;
-		modeInfo = ui.testResult = null;
-		renderPage();
-		loadModes();
+		if (id === editingId) renderOne("model");
+		else {
+			editingId = id;
+			revision++;
+			modeInfo = ui.testResult = null;
+			renderPage();
+			loadModes();
+		}
+		slots.get("model").querySelector(".editor-mask").querySelector("button").focus({ preventScroll: true });
 	}
 
 	const compareNames = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -524,11 +543,20 @@ function mount(boot) {
 	};
 
 	const picker = () => selectRow({
-		title: "供应商", current: editingId,
-		options: [...providers(val).map(option), { value: "__add__", label: "+ 添加供应商……" }],
+		title: "供应商", current: editingId, display: editor().label,
+		options: [...providers(val).map((item, i, items) => {
+			const entry = option(item);
+			if (ui.adding && items.some(p => p !== item && p.brand === item.brand)) {
+				entry.label += SEP + (item.id === editingId ? "新增" : modelTitle(item));
+			}
+			return entry;
+		}), { value: "__add__", label: "+ 添加供应商……" }],
 		intercept: value => {
 			if (value === "__add__") openTemplates();
-			else switchEditor(value);
+			else {
+				dropEmptyTemplate();
+				switchEditor(value);
+			}
 			return true;
 		},
 	});
@@ -546,10 +574,9 @@ function mount(boot) {
 		const key = keyName(item);
 		const url = item.arg + "URL";
 		const source = val(item.arg + "From");
-		const stored = source ? view.secrets[keyName(providers(saved).find(p => p.id === source))] : view.secrets[key];
-		const hint = stored ? "已填写" : keyOptional(item) ? "没有可以留空" : "必填";
-		const masked = addresses[item.id];
-		const currentOrigin = () => origin(val(url)) || masked;
+		const savedKey = source ? keyName(providers(saved).find(p => p.id === source)) : key;
+		const hint = view.secrets[savedKey] ? "已填写" : keyOptional(item) ? "没有可以留空" : "必填";
+		const currentOrigin = () => origin(val(url)) || addresses[item.id];
 		let bound = currentOrigin();
 		const secret = textRow({
 			title: "密钥", name: key, value: draft[key] || "",
@@ -561,15 +588,16 @@ function mount(boot) {
 		const input = secret.querySelector("input");
 		const warning = h("p", { class: "err row", role: "status" });
 		const update = value => {
+			const masked = addresses[item.id];
 			const next = origin(value) || masked;
 			if (bound && bound !== next && draft[key]) {
 				input.value = "";
 				edit(key, "");
 			}
-			if (stored && draft[key] !== "") input.setAttribute("placeholder", next === masked ? hint : "地址已变更，请重新填写");
+			if (view.secrets[savedKey] && draft[key] !== "") input.setAttribute("placeholder", next === masked ? "已填写" : "地址已变更，请重新填写");
 			warning.textContent = /^http:\/\//i.test((value || masked || "").trim()) ? "HTTP 明文传输可能泄露密钥和对话，建议使用 HTTPS。" : "";
 		};
-		const address = textRow({ title: "地址", name: url, placeholder: masked || placeholder, onedit: update });
+		const address = textRow({ title: "地址", name: url, placeholder: addresses[item.id] || placeholder, onedit: update });
 		// 新配置可能先填密钥，首次完整填写地址后再绑定来源。
 		address.querySelector("input").addEventListener("change", () => { bound = currentOrigin(); });
 		update(val(url));
@@ -766,7 +794,7 @@ function mount(boot) {
 	};
 
 	const testReply = (item, draw) => {
-		if (ui.testBusy) return wait(draw ? "正在生成测试图片，最多 55 秒。" : "正在等待模型回答，最多 50 秒。");
+		if (ui.testBusy) return wait(ui.testBusy !== item.id ? "其他模型正在测试。" : draw ? "正在生成测试图片，最多 55 秒。" : "正在等待模型回答，最多 50 秒。");
 		if (ui.testResult?.id !== item.id) return null;
 		return draw ? checkFeedback("draw", ui.testResult) : testResultRow(ui.testResult);
 	};
@@ -775,7 +803,7 @@ function mount(boot) {
 		const draw = imageOnly(item);
 		if (draw && item.oauth) return list([]);
 		const tools = !draw && val("ImageProvider") && featureOn("chat");
-		const test = button({ text: draw ? "测试绘图" : "测试连接", primary: true, busy: ui.testBusy, disabled: !!ui.checking || item.oauth && !item.account?.active, glyph: draw ? "image" : "play", onclick: () => runTest() });
+		const test = button({ text: draw ? "测试绘图" : "测试连接", primary: true, busy: ui.testBusy === item.id, disabled: !!ui.testBusy || !!ui.checking || item.oauth && !item.account?.active, glyph: draw ? "image" : "play", onclick: () => runTest() });
 		return list([
 			actionRow(test, tools && linkButton("测试工具组合", () => runTest(true)), !ui.testBusy && ui.testResult?.id !== editingId && tested.includes(editingId) && passedBadge(item)),
 			testReply(item, draw),
@@ -823,38 +851,35 @@ function mount(boot) {
 		const def = PROMPTS[name];
 		if (!featureOn(def.feature)) return card({ title: def.title, action: badge("接管已关闭") });
 		const builtin = def.builtin();
-		const mode = ui.promptMode[name] || (val(name) ? "custom" : "builtin");
+		const state = ui.promptMode[name] ??= { custom: !!val(name), text: val(name) || null };
+		const { custom } = state;
+		const text = state.text ?? builtin;
+		const summary = value => "自定义" + SEP + Array.from(value).length + " 字";
+		const hint = paragraph("hint", custom ? summary(text) : "使用内置");
 		const open = Boolean(ui.open[name]);
-		const toggleOpen = () => {
+		const head = disclosure("card-head click", open, () => {
 			ui.open[name] = !open;
 			renderOne("prompt:" + name);
-		};
-		const head = disclosure("card-head click", open, toggleOpen,
-			grow(h("h2", {}, def.title), paragraph("hint", mode === "custom" ? "自定义" + SEP + Array.from(val(name) || builtin).length + " 字" : "使用内置")),
-			badge(mode === "custom" ? "自定义" : "内置", mode === "custom" ? "accent" : ""),
-		);
-		const body = open
-			? [
-					list([
-						row(
-							segmented(
-								[
-									{ value: "builtin", label: "内置" },
-									{ value: "custom", label: "自定义" },
-								],
-								mode,
-								pick => {
-									ui.promptMode[name] = pick;
-									if (pick === "builtin") edit(name, "");
-									renderOne("prompt:" + name);
-								},
-							),
-						),
-						mode === "custom" ? areaRow({ value: val(name) || builtin, rows: 12, oninput: event => edit(name, event.target.value) }) : areaRow({ value: builtin, rows: 9, readonly: true }),
-					]),
-					foot((mode === "custom" ? "上面是内置提示词，可以直接在它的基础上改。\n全部删掉就等于用内置的。\n" : "这是内置提示词。想自己写，点上面的「自定义」。\n") + def.notes),
-				]
-			: [];
+		}, grow(h("h2", {}, def.title), hint), badge(custom ? "自定义" : "内置", custom ? "accent" : ""));
+		const body = open ? [
+			list([
+				row(segmented(choicesOf({ builtin: "内置", custom: "自定义" }), custom ? "custom" : "builtin", pick => {
+					state.custom = pick === "custom";
+					edit(name, state.custom && state.text || "");
+					renderOne("prompt:" + name);
+				})),
+				div("row block", h("textarea", {
+					"aria-label": def.title, value: custom ? text : builtin, rows: custom ? 12 : 9, readonly: !custom,
+					spellcheck: "false", autocapitalize: "off", autocorrect: "off",
+					oninput: custom && (event => {
+						state.text = event.target.value;
+						hint.textContent = summary(state.text);
+						edit(name, state.text);
+					}),
+				})),
+			]),
+			foot((custom ? "全部删掉就等于用内置的。\n" : "这是内置提示词。想自己写，点上面的「自定义」。\n") + def.notes),
+		] : [];
 		return h("section", { class: "card" + (open ? " open" : "") }, head, ...body);
 	};
 
@@ -1094,11 +1119,11 @@ function mount(boot) {
 		toolIssues = result.toolIssues || {};
 	}
 
-	function showSettings(result, remaining = {}) {
-		ui.before = null;
+	function showSettings(result, remaining = {}, editing = false) {
+		if (!editing) ui.before = ui.template = null;
 		view = result;
 		imageOnlyPattern = new RegExp(view.imageOnlyPattern, "i");
-		revision++;
+		if (!editing) revision++;
 		draft = remaining;
 		targets = !changes() && view.targets;
 		tested = changes() ? [] : result.testedProviders;
@@ -1106,19 +1131,21 @@ function mount(boot) {
 		modeRequest = null;
 		editingId = editor().id;
 		modeInfo = savedModes();
-		if (!changes()) ui.promptMode = {};
+		if (!editing && !changes()) ui.promptMode = {};
 		ui.checks = {};
 		ui.testResult = null;
 		ui.balanceBusy = false;
-		renderAll();
+		if (editing) renderChrome();
+		else renderAll();
 		syncBar();
-		if (!modeInfo) loadModes();
+		if (!modeInfo || ui.before) loadModes();
 		refreshBalance();
 	}
 
 	async function save() {
 		if (!view || saving) return;
 		const current = view;
+		const previousEditor = ui.before;
 		const submitted = { ...draft };
 		const start = revision;
 		saving = true;
@@ -1127,8 +1154,9 @@ function mount(boot) {
 		const result = await api("save", { set: submitted, ...(assigning && { panel: true }) });
 		saving = false;
 		if (current !== view) return;
+		const editing = !!(ui.before && ui.before !== previousEditor || ui.sheet || document.activeElement?.matches?.("input,textarea"));
 		if (!result.ok) {
-			if (result.providerId && start === revision) {
+			if (result.providerId && start === revision && !editing) {
 				ui.open.tasks = !!result.task;
 				go("models");
 				switchEditor(result.providerId);
@@ -1137,15 +1165,34 @@ function mount(boot) {
 			return toast(result.error, "bad");
 		}
 		// 保存过程中可能改回旧值（此时该字段已经从 draft 消失），需比较两边的键。
-		const remaining = {};
-		for (const name of new Set([...Object.keys(submitted), ...Object.keys(draft)])) {
-			if (draft[name] === submitted[name]) continue;
-			if (name.startsWith("Custom_") && !idsOf(val).includes(name.split("_")[1])) continue;
-			if (isSecret(name)) {
-				if (Object.hasOwn(draft, name)) remaining[name] = draft[name];
-			} else if (val(name) !== (result.values[name] ?? "")) remaining[name] = val(name);
+		const rebase = fields => {
+			const remaining = {};
+			const read = name => fields[name] ?? saved(name);
+			for (const name of new Set([...Object.keys(submitted), ...Object.keys(fields)])) {
+				if (fields[name] === submitted[name]) continue;
+				if (name.startsWith("Custom_") && !idsOf(read).includes(name.split("_")[1])) continue;
+				if (isSecret(name)) {
+					if (Object.hasOwn(fields, name)) remaining[name] = fields[name];
+				} else if (read(name) !== (result.values[name] ?? "")) remaining[name] = read(name);
+			}
+			return remaining;
+		};
+		// 已打开下一份配置时，取消也必须回到这次保存后的值。
+		if (ui.before) ui.before = rebase(ui.before);
+		const remaining = rebase(draft);
+		showSettings(result, remaining, editing);
+		if (editing && ui.before && !ui.group) {
+			// 只收起已经保存的凭据，等待期间重新输入的值及光标保留。
+			const item = editor();
+			for (const [name, title, hint] of [[keyName(item), "密钥", "已填写"], [item.arg + "URL", "地址", addresses[item.id]]]) {
+				if (!submitted[name] || Object.hasOwn(remaining, name)) continue;
+				const input = chrome.page.querySelector(`input[aria-label="${title}"]`);
+				if (input) {
+					input.value = "";
+					input.placeholder = hint;
+				}
+			}
 		}
-		showSettings(result, remaining);
 		toast(Object.keys(remaining).length ? "已保存，后续修改尚未保存" : "已保存");
 	}
 
@@ -1283,7 +1330,7 @@ function mount(boot) {
 		const item = editor();
 		const id = item.id;
 		const draw = imageOnly(item);
-		ui.testBusy = true;
+		ui.testBusy = id;
 		ui.testResult = null;
 		renderTests();
 		const start = revision;
@@ -1402,7 +1449,8 @@ function mount(boot) {
 
 	async function resetAll() {
 		if (saving) return toast("请等待当前保存完成。");
-		if (!(await ask("恢复为" + source.name, "清掉面板里保存的设置，" + source.reset + "？\n自定义供应商会保留。", { confirm: "恢复", danger: true }))) return;
+		const warning = changes() ? "\n未保存的修改将被放弃。" : "";
+		if (!(await ask("恢复为" + source.name, "清掉面板里保存的设置，" + source.reset + "？\n自定义供应商会保留。" + warning, { confirm: "恢复", danger: true }))) return;
 		const current = view;
 		const result = await api("reset");
 		if (current !== view) return;
@@ -1420,9 +1468,10 @@ function mount(boot) {
 
 	function openSheet(title, previewTrigger, action) {
 		const body = div("sheet-body");
+		const trigger = previewTrigger || document.activeElement;
 		const dismiss = () => {
 			closeSheet();
-			previewTrigger?.focus({ preventScroll: true });
+			trigger?.focus({ preventScroll: true });
 		};
 		const close = linkButton(previewTrigger ? "关闭" : "取消", dismiss);
 		const mask = h(
@@ -1433,8 +1482,7 @@ function mount(boot) {
 					if (event.target === mask) dismiss();
 				},
 				onkeydown: event => {
-					if (event.key === "Escape") dismiss();
-					if (previewTrigger && event.key === "Tab") event.preventDefault();
+					if (!event.isComposing && !event.defaultPrevented && event.key === "Escape") dismiss();
 				},
 			},
 			h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
@@ -1442,11 +1490,11 @@ function mount(boot) {
 		);
 		layer.querySelector(".sheet-mask")?.remove();
 		layer.append(mask);
-		if (previewTrigger) close.focus({ preventScroll: true });
+		close.focus({ preventScroll: true });
 		return body;
 	}
 
-	async function pickModel(force) {
+	async function pickModel(force, query = "", filterMode) {
 		if (waitCatalog()) return;
 		const start = revision;
 		const name = modelName(editor());
@@ -1473,9 +1521,9 @@ function mount(boot) {
 		const all = [...models, ...hidden].sort(byName);
 		const newest = new Set(latest ?? all);
 		const items = div("list boxed");
-		let mode = oauth && !latest ? "all" : "latest";
+		let mode = filterMode || (oauth && !latest ? "all" : "latest");
 		const legend = paragraph("hint", "虚线标出每个系列的最新型号");
-		const search = h("input", { type: "search", class: "search", placeholder: "搜索模型", "aria-label": "搜索模型", autocapitalize: "off", autocomplete: "off", spellcheck: "false", oninput: () => fill() });
+		const search = h("input", { type: "search", value: query, class: "search", placeholder: "搜索模型", "aria-label": "搜索模型", autocapitalize: "off", autocomplete: "off", spellcheck: "false", oninput: () => fill() });
 		const filter = segmented(choicesOf({ all: "全部", latest: "每系最新" }), mode, value => {
 			mode = value;
 			for (const tab of filter.children) tab.setAttribute("aria-pressed", String(tab.value === mode));
@@ -1488,7 +1536,7 @@ function mount(boot) {
 			renderOne("model");
 			loadModes();
 		};
-		const refresh = linkButton("刷新模型", () => pickModel(true));
+		const refresh = linkButton("刷新模型", () => pickModel(true, search.value, mode));
 		const maxSelected = 1 + view.limits.custom - idsOf(val).length;
 		let selected;
 		const done = linkButton("完成", () => {
@@ -1560,6 +1608,7 @@ function mount(boot) {
 		ui.sheet = { target: "templates" };
 		const body = openSheet("添加供应商");
 		const choose = id => {
+			dropEmptyTemplate();
 			if (configs().some(p => p.id === id)) addCustom(id === "relay" ? { id, format: "openai" } : { builtin: id });
 			else {
 				closeSheet();
@@ -1598,8 +1647,8 @@ function mount(boot) {
 		const ids = idsOf(val);
 		const builtin = item.custom || item.relay ? item.builtin : item.id;
 		const fields = item.oauth ? ["AuthType", "AccountId"] : ["URL", "Key", "Format", "Profile", "UserAgent", "TokensField", "Vision"];
-		const stored = idsOf(saved).includes(item.cid) || view.addresses[item.id] || view.secrets[keyName(item)];
-		const replaced = draft[keyName(item)] && (builtin || draft[item.arg + "URL"]);
+		const stored = idsOf(saved).includes(item.cid) || view.addresses[item.id] && !draft[item.arg + "URL"] || view.secrets[keyName(item)];
+		const replaced = draft[keyName(item)] === "" || draft[keyName(item)] && (builtin || draft[item.arg + "URL"]);
 		const source = !item.oauth && !replaced && (stored ? item.id : val(item.arg + "From"));
 		for (const model of models) {
 			const prefix = fieldName(newId(ids), "");
@@ -1616,8 +1665,20 @@ function mount(boot) {
 		return ids.at(-1);
 	}
 
+	// 仅撤销尚未编辑的模板，避免下拉切换时把占位配置一起保存。
+	function dropEmptyTemplate() {
+		if (!ui.template) return;
+		const { id, fields } = ui.template;
+		ui.template = null;
+		const prefix = fieldName(id, "");
+		if (view.customFields.some((field, i) => draft[prefix + field] !== fields[i])) return;
+		for (const field of view.customFields) delete draft[prefix + field];
+		edit("CustomIds", idsOf(val).filter(item => item !== id).join(","));
+	}
+
 	/** 先保留打开弹窗前的草稿，取消时一并撤销本次新增。 */
 	function addCustom(template) {
+		dropEmptyTemplate();
 		const ids = idsOf(val);
 		closeSheet();
 		if (ids.length >= view.limits.custom) return toast("最多添加 " + view.limits.custom + " 个自定义供应商。", "bad");
@@ -1629,6 +1690,7 @@ function mount(boot) {
 		else edit(fieldName(id, "Format"), template.format);
 		if (template.url) edit(fieldName(id, "URL"), template.url);
 		switchEditor("custom:" + id, true);
+		ui.template = { id, fields: view.customFields.map(field => draft[fieldName(id, field)]) };
 	}
 
 	async function removeModels(models, group) {

@@ -12,6 +12,14 @@ function check(name, raw) {
 	return errors.length ? { error: errors[0].error } : { value: values[name] };
 }
 
+test("三种提示词和面板均按 Unicode 码点计数", () => {
+	const text = "𠮷".repeat(8000);
+	for (const name of ["SystemPrompt", "ComposePrompt", "VisionPrompt"]) {
+		assert.deepEqual(check(name, text), { value: text });
+		assert.match(check(name, text + "字").error, /最多 8000/);
+	}
+});
+
 test("固定规则覆盖模块参数及面板独有的服务商和任务设置", () => {
 	const modes = ["OpenAIAuthType", "OpenAIAccountId", "OpenAIAccountSpeed", "OpenAIFormat", "RelayProfile"];
 	const providers = Object.values(PROVIDERS).flatMap(({ arg, image }) => [arg + "Effort", arg + "Speed", ...(image ? [arg + "ImageModel"] : [])]);
