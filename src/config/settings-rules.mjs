@@ -1,6 +1,7 @@
 import { validAccountId } from "../security/chatgpt.mjs";
 import { DUPLICABLE_PROVIDERS, IMAGE_PROVIDERS, TIMEOUT, normalizeRelayURL } from "./config.mjs";
-import { FORMATS, MAX_CUSTOM, TEMPLATES, TOKEN_FIELDS, VISION_MODES, isBalancePath, isBalanceURL, isCustomId, parseBalance, parseBody, parseCustomName, parseHeaders, parseIds, parseProviderId } from "./custom.mjs";
+import { FORMATS, MAX_CUSTOM, TOKEN_FIELDS, VISION_MODES, isBalancePath, isBalanceURL, isCustomId, parseBalance, parseBody, parseCustomName, parseHeaders, parseIds, parseProviderId } from "./custom.mjs";
+import { TEMPLATE_NAMES } from "./templates.mjs";
 import { FEATURES } from "../features/features.mjs";
 import { EFFORTS, PROFILES, SPEEDS } from "../models/modes.mjs";
 import { PROVIDERS, resolveProviderName } from "./providers.mjs";
@@ -180,7 +181,7 @@ const CUSTOM_RULES = {
 	Profile: RULES.RelayProfile,
 	Name: providerName,
 	Builtin: choice("内置服务商", DUPLICABLE_PROVIDERS),
-	Template: value => !value || TEMPLATES.some(item => item.id === value) ? ok(value) : fail("服务商模板无效。"),
+	Template: value => !value || Object.hasOwn(TEMPLATE_NAMES, value) ? ok(value) : fail("服务商模板无效。"),
 	Effort: effort,
 	Speed: speed,
 	ImageModel: RULES.ImageModel,

@@ -116,16 +116,16 @@ test("QX 账号填入绘图专用模型时提示更换，不提供对话或绘�
 	assert.equal(mock.mock.callCount(), 0);
 });
 
-test("QX GPT 副本按订阅顺序显示模型名称，传递 slug 和 Fast，测试后允许对话但不允许分配绘图", async t => {
+test("QX GPT 副本按显示名称 ASCII 升序排列，传递 slug 和 Fast，测试后允许对话但不允许分配绘图", async t => {
 	qx.reset();
 	saveAccounts(account);
 	unrefTimers(t);
 	const mock = t.mock.method($task, "fetch", async ({ url }) => {
 		if (url.endsWith("/models")) return {
 			statusCode: 200, headers: {}, body: JSON.stringify({ models: [
-				{ slug: "gpt-z", display_name: "First", visibility: "list", service_tiers: [{ id: "priority" }] },
+				{ slug: "gpt-a", display_name: "second", visibility: "list" },
 				{ slug: "gpt-image-2.6-flare", display_name: "Image", visibility: "list" },
-				{ slug: "gpt-a", display_name: "Second", visibility: "list" },
+				{ slug: "gpt-z", display_name: "First", visibility: "list", service_tiers: [{ id: "priority" }] },
 			] }),
 		};
 		const response = { status: "completed", service_tier: "priority", output: [{ type: "message", content: [{ type: "output_text", text: "pong" }] }] };
@@ -138,7 +138,7 @@ test("QX GPT 副本按订阅顺序显示模型名称，传递 slug 和 Fast，�
 	panel.choose(panel.select(CARD, "账号"), account.id);
 	panel.button("选择").click();
 	await panel.settle();
-	assert.deepEqual(panel.sheetItems(), ["First", "Second"]);
+	assert.deepEqual(panel.sheetItems(), ["First", "second"]);
 	panel.type(panel.sheet().querySelector("input"), "first");
 	assert.deepEqual(panel.sheetItems(), ["First"]);
 	panel.button("First").click();
@@ -172,6 +172,45 @@ test("QX GPT 副本按订阅顺序显示模型名称，传递 slug 和 Fast，�
 	assert.equal(readSettings()[`Custom_${provider.slice(7)}_AccountSpeed`], "fast");
 	assert.equal(readSettings().OpenAIKey, "original-key");
 	assert.equal(readSettings()[`Custom_${provider.slice(7)}_AccountId`], account.id);
+});
+
+test("QX 多选 ChatGPT 模型只查询目录，保存后各配置共用账号并保留各自的 slug", async t => {
+	qx.reset();
+	saveAccounts(account);
+	unrefTimers(t);
+	const fetch = t.mock.method($task, "fetch", async () => ({
+		statusCode: 200, headers: {}, body: JSON.stringify({ models: [
+			{ slug: "gpt-z", display_name: "First", visibility: "list" },
+			{ slug: "gpt-a", display_name: "Second", visibility: "list" },
+		] }),
+	}));
+	const original = { OpenAIKey: "original-key" };
+	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set: original }) });
+	addGPT(panel);
+	panel.choose(panel.select(CARD, "账号"), account.id);
+	panel.button("选择").click();
+	await panel.settle();
+	panel.button("多选").click();
+	panel.button("First").click();
+	panel.button("Second").click();
+	panel.button("完成").click();
+	await panel.settle();
+	assert.equal(panel.sheet(), null);
+	assert.equal(panel.section(CARD).querySelector(".editor-mask"), null);
+	assert.deepEqual(readSettings(), original);
+	panel.button("保存").click();
+	await panel.settle();
+	const saved = readSettings();
+	const ids = saved.CustomIds.split(",");
+	assert.equal(new Set(ids).size, 2);
+	assert.deepEqual(ids.map(id => saved[`Custom_${id}_Model`]).sort(), ["gpt-a", "gpt-z"]);
+	for (const id of ids) {
+		assert.equal(saved[`Custom_${id}_Builtin`], "openai");
+		assert.equal(saved[`Custom_${id}_AuthType`], "chatgpt");
+		assert.equal(saved[`Custom_${id}_AccountId`], account.id);
+	}
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.match(fetch.mock.calls[0].arguments[0].url, /\/models$/);
 });
 
 test("QX 刷新后仅供应商保留测试状态，概览与任务分配清空且不覆盖供应商结果", async t => {
@@ -296,7 +335,7 @@ test("QX 从账号对话添加绘图配置，只用独立密钥识别专用型�
 	panel.type(panel.input(CARD, "密钥"), "image-key");
 	panel.cardButton(CARD, "识别绘图模型").click();
 	await panel.settle();
-	assert.deepEqual(panel.sheetItems(), ["gpt-image-2", "gpt-image-1"]);
+	assert.deepEqual(panel.sheetItems(), ["gpt-image-1", "gpt-image-2"]);
 	panel.button("使用推荐").click();
 	await panel.settle();
 	assert.equal(panel.input(CARD, "模型").value, "gpt-image-2");
@@ -429,8 +468,8 @@ test("QX 的 Luna 请求 Fast 收到 Standard 时，响应速度保留 Fast，�
 	await panel.settle();
 	assert.equal(fetch.mock.callCount(), 1);
 	assert.equal(panel.value(CARD, "思考强度"), "None · 实测通过");
-	assert.equal(panel.value(CARD, "响应速度"), "Fast");
-	assert.deepEqual(panel.select(CARD, "响应速度").children.map(option => option.textContent), ["默认", "Fast"]);
+	assert.equal(panel.value(CARD, "响应速度"), "Fast · 实测通过");
+	assert.deepEqual(panel.select(CARD, "响应速度").children.map(option => option.textContent), ["默认", "Fast · 实测通过"]);
 	assert.match(panel.section(CARD).textContent, /测试通过/);
 	const details = panel.section(CARD).querySelector(".result").querySelector("details");
 	assert.deepEqual(details.textContent.split("\n").slice(-2), [

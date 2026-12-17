@@ -685,7 +685,7 @@ test("Quantumult X：ChatGPT 判断绘图意图，只有绘图请求才使用中
 	assert.deepEqual(JSON.parse(calls[3].body), { model: "gpt-image-2", prompt: "a penguin" });
 });
 
-test("Quantumult X：订阅 Fast 降档仍需验证思考强度，通过后可分配且 Siri 继续请求 Fast", async () => {
+test("Quantumult X：订阅 Fast 降档且思考回执缺失或不同时，试测通过即可分配，Siri 保留所选档位", async () => {
 	const qx = createQuantumultX();
 	const post = await openQxPanel(qx);
 	login(qx);
@@ -698,22 +698,20 @@ test("Quantumult X：订阅 Fast 降档仍需验证思考强度，通过后可�
 		return { statusCode: 200, headers: {}, body: "data: " + JSON.stringify({ type: "response.completed", response }) + "\n\n" };
 	};
 	const set = { OpenAIAuthType: "chatgpt", OpenAIAccountId: chatAccount.id, OpenAIModel: "gpt-6-luna", OpenAIEffort: "none", OpenAIAccountSpeed: "fast" };
-	const assign = () => post("save", { set: { Provider: "openai" } });
+	const assign = () => post("save", { set: { Provider: "openai" }, panel: true });
 	const check = () => post("test", { editingProvider: "openai" });
 	assert.equal((await post("save", { set })).ok, true);
 	assert.match((await assign()).error, /待验证/);
 	assert.equal(requests.length, 0);
-	for (effort of [undefined, "low"]) {
+	for (effort of [undefined, "none", "low"]) {
 		const result = await check();
 		assert.equal(result.ok, true);
-		assert.match(result.pending, /思考强度.*待验证/);
-		assert.doesNotMatch(result.pending, /速度/);
-		assert.deepEqual((await post("state")).testedProviders, []);
-		assert.match((await assign()).error, /待验证/);
+		assert.equal(result.pending, undefined);
+		const saved = await assign();
+		assert.deepEqual(saved.testedProviders, ["openai"]);
+		assert.equal(saved.modes.chat.verification.reportedEffort, effort);
+		assert.equal(saved.modes.chat.verification.reportedSpeed, "standard");
 	}
-	effort = "none";
-	assert.equal((await check()).pending, undefined);
-	assert.deepEqual((await assign()).testedProviders, ["openai"]);
 	const askSiri = async () => joinDeltas(parseFrames((await run(qx, "SiriLLM.request.js", { body: ask })).body)).json.content;
 	assert.equal(await askSiri(), "验证通过");
 	await post("clear-model-cache");

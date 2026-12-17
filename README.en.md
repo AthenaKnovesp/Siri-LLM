@@ -85,10 +85,11 @@ ChatGPT can recognize drawing requests. Generating an image requires [a separate
 
 ### Models and drafts
 
-- Save multiple profiles for one provider, each with its own model, credentials, reasoning effort, and speed. Canceling a tested draft preserves the saved profile’s test status. Renaming preserves it too. Changing the account, key, endpoint, model, or request parameters requires rechecking. Edits made during a save remain in your draft.
+- When adding a provider, tap **选择 → 多选** (Select → Select multiple) next to the model field. Each selected model gets a separate profile with the endpoint and key you entered. Set tiers, test, and assign tasks separately for each profile. Adding another relay preserves the existing one.
+- Canceling a tested draft preserves the saved profile’s test status. Renaming preserves it too. Changing the account, key, endpoint, model, or request parameters requires rechecking. Edits made during a save remain in your draft.
 - New assignments require compatible profiles that passed the relevant test. Writing and vision can follow chat. Turning off chat also pauses image generation and keeps the assignments. To disable only drawing, select **不画图**.
-- Search by display name or request ID. **每系最新** marks the newest model in each family and specification with a dashed line. Older models stay selectable. Catalogs are isolated by account, endpoint, protocol, and credentials. A failed refresh preserves the previous catalog and timestamp. Regular Siri requests skip catalog lookups over the network.
-- [Reasoning effort and speed](docs/USAGE.md#思考与速度) depend on the current catalog, applicable official API documentation, and test responses. Pending combinations can be tested and need verification before new assignments or regular use. If a Fast request explicitly returns Standard, the speed check passes. The selection stays Fast and details show the actual tier. **Fast and Ultrafast may cost more.**
+- Models appear in ASCII order by display name. Search by name or request ID. **每系最新** marks the newest model in each family and specification with a dashed line. Older models stay selectable. Catalogs are isolated by account, endpoint, protocol, and credentials. A failed refresh preserves the previous catalog and timestamp. Regular Siri requests skip catalog lookups over the network.
+- A successful test verifies the [reasoning effort and speed](docs/USAGE.md#思考与速度) sent in that request, even if the provider reports a lower tier, another value, or no tier at all. Expand the test details to see what the provider reported. **Fast and Ultrafast may cost more.**
 
 ## First-request troubleshooting and privacy
 

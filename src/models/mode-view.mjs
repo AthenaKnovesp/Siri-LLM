@@ -1,5 +1,6 @@
 import { cachedCatalog, readVerifications } from "./model-cache.mjs";
-import { EFFORTS, SPEEDS, applyModes, describeMode, modeRestriction } from "./modes.mjs";
+import { EFFORTS, SPEEDS, downgraded } from "./levels.mjs";
+import { applyModes, describeMode, modeRestriction } from "./modes.mjs";
 import { officialModes } from "./official.mjs";
 
 export function cacheSummary(catalog) {
@@ -35,9 +36,8 @@ function levelStatus(cfg, { caps, official }, last, field, value, wireSpeed) {
 	const denied = effort ? caps.unsupportedEffort : caps.unsupportedSpeed;
 	if (denied?.includes(value) || caps[field] && !caps[field].includes(value) ||
 		official[field] && !official[field].includes(value) || last?.accepted === false) return "unsupported";
-	if (last?.accepted && (effort ? last.reportedEffort : last.reportedSpeed) === value) return "tested";
-	// 上游接受 Fast 但按 Standard 执行时允许继续请求 Fast，保留真实回执。
-	if (!effort && value === "fast" && last?.accepted && last.reportedSpeed === "standard") return "downgraded";
+	// 按实际发送的组合验证。上游回执只用于展示实际档位。
+	if (last?.accepted) return downgraded(field, value, effort ? last.reportedEffort : last.reportedSpeed) ? "downgraded" : "tested";
 	if (caps[field]) {
 		if (!effort && cfg.thirdParty && cfg.format !== "anthropic" &&
 			((value === "fast" && !!caps.priority !== (wireSpeed === "priority")) ||
@@ -64,7 +64,7 @@ export function assessMode(cfg, mode, context, tools) {
 		if (status === "unsupported") return { conflict: "当前模型不支持" + label + "，请调整配置。" };
 		if (status === "unknown") pending.push(label);
 	}
-	return pending.length ? { pending: pending.join("、") + " 待验证，请手动测试" + (mode.tools ? "工具组合" : "连接") + "并确认上游回执。" } : {};
+	return pending.length ? { pending: pending.join("、") + " 待验证，请手动测试" + (mode.tools ? "工具组合" : "连接") + "。" } : {};
 }
 
 export function checkModes(cfg, tools, context = modeContext(cfg)) {

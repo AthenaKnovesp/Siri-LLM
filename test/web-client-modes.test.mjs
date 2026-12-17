@@ -311,6 +311,35 @@ test("连接测试和能力检测的验证结果能同步给正在查看的供�
 	assert.equal(requests.length, 2);
 });
 
+test("中转测试实际发送 None 和 Fast，未回报档位也能通过、分配并保存", async t => {
+	const panel = await openPanel({ args: { ...args, RelayModel: "gemini-3.5-flash-lite" } });
+	const requests = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"},"finish_reason":"stop"}]}'));
+	choose(panel, "思考强度", "none");
+	choose(panel, "响应速度", "fast");
+	await panel.settle();
+	assert.equal(panel.value(card, "思考强度"), "None · 待验证");
+	assert.equal(panel.value(card, "响应速度"), "Fast · 待验证");
+	assert.doesNotMatch(panel.section(card).querySelector(".editor-mask").textContent, /请手动测试|试测可能产生费用/);
+	panel.cardButton(card, "测试连接").click();
+	await panel.settle();
+	const sent = JSON.parse(requests[0].body);
+	assert.deepEqual([sent.reasoning_effort, sent.service_tier], ["none", "fast"]);
+	assert.equal(panel.value(card, "思考强度"), "None · 实测通过");
+	assert.equal(panel.value(card, "响应速度"), "Fast · 实测通过");
+	const result = panel.section(card).querySelector(".result");
+	assert.match(result.querySelector(".meta").textContent, /测试通过/);
+	assert.deepEqual(result.querySelector("details").textContent.split("\n").slice(-2), [
+		"思考：发送 None · 实际 未确认", "速度：发送 Fast · 实际 未确认",
+	]);
+	panel.expand("任务分配");
+	panel.choose(panel.select("任务分配", "写作"), "relay");
+	panel.button("保存").click();
+	await panel.settle();
+	assert.deepEqual(readSettings(), { RelayEffort: "none", RelaySpeed: "fast", ComposeProvider: "relay" });
+	assert.equal(panel.value(card, "响应速度"), "Fast · 实测通过");
+	assert.equal(requests.length, 1);
+});
+
 test("连接测试和最近请求只在档位不同或回执缺失时补充实际值，未知和零值区分显示", async t => {
 	const mode = { format: "responses", speed: "fast", selectedSpeed: "fast", effort: "low", reportedSpeed: "standard", reasoningTokens: 0 };
 	const panel = await openPanel({ args, seed: () => {
@@ -342,11 +371,11 @@ test("连接测试和最近请求只在档位不同或回执缺失时补充实�
 	assert.match(text, /思考 Token 未知/);
 	assert.deepEqual(text.split("\n").slice(-2), ["思考：发送 High · 实际 未确认", "速度：发送 Fast"]);
 	assert.match(option(panel, "响应速度", "fast").textContent, /实测通过/);
-	assert.equal(option(panel, "思考强度", "high").textContent, "High · 待验证");
+	assert.equal(option(panel, "思考强度", "high").textContent, "High · 实测通过");
 	assert.equal(requests.length, 1);
 });
 
-test("工具组合试测需要有效工具调用和匹配回执，试测本身不画图", async t => {
+test("工具组合试测需要有效工具调用，思考降档也通过，试测本身不画图", async t => {
 	const panel = await openPanel({ args: { ...args, RelayEffort: "high", ImageProvider: "relay", ImageModel: "draw" } });
 	const calls = stubHttp(t, "post", (_, done, n) => {
 		const tool_calls = [{ function: { name: "generate_image", arguments: '{"prompt":"企鹅"}' } }];
@@ -363,8 +392,9 @@ test("工具组合试测需要有效工具调用和匹配回执，试测本身�
 	assert.deepEqual(first.toolProviders, []);
 	assert.deepEqual((await trial("测试工具组合")).toolProviders, []);
 	assert.match(panel.section(card).textContent, /未收到带绘图描述/);
-	assert.deepEqual((await trial("测试工具组合")).toolProviders, []);
-	assert.match(panel.section(card).textContent, /档位未确认/);
+	assert.deepEqual((await trial("测试工具组合")).toolProviders, ["relay"]);
+	assert.match(panel.section(card).textContent, /思考：发送 High · 实际 Low · 上游降档/);
+	assert.match(panel.value(card, "思考强度"), /实测通过/);
 	assert.deepEqual((await trial("测试工具组合")).toolProviders, ["relay"]);
 	assert.match(panel.value(card, "思考强度"), /实测通过/);
 	assert.deepEqual(calls.map(request => !!JSON.parse(request.body).tools), [false, true, true, true]);

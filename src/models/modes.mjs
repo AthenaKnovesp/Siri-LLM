@@ -1,9 +1,8 @@
 import { DASHSCOPE_ROOT, splitServiceURL } from "../config/urls.mjs";
 import { PROVIDERS } from "../config/providers.mjs";
+import { EFFORTS, SPEEDS } from "./levels.mjs";
 
-// 协议能表达的候选值。服务商是否支持由元数据、工具约束和实测结果决定。
-export const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-export const SPEEDS = ["standard", "fast", "ultrafast"];
+export { EFFORTS, SPEEDS };
 export const PROFILES = ["openai", "deepseek", "grok", "gemini"];
 export const TASKS = { chat: "Chat", compose: "Compose", vision: "Vision" };
 

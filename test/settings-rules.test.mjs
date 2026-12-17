@@ -33,7 +33,7 @@ test("固定规则覆盖模块参数及面板独有的服务商和任务设置",
 
 test("自定义服务商模板只接受已定义的模板编号或空字符串", () => {
 	const name = "Custom_abc_Template";
-	for (const value of ["", ...TEMPLATES.map(item => item.id)]) assert.deepEqual(check(name, value), { value });
+	for (const value of ["", "relay", ...TEMPLATES.map(item => item.id)]) assert.deepEqual(check(name, value), { value });
 	for (const value of ["OpenRouter", " openrouter ", "unknown", "__proto__", "custom:abc", 1, ["groq"], null]) assert.ok(check(name, value).error);
 });
 

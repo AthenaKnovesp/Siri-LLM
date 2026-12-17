@@ -2,6 +2,7 @@ import { DASHSCOPE_ROOT } from "./urls.mjs";
 
 // 请求和账号脚本仅需要缺省名称。地址示例、说明和分组只在面板里使用。
 export const TEMPLATE_NAMES = {
+	relay: "中转",
 	"blank-openai": "OpenAI 兼容",
 	"blank-claude": "Claude 格式",
 	"openai-responses": "OpenAI Responses",

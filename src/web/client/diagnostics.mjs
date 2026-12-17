@@ -1,3 +1,5 @@
+import { downgraded } from "../../models/levels.mjs";
+
 const SEP = " · ";
 export const modeLabel = value => value === "xhigh" ? "XHigh" : value ? value[0].toUpperCase() + value.slice(1) : "默认";
 const apiLabel = format => ({ openai: "Chat Completions", responses: "Responses", anthropic: "Claude Messages", azure: "Azure OpenAI" })[format];
@@ -21,14 +23,12 @@ const reasons = {
 const tokens = data => ["输入", "输出", "思考", "缓存命中"].map((title, i) =>
 	title + " Token " + (data?.[["inputTokens", "outputTokens", "reasoningTokens", "cachedTokens"][i]] ?? "未知")).join(SEP);
 
-function compare(label, sent, actual) {
+function compare(field, sent, actual) {
+	const label = field === "effort" ? "思考" : "速度";
 	const request = label + "：发送 " + (sent ? modeLabel(sent) : "未指定");
 	if (sent === actual) return request;
 	const parts = [request, "实际 " + (actual ? modeLabel(actual) : "未确认")];
-	if (sent && actual) {
-		const tiers = ["standard", "fast", "ultrafast"];
-		parts.push(label === "速度" && tiers.indexOf(actual) < tiers.indexOf(sent) ? "上游降档" : "档位不一致");
-	}
+	if (sent && actual) parts.push(downgraded(field, sent, actual) ? "上游降档" : "档位不一致");
 	return parts.join(SEP);
 }
 
@@ -56,7 +56,7 @@ export function modeDiagnostics(m, image = false) {
 	if (mode && m.calls) {
 		lines.push([image && "绘图前的对话模型", m.chatModel, apiLabel(mode.format),
 			mode.tools && "已声明工具", mode.accepted === true ? "请求已接受" : mode.accepted === false ? "参数被拒绝" : "", tokens(mode)].filter(Boolean).join(SEP));
-		lines.push(compare("思考", mode.effort, mode.reportedEffort), compare("速度", mode.speed, mode.reportedSpeed));
+		lines.push(compare("effort", mode.effort, mode.reportedEffort), compare("speed", mode.speed, mode.reportedSpeed));
 	}
 	return lines.filter(Boolean).join("\n");
 }

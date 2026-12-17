@@ -96,6 +96,8 @@ button.row{border:0;background:none;text-align:left}
 .caps.legend{display:flex;flex-wrap:wrap;gap:6px 12px;margin:0 0 12px;font-size:12px;font-weight:500}
 .legend .cap{padding:0;background:none}
 .row.pick{gap:8px;padding-inline:12px;background:var(--surface)}
+.row.pick[aria-pressed]::before{content:"";display:grid;place-items:center;flex:none;width:20px;height:20px;border:1px solid var(--faint);border-radius:50%}
+.row.pick[aria-pressed=true]::before{content:"✓";color:var(--surface);background:var(--link);border-color:var(--link);font-size:14px;font-weight:700}
 .row.pick.latest{position:relative}
 .row.pick.latest::after{content:"";position:absolute;inset:4px;border:1px dashed var(--link);border-radius:14px;pointer-events:none}
 .model-filter{display:flex;align-items:center;gap:8px}
@@ -308,7 +310,8 @@ details[open]>summary .ic{transform:rotate(90deg)}
 .editor-mask .sheet-body{padding:0 0 env(safe-area-inset-bottom)}
 .editor-mask .sheet-body>*+*{border-top:1px solid var(--line)}
 .editor-mask .sheet-head{border-bottom:1px solid var(--line);padding:15px 14px 5px 18px}
-.editor-buttons{display:flex;gap:12px}
+.editor-buttons{display:flex;align-items:center;gap:12px}
+.editor-buttons .link:disabled{color:var(--muted)}
 .editor-mask .sheet-head .link{min-height:44px;min-width:44px}
 .editor-mask .sheet-head .link:first-child{color:var(--muted)}
 .editor-mask .row{min-height:46px;padding-block:5px;gap:8px}

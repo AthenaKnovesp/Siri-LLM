@@ -22,7 +22,7 @@ function packed(text) {
 }
 
 // 面板 API 无需解压页面资源。保留原有字符串插值和 client.toString() 接口。
-const script = transformSync(client.toString(), { minify: true, charset: "ascii", target: "es2022" }).code.trim();
+const script = transformSync(pool(client.toString(), true), { minify: true, charset: "ascii", target: "es2022" }).code.trim();
 if (/<\/script|<!--/i.test(script)) throw new Error("面板脚本包含不安全的 HTML 结束标记");
 const assets = { client: script, icons: ICONS, style: STYLE };
 const page = {
@@ -38,16 +38,18 @@ const page = {
 
 // ASCII 产物中的每个汉字占 6 字节。只抽取已经过 esbuild 消除死代码的长文案，
 // 用语法树区分字符串、对象属性、正则和模板，保留插值及原来的运行顺序。
-function pool(source) {
-	const texts = new Map(), edits = [];
+function pool(source, browser = false) {
+	const counts = new Map(), edits = [];
 	function visit(node, parent) {
 		if (!node?.type || node.type === "TaggedTemplateExpression") return;
 		const template = node.type === "TemplateElement";
 		const text = template ? node.value.cooked : node.type === "Literal" && parent.key !== node && !parent.directive ? node.value : null;
-		if (typeof text === "string" && /[^\x00-\x7f]/.test(text) && JSON.stringify(text).length >= (template ? 7 : 5)) {
-			if (!texts.has(text)) texts.set(text, texts.size);
-			const lookup = `panelText[${texts.get(text)}]`;
-			edits.push({ start: node.start, end: node.end, value: template ? "${" + lookup + "}" : " " + lookup });
+		if (typeof text === "string") {
+			const nonAscii = /[^\x00-\x7f]/.test(text);
+			if (browser ? !template && (nonAscii || text.length >= 6) : nonAscii && JSON.stringify(text).length >= (template ? 7 : 5)) {
+				counts.set(text, (counts.get(text) || 0) + 1);
+				edits.push({ start: node.start, end: node.end, text, template });
+			}
 		}
 		for (const child of Object.values(node)) {
 			if (Array.isArray(child)) for (const item of child) visit(item, node);
@@ -55,12 +57,22 @@ function pool(source) {
 		}
 	}
 	visit(parse(source, { ecmaVersion: "latest", sourceType: "module" }));
-	let code = `const panelText = JSON.parse(${packed(JSON.stringify([...texts.keys()]))});\n`, offset = 0;
-	for (const { start, end, value } of edits.sort((a, b) => a.start - b.start)) {
-		code += source.slice(offset, start) + value;
+	// 网页脚本直接复用重复字符串，交给 esbuild 缩短变量名。代理端仍压缩整张文案表。
+	const texts = new Map();
+	let code = "", offset = 0;
+	for (const { start, end, text, template } of edits.sort((a, b) => a.start - b.start)) {
+		if (browser && counts.get(text) < 2) continue;
+		if (!texts.has(text)) texts.set(text, texts.size);
+		const lookup = browser ? `panelLabel${texts.get(text)}` : `panelText[${texts.get(text)}]`;
+		code += source.slice(offset, start) + (template ? "${" + lookup + "}" : " " + lookup + " ");
 		offset = end;
 	}
-	return code + source.slice(offset);
+	code += source.slice(offset);
+	if (browser) {
+		const labels = [...texts].map(([text, i]) => `panelLabel${i}=${JSON.stringify(text)}`);
+		return `function client(boot){"use strict";const ${labels.join(",")};(${code})(boot)}`;
+	}
+	return `const panelText = JSON.parse(${packed(JSON.stringify([...texts.keys()]))});\n${code}`;
 }
 
 export const panelAssets = {

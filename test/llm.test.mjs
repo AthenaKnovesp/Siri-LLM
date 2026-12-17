@@ -45,7 +45,8 @@ test("百炼连接测试接收 SSE，忽略推理内容，保留思考档位并�
 	});
 	const result = await testModel(cfg);
 	assert.equal(result.reply, "pong");
-	assert.match(result.pending, /待验证/);
+	assert.equal(result.pending, undefined);
+	assert.equal(result.metrics.mode.reportedEffort, undefined);
 	assert.equal(seen.length, 1);
 	const body = JSON.parse(seen[0].body);
 	assert.deepEqual([body.stream, body.reasoning_effort, body.enable_thinking], [true, "high", undefined]);

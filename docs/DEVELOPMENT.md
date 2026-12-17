@@ -143,6 +143,7 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 
 - `Provider`、`ComposeProvider`、`VisionProvider`、`ImageProvider` 保存任务分配。编辑对象仅在前端记录，获取模型和测试时临时传入相应的配置。保存时发生档位冲突，接口返回 `providerId` 和可选的 `task`，用于定位错误。
 - 内置服务使用品牌参数前缀。新增配置使用 `Custom_<编号>_` 前缀，`Builtin` 指向官方预设，留空表示自定义服务。每份配置保存自己的 `Name`、`Model`、`Key`、`Effort`、`Speed` 和适用的 `ImageModel`。任务只引用配置，写作和识图留空时跟随对话。旧版全局档位、任务档位和任务模型覆盖不再参与解析。`original` 使用请求体、服务商预设或上游默认值。
+- 添加服务商时多选模型，面板按模型生成独立草稿，沿用本次填写的地址和密钥。每份配置单独测试和分配，创建草稿不会自动调用模型。重复添加中转会使用新的自定义配置。品牌副本与自定义配置合计最多 20 份。
 - GPT API Key 默认使用 Responses，可选 Chat Completions。仅 QX 的 GPT 配置可使用 ChatGPT 账号，固定 Responses，速度独立读取 `AccountSpeed`，默认不指定，Fast 请求 `service_tier: "priority"`。其他官方服务用 API Key，自建接口可免密。
 - `state` 和 `model-capabilities` 返回 `targets` 中的实际目标，另给出连接通过的 `testedProviders`、支持图片的 `visionProviders`、能带工具的 `toolProviders` 和冲突原因 `toolIssues`。文字配置先核对本机 `connectionId`，再检查目标组合的档位。改名不改变连接指纹，清除统计保留测试记录。纯绘图配置单独核对绘图指纹。
 - `models` 返回 `models`、`hidden`、`cache` 及可选 `warning`。`model-capabilities` 接受草稿 `values`、任务 `target`（`chat`、`compose`、`vision`）及可选的 `editingProvider`。两者共享目录，`force: true` 手动刷新。能力接口的 `cacheOnly: true` 只读本机，不能同时强制刷新。`state.modes` 给出已保存配置的三项预览。
@@ -159,13 +160,13 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 | 选项状态 | 依据 |
 | --- | --- |
 | `unsupported` | 协议或工具限制、目录或文档明确排除，或同一组合曾被拒绝。禁止试测和正式请求。 |
-| `tested` | 同一账号、接口、模型、规格、工具状态、思考和速度组合收到完整有效响应，且上游明确回报对应档位。 |
-| `downgraded` | 仅当同一组合请求 Fast 且上游在完整有效响应中明确回报 Standard 时，速度校验通过，保留真实回执，后续继续请求 Fast。 |
+| `tested` | 同一账号、接口、模型、规格、工具状态、思考和速度组合收到完整有效响应。回执缺失或与请求不符也可通过。 |
+| `downgraded` | 测试通过，上游回报的思考强度或速度低于请求值。面板同样显示「实测通过」，详情标出降档，后续仍发送所选值。 |
 | `declared` | 当前目录明确列出对应档位。布尔能力标志不能推导具体档位。 |
 | `documented` | 内置官方 API 的地址、协议和完整型号均匹配 `official.mjs`。订阅、中转、自定义接口和 Azure 部署不复用这些规则。 |
 | `unknown` | 缺少可用依据，允许保存和手动试测。 |
 
-`conflict` 表示当前组合被明确禁止。`pending` 表示尚有待验证项，保留已有值，阻止对应正式请求、新分配和新启用的工具组合。仅主动连接测试和工具组合测试允许携带未知档位。试测成功与档位确认分别判断。除 Fast 降至 Standard 外，回执不匹配或缺失时仍保留待验证状态。耗时和思考 Token 数不能确认档位。
+`conflict` 表示当前组合被明确禁止。`pending` 表示尚有待验证项，保留已有值，阻止对应正式请求、新分配和新启用的工具组合。仅主动连接测试和工具组合测试允许携带未知档位。验证只适用于实际发送的组合，回执仅用于展示实际档位。耗时和思考 Token 数不能确认档位。
 
 官方表、实际发送字段、完成事件、工具限制和各家兼容路径详见[接口兼容性说明](API-COMPATIBILITY.md)。目录没有声明的型号仍可手动选择。正式请求不为查证能力而获取远程目录。
 

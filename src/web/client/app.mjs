@@ -458,7 +458,8 @@ function mount(boot) {
 		if (cancel || changes()) loadModes();
 	}
 
-	function switchEditor(id) {
+	function switchEditor(id, adding = false) {
+		ui.adding = adding;
 		ui.before ??= { ...draft };
 		if (id === editingId) return renderOne("model");
 		editingId = id;
@@ -726,11 +727,11 @@ function mount(boot) {
 		"已缓存 " + cache.count + " 个模型",
 		new Date(cache.t).toLocaleString("zh-CN", { hour12: false }),
 	].filter(Boolean).join(SEP) : "尚未缓存";
-	const MODE_STATUS = { unknown: "待验证", documented: "官方文档", declared: "上游声明", tested: "实测通过", unsupported: "不支持" };
+	const MODE_STATUS = { unknown: "待验证", documented: "官方文档", declared: "上游声明", tested: "实测通过", downgraded: "实测通过", unsupported: "不支持" };
 	const modeCard = () => {
 		const p = editor();
 		if (imageOnly(p)) return p.oauth ? foot("请选择对话模型。绘图需另配 API Key 或中转。")
-			: row(grow(paragraph("hint", "仅限绘图。测试会生成图片，可能收费。")), detectImage(p));
+			: row(grow(), detectImage(p));
 		const rows = [];
 		for (const [field, title, suffix] of [["effort", "思考强度", "Effort"], ["speed", "响应速度", speedField(p)]]) {
 			const preset = modeInfo?.defaults?.[field];
@@ -741,7 +742,6 @@ function mount(boot) {
 			}
 			rows.push(selectRow({ title, name: p.arg + suffix, options, fallback: selectedMode(p, suffix) }));
 		}
-		if (modeInfo?.pending) rows.push(foot(modeInfo.pending + " 试测可能产生费用。"));
 		const problem = [modeInfo?.conflict, modeInfo?.warning].filter(Boolean).join("\n");
 		if (problem) rows.unshift(row(grow(paragraph("err", problem))));
 		return list(rows);
@@ -1384,7 +1384,7 @@ function mount(boot) {
 		layer.querySelector(".sheet-mask")?.remove();
 	}
 
-	function openSheet(title, previewTrigger) {
+	function openSheet(title, previewTrigger, action) {
 		const body = div("sheet-body");
 		const dismiss = () => {
 			closeSheet();
@@ -1403,7 +1403,8 @@ function mount(boot) {
 					if (previewTrigger && event.key === "Tab") event.preventDefault();
 				},
 			},
-			h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title }, div("sheet-head", h("strong", {}, title), close), body),
+			h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
+				div("sheet-head", h("strong", {}, title), action ? div("editor-buttons", close, action) : close), body),
 		);
 		layer.querySelector(".sheet-mask")?.remove();
 		layer.append(mask);
@@ -1417,7 +1418,8 @@ function mount(boot) {
 		const dedicated = image && imageOnly(image);
 		const task = image && !dedicated;
 		const name = task ? image.arg + "ImageModel" : modelName(image || editor());
-		const body = openSheet(image ? "选择绘图模型" : "选择模型");
+		const actions = !image && ui.adding && div("editor-buttons");
+		const body = openSheet(image ? "选择绘图模型" : "选择模型", null, actions);
 		ui.sheet = body;
 		body.append(wait("正在向服务商获取模型列表……"));
 		const query = image ? { values: { ...draft, ImageProvider: image.id } } : { values: draft, editingProvider: editor().id };
@@ -1436,8 +1438,10 @@ function mount(boot) {
 		const columns = Object.keys(keys).filter(key => used.has(key));
 		const oauth = !image && editor().oauth;
 		const candidates = dedicated ? imageModels.filter(id => imageOnlyPattern.test(id)) : imageModels;
-		const all = image || oauth ? models : [...models, ...hidden].sort();
 		const display = id => labels && Object.hasOwn(labels, id) ? labels[id] : id;
+		const byName = (a, b) => compareNames(display(a), display(b)) || compareNames(a, b);
+		const all = [...models, ...hidden].sort(byName);
+		const drawings = candidates?.slice().sort(byName);
 		const newest = new Set(latest ?? all);
 		const items = div("list boxed");
 		let mode = image ? "image" : oauth && !latest ? "all" : "latest";
@@ -1455,10 +1459,44 @@ function mount(boot) {
 			renderOne(task ? "tasks" : "model");
 			loadModes();
 		};
+		const refresh = linkButton("刷新模型", () => pickModel(image, true));
+		const maxSelected = 1 + view.limits.custom - idsOf(val).length;
+		let selected;
+		const done = linkButton("完成", () => {
+			const [first, ...others] = selected;
+			if (!others.length) return choose(first);
+			appendModels(editor(), others);
+			edit(name, first);
+			closeSheet();
+			finishEditor(false);
+			toast("已添加 " + selected.size + " 份配置");
+		});
+		const count = h("span", { class: "hint", role: "status" });
+		const updateCount = () => {
+			done.disabled = !selected.size;
+			count.textContent = "已选 " + selected.size + "/" + maxSelected;
+		};
+		if (actions) actions.append(linkButton("多选", () => {
+			selected = new Set();
+			actions.replaceChildren(count, done);
+			updateCount();
+			refresh.remove();
+			fill();
+		}));
+		const pick = (id, button) => {
+			if (!selected) return choose(id);
+			if (selected.has(id)) selected.delete(id);
+			else {
+				if (selected.size >= maxSelected) return toast("最多可选 " + maxSelected + " 个模型。", "bad");
+				selected.add(id);
+			}
+			button.setAttribute("aria-pressed", String(selected.has(id)));
+			updateCount();
+		};
 		const index = new Map([...all, ...(candidates ?? [])].map(id => [id, (id + "\n" + display(id)).toLowerCase()]));
 		function fill() {
 			const query = search.value.trim().toLowerCase();
-			const ids = mode === "image" ? candidates : all;
+			const ids = mode === "image" ? drawings : all;
 			const shown = query ? ids.filter(id => index.get(id).includes(query)) : ids;
 			legend.hidden = mode !== "latest" || !shown.length;
 			items.replaceChildren();
@@ -1469,7 +1507,8 @@ function mount(boot) {
 			const limit = start + 200;
 			const rows = shown.slice(start, limit).map(id => {
 				const highlight = mode === "latest" && newest.has(id);
-				return h("button", { class: highlight ? "row pick latest" : "row pick", "aria-description": highlight && "每系最新", onclick: () => choose(id) },
+				return h("button", { class: highlight ? "row pick latest" : "row pick", "aria-description": highlight && "每系最新",
+					"aria-pressed": selected && String(selected.has(id)), onclick: event => pick(id, event.currentTarget) },
 					h("span", { class: "grow", title: id }, display(id)), !image && Object.hasOwn(features, id) && h("span", { class: "caps" },
 						columns.filter(key => features[id].includes(key)).map(key => mark(key))));
 			});
@@ -1482,7 +1521,7 @@ function mount(boot) {
 			}
 			items.append(...rows);
 		}
-		const tools = row(grow(paragraph("hint", cacheSummary(result.cache)), legend, result.warning && paragraph("err", result.warning)), linkButton("刷新模型", () => pickModel(image, true)));
+		const tools = row(grow(paragraph("hint", cacheSummary(result.cache)), legend, result.warning && paragraph("err", result.warning)), refresh);
 		body.replaceChildren(div("model-filter", search, !dedicated && (!oauth || latest) && filter), tools);
 		if (candidates?.length) body.append(row(grow(paragraph("big", candidates[0]), paragraph("hint", image.label + SEP + "未测试出图")), linkButton("使用推荐", () => choose(candidates[0]))));
 		if (columns.length) body.append(div("caps legend", columns.map(key => mark(key, true))));
@@ -1494,10 +1533,10 @@ function mount(boot) {
 		ui.sheet = { target: "templates" };
 		const body = openSheet("添加服务商");
 		const choose = id => {
-			if (id !== "relay" && configs().some(p => p.id === id)) addCustom({ builtin: id });
+			if (configs().some(p => p.id === id)) addCustom(id === "relay" ? { id, format: "openai" } : { builtin: id });
 			else {
 				closeSheet();
-				switchEditor(id);
+				switchEditor(id, true);
 			}
 		};
 		body.append(div("brands", [...view.providers].sort(byLabel).map(({ id, label }) =>
@@ -1512,20 +1551,44 @@ function mount(boot) {
 			body.append(paragraph("group-title", group), div("list boxed", rows));
 		}
 	}
+	function newId(ids) {
+		let id = "";
+		while (!id || ids.includes(id) || idsOf(saved).includes(id)) id = (Math.random().toString(36).slice(2) + "000000").slice(0, 6);
+		ids.push(id);
+		return id;
+	}
+
+	// 仅复制本次新增配置的连接信息。每份配置独立选择档位、验证和分配。
+	function appendModels(item, models) {
+		const ids = idsOf(val);
+		const builtin = item.custom || item.relay ? item.builtin : item.id;
+		const fields = item.oauth ? ["AuthType", "AccountId"] : ["URL", "Key", "Format", "Profile"];
+		for (const model of models) {
+			const prefix = fieldName(newId(ids), "");
+			if (builtin) draft[prefix + "Builtin"] = builtin;
+			else draft[prefix + "Template"] = item.relay ? "relay" : val(item.arg + "Template");
+			for (const field of fields) {
+				const value = val(item.arg + field);
+				if (value) draft[prefix + field] = value;
+			}
+			draft[prefix + "Model"] = model;
+		}
+		edit("CustomIds", ids.join(","));
+	}
+
 	/** 先保留打开弹窗前的草稿，取消时一并撤销本次新增。 */
 	function addCustom(template) {
 		const ids = idsOf(val);
 		closeSheet();
 		if (ids.length >= view.limits.custom) return toast("最多添加 " + view.limits.custom + " 个自定义服务商。", "bad");
-		let id = "";
-		while (!id || ids.includes(id) || idsOf(saved).includes(id)) id = (Math.random().toString(36).slice(2) + "000000").slice(0, 6);
+		const id = newId(ids);
 		ui.before ??= { ...draft };
-		edit("CustomIds", [...ids, id].join(","));
+		edit("CustomIds", ids.join(","));
 		if (template.id) edit(fieldName(id, "Template"), template.id);
 		if (template.builtin) edit(fieldName(id, "Builtin"), template.builtin);
 		else edit(fieldName(id, "Format"), template.format);
 		if (template.url) edit(fieldName(id, "URL"), template.url);
-		switchEditor("custom:" + id);
+		switchEditor("custom:" + id, true);
 	}
 
 	async function deleteProvider(p) {

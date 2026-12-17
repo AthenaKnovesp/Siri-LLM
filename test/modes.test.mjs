@@ -70,7 +70,7 @@ test("Responses、Claude、DeepSeek 和 Azure 均按协议生成字段，保留�
 	assert.deepEqual([azure.reasoning_effort, azure.service_tier], ["low", "fast"]);
 });
 
-test("未声明的 Fast 可在明确降至 Standard 后使用，刷新撤档后再次拦截", async t => {
+test("未声明的 Fast 在测试通过后可用，缺少回执或降档都保留选择，刷新撤档后再次拦截", async t => {
 	surge.reset();
 	setInput({ argument: JSON.stringify(relay) });
 	const values = { RelayEffort: "high", RelaySpeed: "fast" };
@@ -90,11 +90,15 @@ test("未声明的 Fast 可在明确降至 Standard 后使用，刷新撤档后�
 	const cfg = resolveConfig({ ...relay, ...values });
 	const view = await api("save", { set: values });
 	assert.match(view.modes.chat.pending, /待验证/);
-	const result = await api("test", { values });
-	assert.ok(result.ok && result.pending);
 	assert.deepEqual((await api("state")).testedProviders, []);
 	await assert.rejects(callModel(cfg, []), /待验证/);
 	await assert.rejects(api("save", { set: { ComposeProvider: "relay" } }), /待验证/);
+	assert.equal(posts.length, 0);
+	const result = await api("test", { values });
+	assert.ok(result.ok && !result.pending);
+	assert.equal(result.metrics.mode.reportedSpeed, undefined);
+	assert.deepEqual((await api("state")).testedProviders, ["relay"]);
+	assert.equal(option((await caps()).speed, "fast"), "tested");
 	assert.equal(posts.length, 1);
 	assert.equal((await api("test", { values })).pending, undefined);
 	const saved = await api("save", { set: { ComposeProvider: "relay" } });
@@ -171,7 +175,7 @@ test("Azure 用部署名隔离验证，即使两个部署的 JSON 传同名模�
 	assert.equal((await api("model-capabilities", { values })).model, "alias");
 });
 
-test("实测结果区分组合、工具、回执与账号。拒绝后不可保存，未回报不能冒充已验证", async t => {
+test("实测结果区分组合、工具与账号。未回报的档位可以通过，拒绝后不可保存", async t => {
 	surge.reset();
 	setInput({ argument: JSON.stringify(relay) });
 	const values = { ...relay, RelaySpeed: "fast", RelayEffort: "high" };
@@ -185,7 +189,8 @@ test("实测结果区分组合、工具、回执与账号。拒绝后不可保�
 	assert.equal(result.metrics.mode.reportedSpeed, "fast");
 	const observed = await check();
 	assert.equal(option(observed.speed, "fast"), "tested");
-	assert.equal(option(observed.effort, "high"), "unknown");
+	assert.equal(option(observed.effort, "high"), "tested");
+	assert.equal(observed.verification.reportedEffort, undefined);
 	assert.equal(observed.verification.accepted, true);
 	assert.equal((await check({ RelayKey: "different" })).verification, undefined);
 	assert.equal((await check({ ImageProvider: "relay", ImageModel: "draw" })).verification, undefined);
@@ -353,7 +358,8 @@ test("同一档位修改参数后试测未回报或拒绝，取消时保留已�
 	for (const change of [{ Custom_abc_Body: '{"temperature":0.3}' }, { MaxTokens: "910" }]) {
 		const values = { ...base, ...change };
 		const trial = await api("test", { values });
-		assert.ok(!trial.ok || trial.pending);
+		assert.equal(trial.ok, !change.MaxTokens);
+		assert.equal(trial.pending, undefined);
 		const view = await api("state", {});
 		assert.deepEqual(view.testedProviders, [custom.Provider]);
 		assert.equal(view.modes.chat.verification.reportedSpeed, "fast");

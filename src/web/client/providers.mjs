@@ -15,7 +15,8 @@ export function providerList(view, read) {
 		const preset = view.providers.find(item => item.id === builtin);
 		const format = read(arg + "Format") || (builtin === "openai" ? "responses" : preset?.format || "openai");
 		const image = preset ? preset.image : ["openai", "responses"].includes(format) ? { model: "" } : null;
-		const brand = preset?.label || view.templates.find(t => t.id === read(arg + "Template"))?.name || formatInfo(view, format).label;
+		const template = read(arg + "Template");
+		const brand = preset?.label || (template === "relay" ? "中转" : view.templates.find(t => t.id === template)?.name) || formatInfo(view, format).label;
 		return { id: "custom:" + id, cid: id, custom: true, builtin, brand, label: read(arg + "Name").trim() || brand, arg, model: preset?.model || "", format, image };
 	};
 	return [

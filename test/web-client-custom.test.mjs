@@ -365,6 +365,90 @@ test("供应商列表按显示名称 ASCII 升序，改名后重新排序，原�
 	assert.deepEqual(readSettings(), { GrokName: "Alpha" });
 });
 
+test("再次添加中转使用独立配置，同一地址的两个模型互不覆盖", async t => {
+	const args = { Provider: "relay", RelayURL: "https://relay.test/v1", RelayKey: "first-key", RelayModel: "first" };
+	const panel = await openPanel({ args });
+	const requests = stubProvider(t);
+	panel.cardButton(CARD, "添加服务商").click();
+	panel.button("中转").click();
+	assert.equal(panel.value(CARD, "供应商"), "中转");
+	assert.equal(panel.input(CARD, "地址").value, "");
+	assert.equal(panel.input(CARD, "密钥").attrs.placeholder, "没有可以留空");
+	assert.equal(panel.input(CARD, "模型").value, "");
+	panel.type(panel.input(CARD, "地址"), args.RelayURL);
+	panel.type(panel.input(CARD, "密钥"), "second-key");
+	panel.type(panel.input(CARD, "模型"), "second");
+	await verifyConnection(panel);
+	const second = finish(panel);
+	assert.match(second, /^custom:/);
+	assign(panel, "写作", second);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.deepEqual(configNames(panel), ["中转 · first", "中转 · second"]);
+	assert.equal(panel.value(TASKS, "对话"), "中转 · first");
+	assert.equal(panel.value(TASKS, "写作"), "中转 · second");
+	openConfig(panel, "relay");
+	await verifyConnection(panel);
+	assert.deepEqual(requests.map(r => [JSON.parse(r.body).model, r.headers.Authorization]), [
+		["second", "Bearer second-key"], ["first", "Bearer first-key"],
+	]);
+});
+
+test("新增中转多选模型，搜索和取消不丢草稿，每份配置单独验证和分配", async t => {
+	const panel = await openPanel({ args: GROK });
+	const requests = stubProvider(t);
+	const url = "https://relay.test/v1";
+	stubHttp(t, "get", (_, done) => done(null, { status: 200 }, '["alpha","beta","gamma"]'));
+	panel.cardButton(CARD, "添加服务商").click();
+	panel.button("中转").click();
+	panel.type(panel.input(CARD, "地址"), url);
+	panel.type(panel.input(CARD, "密钥"), "batch-key");
+	const start = async () => {
+		panel.cardButton(CARD, "选择").click();
+		await panel.settle();
+		panel.button("多选").click();
+		panel.button("alpha").click();
+	};
+	await start();
+	panel.button("取消").click();
+	assert.equal(panel.input(CARD, "模型").value, "");
+	await start();
+	const search = panel.sheet().querySelector("input");
+	panel.type(search, "bet");
+	panel.button("beta").click();
+	panel.type(search, "");
+	assert.equal(panel.button("alpha").getAttribute("aria-pressed"), "true");
+	panel.button("gamma").click();
+	panel.button("gamma").click();
+	panel.button("完成").click();
+	await panel.settle();
+	assert.deepEqual(configNames(panel), [GROK_NAME, "中转 · alpha", "中转 · beta"]);
+	assert.deepEqual(readSettings(), {});
+	assert.equal(requests.length, 0);
+	const second = providerRows(panel).at(-1).getAttribute("data-id");
+	openConfig(panel, "relay");
+	panel.choose(panel.select(CARD, "思考强度"), "none");
+	await verifyConnection(panel);
+	finish(panel);
+	assert.deepEqual(taskOptions(panel, "写作"), ["跟随对话", "中转 · alpha · None"]);
+	openConfig(panel, second);
+	panel.choose(panel.select(CARD, "响应速度"), "fast");
+	await verifyConnection(panel);
+	finish(panel);
+	assign(panel, "对话", "relay");
+	assign(panel, "写作", second);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.deepEqual([readSettings().Provider, readSettings().ComposeProvider], ["relay", second]);
+	assert.deepEqual(requests.map(r => {
+		const { model, reasoning_effort, service_tier } = JSON.parse(r.body);
+		return [r.url, r.headers.Authorization, model, reasoning_effort, service_tier];
+	}), [
+		[url + "/chat/completions", "Bearer batch-key", "alpha", "none", undefined],
+		[url + "/chat/completions", "Bearer batch-key", "beta", undefined, "fast"],
+	]);
+});
+
 test("同一家官方服务可保存多份配置，对话和写作按名称分配，测试时各用自己的模型、密钥和档位", async t => {
 	const panel = await openPanel({ args: GROK });
 	const requests = stubProvider(t);
@@ -821,9 +905,7 @@ test("中转绘图按目录推荐或手选，取消不改变配置，测试和�
 	panel.expand(TASKS);
 	panel.cardButton(TASKS, "识别").click();
 	await panel.settle();
-	assert.equal(panel.sheetItems()[0], "gpt-image-2.5");
-	assert.ok(panel.sheetItems().includes("paint-alias"));
-	assert.ok(!panel.sheetItems().includes("vision"));
+	assert.deepEqual(panel.sheetItems(), ["gpt-image-2", "gpt-image-2.5", "paint-alias"]);
 	panel.button("取消").click();
 	assert.equal(panel.value(TASKS, "绘图"), "不画图");
 	panel.cardButton(TASKS, "识别").click();
@@ -1059,7 +1141,8 @@ test("GPT 副本：目录只有 ID 时提供能力图标，纯绘图测试只授
 	await panel.settle();
 	assert.equal(panel.hasRow(CARD, "思考强度"), false);
 	assert.equal(panel.hasRow(CARD, "响应速度"), false);
-	assert.match(panel.section(CARD).textContent, /可能收费/);
+	assert.doesNotMatch(panel.section(CARD).textContent, /仅限绘图|可能收费/);
+	assert.ok(panel.cardButton(CARD, "识别绘图模型"));
 	assert.equal(requests.length, 0);
 	assert.deepEqual(taskOptions(panel, "绘图"), ["不画图"]);
 	panel.cardButton(CARD, "测试绘图").click();
@@ -1179,6 +1262,26 @@ test("维护：恢复为模块参数时自定义服务商保留，服务商退�
 	);
 	assert.equal(panel.section("维护").querySelector(".hint").textContent, "当前使用模块参数 · 自定义 1 个");
 	assert.equal(panel.hasButton("恢复为模块参数"), false);
+});
+
+test("多选按剩余配置数限制，取消不会写入部分模型", async t => {
+	const ids = Array.from({ length: 18 }, (_, i) => "old" + i);
+	const panel = await openPanel({ args: GROK, seed: () => saveSettings({ set: { CustomIds: ids.join(",") } }) });
+	stubHttp(t, "get", (_, done) => done(null, { status: 200 }, '["model-2","model-10","Model-3"]'));
+	await addFrom(panel, "OpenRouter");
+	panel.type(panel.input(CARD, "密钥"), "test-key");
+	panel.cardButton(CARD, "选择").click();
+	await panel.settle();
+	assert.deepEqual(panel.sheetItems(), ["Model-3", "model-10", "model-2"]);
+	panel.button("多选").click();
+	assert.equal(panel.button("完成").disabled, true);
+	for (const model of panel.sheetItems()) panel.button(model).click();
+	assert.match(panel.toast().textContent, /最多可选 2 个模型/);
+	assert.equal(panel.button("model-2").getAttribute("aria-pressed"), "false");
+	panel.button("取消").click();
+	panel.button("取消").click();
+	assert.equal(panel.barShown(), false);
+	assert.equal(readSettings().CustomIds, ids.join(","));
 });
 
 test("最多 20 个自定义服务商：再添加会提示，不会多出一份", async () => {
