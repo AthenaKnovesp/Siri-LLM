@@ -570,6 +570,52 @@ test("未添加时显示空列表，弹窗可取消、完成和继续编辑，�
 	assert.deepEqual(levels(), ["思考 Low", "速度 默认"]);
 });
 
+test("键盘弹出和收起时编辑器跟随可见区域，清空名称后仍可调档、测试、取消和完成", async t => {
+	const viewport = Object.assign(new EventTarget(), { pageTop: 90, height: 800 });
+	const browser = Object.assign(new EventTarget(), { visualViewport: viewport, scrollTo() {} });
+	const panel = await openPanel({
+		args: { ...RELAY, RelayName: "日常", RelayKey: "test-key" },
+		runner: env => runClient(client, { ...env, window: browser }),
+	});
+	const calls = mockConnections(t);
+	const card = "模型供应商";
+	panel.openModel();
+	const mask = panel.section(card).querySelector(".editor-mask");
+	const check = () => {
+		assert.equal(mask.style.position, "absolute");
+		assert.equal(mask.style.top, viewport.pageTop + "px");
+		assert.equal(mask.style.height, viewport.height + "px");
+	};
+	check();
+	const input = panel.input(card, "配置名称");
+	input.focus();
+	viewport.height = 420;
+	viewport.dispatchEvent(new Event("resize"));
+	check();
+	viewport.pageTop = 231;
+	viewport.dispatchEvent(new Event("scroll"));
+	check();
+	panel.type(input, "");
+	input.dispatch("blur");
+	viewport.height = 800;
+	viewport.dispatchEvent(new Event("resize"));
+	viewport.pageTop = 90;
+	browser.dispatchEvent(new Event("scroll"));
+	check();
+	panel.choose(panel.select(card, "思考强度"), "none");
+	await panel.settle();
+	await testConnection(panel);
+	assert.equal(JSON.parse(calls[0].body).reasoning_effort, "none");
+	panel.cardButton(card, "取消").click();
+	assert.equal(panel.sheet().querySelector(".l1").textContent, "日常");
+	assert.equal(panel.sheet().style.top, "90px");
+	panel.sheet().querySelector(".provider").click();
+	panel.type(panel.input(card, "配置名称"), "");
+	panel.cardButton(card, "完成").click();
+	assert.equal(panel.section(card).querySelector(".editor-mask"), null);
+	assert.equal(panel.value("任务分配", "对话"), "m1");
+});
+
 test("点模型只编辑型号、档位和名称，手填换型后仍用原中转地址和密钥，取消返回二级列表", async t => {
 	const panel = await openPanel({ args: { ...RELAY, RelayKey: "original-key" } });
 	const title = "模型供应商";

@@ -414,6 +414,44 @@ test("再次添加中转使用独立配置，同一地址的两个模型互不�
 	]);
 });
 
+test("清空已保存的配置名称不收起测试详情，取消恢复原名，完成后保存自动名称", async t => {
+	const original = {
+		Provider: "custom:abc", CustomIds: "abc", Custom_abc_Template: "relay",
+		Custom_abc_Name: "日常", Custom_abc_URL: "https://relay.test/v1", Custom_abc_Key: "test-key", Custom_abc_Model: "demo",
+	};
+	const panel = await openPanel({ seed: () => saveSettings({ set: original }) });
+	const calls = stubProvider(t);
+	panel.openModel();
+	for (const action of ["取消", "完成"]) {
+		const name = panel.input(CARD, "配置名称");
+		assert.equal(name.value, "日常");
+		assert.equal(name.attrs.placeholder, "demo");
+		await verifyConnection(panel);
+		const result = panel.section(CARD).querySelector(".result");
+		const button = panel.cardButton(CARD, action);
+		name.focus();
+		panel.type(name, "");
+		assert.ok(panel.section(CARD).querySelector(".result") === result, "名称变动应保持测试结果和弹窗高度");
+		assert.ok(panel.cardButton(CARD, action) === button);
+		button.click();
+		await panel.settle();
+		assert.equal(panel.section(CARD).querySelector(".editor-mask"), null);
+		if (action === "取消") {
+			assert.equal(panel.barShown(), false);
+			const row = panel.sheet().querySelector(".provider");
+			assert.equal(row.querySelector(".l1").textContent, "日常");
+			row.click();
+		}
+	}
+	assert.equal(panel.value(TASKS, "对话"), "demo");
+	assert.deepEqual(readSettings(), original);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.deepEqual(readSettings(), { ...original, Custom_abc_Name: "" });
+	assert.deepEqual(configNames(panel), ["demo"]);
+	assert.equal(calls.length, 2);
+});
+
 test("二级添加模型沿用已保存的中转连接，取消不留草稿，多选不覆盖原模型和任务", async t => {
 	const original = { Provider: "relay", RelayURL: "https://relay.test/v1", RelayKey: "stored-relay-key", RelayModel: "first" };
 	const panel = await openPanel({ seed: () => saveSettings({ set: original }) });

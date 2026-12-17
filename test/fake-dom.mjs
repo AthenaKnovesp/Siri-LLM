@@ -29,6 +29,7 @@ export class FakeElement {
 		this.selected = false;
 		this.rawValue = "";
 		this.focused = false;
+		this.style = {};
 	}
 
 	append(...kids) {
@@ -167,26 +168,26 @@ export function createDocument() {
  * 在隔离的沙盒里运行网页端程序（和浏览器一样，它只能看到 document、fetch、定时器；
  * 引用了模块里的任何变量都会当场报错，这样就验证了「函数自给自足」）。
  * @param {Function|string} client 程序的函数，或它的源码文字
- * @param {{token:string,app?:string,document:object,fetch:Function}} env 页面环境；app 是运行在哪个代理工具里（不给就是 Surge）
+ * @param {{token:string,app?:string,document:object,fetch:Function,window?:object}} env 页面环境；app 是运行在哪个代理工具里（不给就是 Surge）
  */
-export function runClient(client, { token, app, document, fetch }) {
+export function runClient(client, { token, app, document, fetch, window }) {
 	const source = typeof client === "function" ? client.toString() : client;
-	runPage(`(${source})(${JSON.stringify({ token, app })});`, { document, fetch });
+	runPage(`(${source})(${JSON.stringify({ token, app })});`, { document, fetch, window });
 }
 
 /**
  * 在同样的沙盒里运行一段完整的页面脚本（比如从最终页面里取出来的 <script> 内容，它自己已经带着启动调用）。
  * @param {string} script 脚本全文
- * @param {{document:object,fetch:Function}} env 页面环境
+ * @param {{document:object,fetch:Function,window?:object}} env 页面环境
  */
-export function runPage(script, { document, fetch }) {
+export function runPage(script, { document, fetch, window }) {
 	// 提示条的定时器不能拖住测试进程，所以用 unref 的
 	const later = (callback, ms) => {
 		const timer = setTimeout(callback, ms);
 		timer.unref();
 		return timer;
 	};
-	const sandbox = { document, fetch, URL, setTimeout: later, clearTimeout };
+	const sandbox = { document, fetch, window, URL, setTimeout: later, clearTimeout };
 	vm.createContext(sandbox);
 	vm.runInContext(script, sandbox);
 }
