@@ -573,7 +573,6 @@ function mount(boot) {
 			warning.textContent = /^http:\/\//i.test((value || masked || "").trim()) ? "HTTP 明文传输可能泄露密钥和对话，建议使用 HTTPS。" : "";
 		};
 		const address = textRow({ title: "地址", name: url, placeholder: masked || placeholder, onedit: update });
-		if (item.relay || item.custom && !view.templates.find(t => t.id === val(item.arg + "Template"))?.url) address.querySelector("input").type = "password";
 		// 新配置可能先填密钥，首次完整填写地址后再绑定来源。
 		address.querySelector("input").addEventListener("change", () => { bound = currentOrigin(); });
 		update(val(url));
@@ -642,26 +641,6 @@ function mount(boot) {
 		];
 	}
 
-	// iOS 收起键盘后固定定位的弹层可能与点击区域错位。按可见区域的文档坐标定位，保留输入焦点。
-	const viewport = globalThis.window?.visualViewport;
-	function fitSheet(mask) {
-		if (viewport && mask) {
-			mask.style.position = "absolute";
-			mask.style.top = viewport.pageTop + "px";
-			mask.style.height = viewport.height + "px";
-		}
-		return mask;
-	}
-	if (viewport) {
-		const sync = () => {
-			fitSheet(app.querySelector(".editor-mask"));
-			fitSheet(layer.querySelector(".bottom"));
-		};
-		viewport.addEventListener("resize", sync);
-		viewport.addEventListener("scroll", sync);
-		window.addEventListener("scroll", sync);
-	}
-
 	const editorDialog = () => {
 		const item = editor();
 		const custom = item.custom && !item.builtin;
@@ -677,10 +656,10 @@ function mount(boot) {
 		main.push(item.oauth && !item.account?.active ? staticRow("模型", ui.group ? "请先登录账号" : "请先登录并选择账号") :
 			textRow({ title: custom ? info.modelTitle : "模型", name: modelName(item), placeholder: !item.oauth && item.model || "必填", after: item.format !== "azure" && linkButton("选择", () => pickModel()) }));
 		const title = ui.group ? ui.adding ? "添加模型" : "模型设置" : "配置供应商";
-		return fitSheet(div("mask bottom editor-mask", h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
+		return div("mask bottom editor-mask", h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
 			div("sheet-head", h("strong", {}, title),
 				div("editor-buttons", linkButton("取消", () => finishEditor(true)), linkButton("完成", () => finishEditor(false)))),
-			div("sheet-body", list(main), slot("modes"), slot("name"), slot("test")))));
+			div("sheet-body", list(main), slot("modes"), slot("name"), slot("test"))));
 	};
 
 	const imageLabel = p => {
@@ -1446,7 +1425,6 @@ function mount(boot) {
 				div("sheet-head", h("strong", {}, title), action ? div("editor-buttons", close, action) : close), body),
 		);
 		layer.querySelector(".sheet-mask")?.remove();
-		if (!previewTrigger) fitSheet(mask);
 		layer.append(mask);
 		if (previewTrigger) close.focus({ preventScroll: true });
 		return body;

@@ -570,7 +570,7 @@ test("未添加时显示空列表，弹窗可取消、完成和继续编辑，�
 	assert.deepEqual(levels(), ["思考 Low", "速度 默认"]);
 });
 
-test("键盘弹出和收起时编辑器跟随可见区域，清空名称后仍可调档、测试、取消和完成", async t => {
+test("键盘收起后不沿用过期的视口高度或坐标，清空名称仍可调档、测试、取消和完成", async t => {
 	const viewport = Object.assign(new EventTarget(), { pageTop: 90, height: 800 });
 	const browser = Object.assign(new EventTarget(), { visualViewport: viewport, scrollTo() {} });
 	const panel = await openPanel({
@@ -581,34 +581,30 @@ test("键盘弹出和收起时编辑器跟随可见区域，清空名称后仍�
 	const card = "模型供应商";
 	panel.openModel();
 	const mask = panel.section(card).querySelector(".editor-mask");
-	const check = () => {
-		assert.equal(mask.style.position, "absolute");
-		assert.equal(mask.style.top, viewport.pageTop + "px");
-		assert.equal(mask.style.height, viewport.height + "px");
+	const check = sheet => {
+		assert.equal(sheet.style.top, undefined);
+		assert.equal(sheet.style.height, undefined);
 	};
-	check();
+	check(mask);
 	const input = panel.input(card, "配置名称");
 	input.focus();
 	viewport.height = 420;
 	viewport.dispatchEvent(new Event("resize"));
-	check();
 	viewport.pageTop = 231;
 	viewport.dispatchEvent(new Event("scroll"));
-	check();
+	check(mask);
 	panel.type(input, "");
 	input.dispatch("blur");
-	viewport.height = 800;
-	viewport.dispatchEvent(new Event("resize"));
-	viewport.pageTop = 90;
+	// 模拟键盘收起后，visualViewport 仍返回键盘弹出时的值。
 	browser.dispatchEvent(new Event("scroll"));
-	check();
+	check(mask);
 	panel.choose(panel.select(card, "思考强度"), "none");
 	await panel.settle();
 	await testConnection(panel);
 	assert.equal(JSON.parse(calls[0].body).reasoning_effort, "none");
 	panel.cardButton(card, "取消").click();
 	assert.equal(panel.sheet().querySelector(".l1").textContent, "日常");
-	assert.equal(panel.sheet().style.top, "90px");
+	check(panel.sheet());
 	panel.sheet().querySelector(".provider").click();
 	panel.type(panel.input(card, "配置名称"), "");
 	panel.cardButton(card, "完成").click();

@@ -42,6 +42,13 @@ function providerRows(panel, id) {
 const configNames = panel => providerRows(panel).map(element => element.querySelector(".l1").textContent);
 const deleteButton = (panel, id) => providerRows(panel, id).parent.querySelector(".delete-provider");
 
+function checkRelayInputs(panel) {
+	const address = panel.input(CARD, "地址");
+	const key = panel.input(CARD, "密钥");
+	assert.match(address.type ?? address.attrs.type, /^(text|url)$/);
+	assert.equal(key.type ?? key.attrs.type, "password");
+}
+
 function openConfig(panel, id) {
 	const row = providerRows(panel, id);
 	assert.ok(row.click, "配置列表中缺少 " + id);
@@ -392,6 +399,7 @@ test("再次添加中转使用独立配置，同一地址的两个模型互不�
 	assert.equal(panel.input(CARD, "模型").value, "");
 	panel.type(panel.input(CARD, "地址"), args.RelayURL);
 	panel.type(panel.input(CARD, "密钥"), "second-key");
+	checkRelayInputs(panel);
 	panel.type(panel.input(CARD, "模型"), "second");
 	await verifyConnection(panel);
 	const second = finish(panel);
@@ -403,7 +411,7 @@ test("再次添加中转使用独立配置，同一地址的两个模型互不�
 	assert.notEqual(groups(panel)[0].querySelector(".l2").textContent, groups(panel)[1].querySelector(".l2").textContent);
 	assert.match(groups(panel)[0].querySelector(".l2").textContent, /^https:\/\/r\*\*\* · [a-f0-9]{6}$/);
 	assert.deepEqual(groups(panel).map(group => group.querySelector(".badge").textContent), ["1 个模型", "1 个模型"]);
-	assert.doesNotMatch(groups(panel)[0].textContent, /first|second|relay\.test/);
+	assert.doesNotMatch(panel.section(CARD).textContent, /first|second|relay\.test/);
 	assert.deepEqual(configNames(panel), ["first", "second"]);
 	assert.equal(panel.value(TASKS, "对话"), "first");
 	assert.equal(panel.value(TASKS, "写作"), "second");
@@ -518,6 +526,7 @@ test("在连接中更换密钥后立即添加模型，沿用脱敏地址和新�
 	} }) });
 	const requests = stubProvider(t);
 	openConfig(panel, "relay");
+	checkRelayInputs(panel);
 	panel.type(panel.input(CARD, "密钥"), "new-key");
 	finish(panel);
 	await panel.settle();
@@ -572,6 +581,7 @@ test("新增中转多选模型，搜索和取消不丢草稿，每份配置单�
 	panel.button("中转").click();
 	panel.type(panel.input(CARD, "地址"), url);
 	panel.type(panel.input(CARD, "密钥"), "batch-key");
+	checkRelayInputs(panel);
 	const start = async () => {
 		panel.cardButton(CARD, "选择").click();
 		await panel.settle();
