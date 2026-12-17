@@ -852,23 +852,22 @@ function mount(boot) {
 			["ALL", "全部"],
 		].map(([value, text]) => ({ value, label: text }));
 		const rows = [
-			textRow({ title: "等待秒数", name: "Timeout", placeholder: String(view.limits.timeout.default), numeric: true }),
+			textRow({ title: "等待秒数", name: "Timeout", placeholder: view.limits.timeout.min + "–" + view.limits.timeout.max + "，默认" + view.limits.timeout.default, numeric: true }),
 			textRow({ title: "回答上限", name: "MaxTokens", placeholder: "不限制", numeric: true }),
-			textRow({ title: "请求策略", name: "Policy", placeholder: "自动" }),
+			textRow({ title: "请求策略", name: "Policy", placeholder: "代理组，留空自动" }),
 			textRow({ title: "账号名", name: "AccountText", disabled: !featureOn("account"), placeholder: featureOn("account") ? view.defaults.accountText : "账号名接管已关闭" }),
 			selectRow({ title: "日志等级", name: "LogLevel", options: levels, fallback: "WARN" }),
 		];
-		const help = "等待 " + view.limits.timeout.min + "–" + view.limits.timeout.max + " 秒；策略可填代理组。";
 		const variables = [
 			["{provider}", "服务商"],
 			view.accounts && ["{account}", "ChatGPT 脱敏邮箱"],
 			["{model}", "模型"], ["{balance}", "余额"], ["{status}", "状态"],
 			["{latency}", "最近成功耗时"], ["{count}", "累计请求数"],
 		].filter(Boolean);
-		return card({ title: "通用" }, list([...rows, staticRow("说明", help)]),
+		return card({ title: "通用" }, list(rows),
 			div("row block", h("details", {},
 				h("summary", { class: "check-head" }, grow("账号名变量"), icon("chevron", 16)),
-				div("hint check-body account-variables",
+				div("check-body account-variables",
 					variables.map(([key, text]) => h("div", {}, key + " " + text)),
 					h("div", { class: "variable-usage" }, "用 · 分隔，空项隐藏；在概览开启接管。")))));
 	};

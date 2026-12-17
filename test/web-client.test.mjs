@@ -1365,7 +1365,9 @@ test("通用设置：日志等级默认显示「警告（默认）」，选项�
 	await panel.settle();
 	assert.deepEqual(readSettings(), { LogLevel: "DEBUG" });
 	assert.equal(panel.value("通用", "日志等级"), "调试");
-	assert.equal(panel.input("通用", "等待秒数").attrs.placeholder, "60");
+	assert.equal(panel.input("通用", "等待秒数").attrs.placeholder, "10–110，默认60");
+	assert.equal(panel.input("通用", "请求策略").attrs.placeholder, "代理组，留空自动");
+	assert.equal(panel.hasRow("通用", "说明"), false);
 	assert.equal(panel.input("通用", "账号名").value, "{model} · {balance}");
 	assert.equal(panel.input("通用", "账号名").tagName, "INPUT");
 	assert.ok(!panel.row("通用", "账号名").hasClass("field-wide"));
