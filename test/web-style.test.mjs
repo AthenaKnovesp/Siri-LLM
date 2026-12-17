@@ -110,6 +110,8 @@ test("下拉列表：保留原生选择，增强菜单限制尺寸，区分选�
 	assert.match(picker, /overflow:auto/);
 	assert.match(STYLE, /\.row\.chevron option\{[^}]*min-height:44px[^}]*overflow-wrap:anywhere/);
 	assert.match(STYLE, /option:checked\{[^}]*var\(--soft\)/);
+	assert.match(STYLE, /\.option-provider\{margin-left:auto/);
+	assert.match(STYLE, /option:has\(\.option-provider\)::checkmark\{margin-left:0/);
 	assert.match(STYLE, /option::checkmark\{/);
 	assert.match(STYLE, /option:disabled\{[^}]*var\(--faint\)/);
 	assert.match(STYLE, /option:focus-visible\{[^}]*outline:2px/);
@@ -146,13 +148,13 @@ test("设置页各卡片表头统一高度，维护按钮保留 44px 触控区",
 
 test("设置列表截断长名称，选择器和概览支持换行、动态字体及安全区", () => {
 	assert.match(STYLE, /\.provider-group \.provider-account\{font-size:12px;font-weight:400;color:var\(--muted\)/);
-	assert.match(STYLE, /\.provider \.l1,\.provider p\.l2\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
+	assert.match(STYLE, /\.provider \.l1\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
 	assert.match(STYLE, /\.pick>\.grow,\.hero \.big,\.hero \.eyebrow\{overflow-wrap:anywhere;white-space:normal/);
 	assert.match(STYLE, /@supports \(font:-apple-system-body\)[\s\S]*font-size:max\(16px,1rem\)/);
 	assert.match(STYLE, /\.mask\.center\{[^}]+safe-area-inset-top[^}]+safe-area-inset-bottom/);
 	assert.match(STYLE, /\.provider-meta\{display:flex;align-items:center;flex-wrap:wrap/);
 	assert.match(STYLE, /\.provider-meta \.badge\{margin-left:auto/);
-	assert.match(STYLE, /\.provider-modes\{display:flex;flex-wrap:wrap/);
+	assert.match(STYLE, /\.provider-modes span\{white-space:nowrap/);
 	assert.match(STYLE, /:is\(\.row\.provider-group,\.row\.provider,\.hero\) \.chip\{[^}]*var\(--thin\)/);
 	assert.match(STYLE, /\.hero \.row\{[^}]*overflow-wrap:anywhere/);
 	assert.match(STYLE, /\.hero \.badge\{[^}]*margin-left:0/);

@@ -31,7 +31,7 @@ test("Grok 默认显示预设 Low，手动改档不改变默认项，切换模�
 	choose(panel, "思考强度", "original");
 	await panel.settle();
 	assert.equal(panel.value(card, "思考强度"), "默认（Low）");
-	assert.equal(panel.input(card, "配置名称").attrs.placeholder, "grok-4.7");
+	assert.equal(panel.value("任务分配", "对话"), "grok-4.7");
 	panel.type(panel.input(card, "模型"), "other-model");
 	panel.input(card, "模型").dispatch("change");
 	await panel.settle();
@@ -105,7 +105,7 @@ test("模型、能力共享缓存，手动刷新更新选项，刷新失败保�
 	await panel.settle();
 	assert.equal(panel.select(card, "思考强度").value, "original");
 	assert.equal(panel.select(card, "响应速度").value, "original");
-	assert.equal(chatRow(panel).querySelector(".eyebrow").textContent, "中转");
+	assert.equal(chatRow(panel).querySelector(".eyebrow").textContent, "思考 默认 · 响应 默认");
 	assert.equal(requests.length, 3);
 });
 

@@ -147,7 +147,7 @@ function removedProvider(previous, args, key) {
 	if (id) return parseIds(previous.CustomIds).includes(id) && !parseIds(args.CustomIds).includes(id);
 	const prefix = PROVIDERS[provider]?.arg;
 	if (!prefix) return false;
-	const configured = values => ["Key", "URL", "Name", "Effort", "Speed"].some(field => values[prefix + field]) ||
+	const configured = values => ["Key", "URL", "Effort", "Speed"].some(field => values[prefix + field]) ||
 		values[prefix + "AuthType"] === "chatgpt" || values[prefix + "Model"] && values[prefix + "Model"] !== PROVIDERS[provider].model;
 	return configured(previous) && !configured(args);
 }

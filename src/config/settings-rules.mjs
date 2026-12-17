@@ -13,7 +13,7 @@ import { PROVIDERS, resolveProviderName } from "./providers.mjs";
  */
 
 /** 各类内容允许的最大长度 */
-const LIMIT = { key: 400, model: 200, url: 300, prompt: 8000, line: 200, name: 30 };
+const LIMIT = { key: 400, model: 200, url: 300, prompt: 8000, line: 200 };
 const LOG_LEVELS = ["OFF", "ERROR", "WARN", "INFO", "DEBUG", "ALL"];
 /** 控制字符（包括换行和制表符） */
 const CONTROL = /[\u0000-\u001f\u007f]/;
@@ -145,7 +145,6 @@ const RULES = {
 };
 RULES.ComposeProvider = RULES.Provider;
 RULES.VisionProvider = RULES.Provider;
-const providerName = raw => singleLine(raw, "服务商名称", LIMIT.name);
 const effort = choice("思考强度", ["original", ...EFFORTS]);
 const speed = choice("响应速度", ["original", ...SPEEDS]);
 // 创作提示词和系统提示词一样：保留换行和引号，限制长度；说明里的名字换成自己的
@@ -162,7 +161,6 @@ RULES.VisionPrompt = raw => {
 for (const { arg } of FEATURES) RULES[arg] = toggle;
 // 每家内置服务商单独设置，只有支持绘图的服务商才接受绘图模型。
 for (const { arg, label, image } of Object.values(PROVIDERS)) {
-	RULES[arg + "Name"] = providerName;
 	RULES[`${arg}Key`] = secret(`${label} 的密钥`);
 	RULES[`${arg}Model`] = model(`${label} 的模型名称`);
 	RULES[arg + "Effort"] = effort;
@@ -179,7 +177,6 @@ const CUSTOM_RULES = {
 	AccountId: RULES.OpenAIAccountId,
 	AccountSpeed: RULES.OpenAIAccountSpeed,
 	Profile: RULES.RelayProfile,
-	Name: providerName,
 	Builtin: choice("内置服务商", DUPLICABLE_PROVIDERS),
 	Template: value => !value || Object.hasOwn(TEMPLATE_NAMES, value) ? ok(value) : fail("服务商模板无效。"),
 	Effort: effort,

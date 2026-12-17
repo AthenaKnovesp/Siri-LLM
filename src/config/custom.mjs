@@ -1,5 +1,5 @@
 /**
- * 自定义服务商：除了内置的几家，还可以在设置面板里添加任意多份，每份有自己的名字、接口格式、地址、密钥、模型，
+ * 自定义服务商：除了内置的几家，还可以在设置面板里添加任意多份，每份有自己的接口格式、地址、密钥、模型，
  * 以及 User-Agent、额外请求头、额外请求体参数这些高级选项。
  *
  * 它们和别的设置一样，是「名称 → 文字」的键值，存在面板的设置里（见 settings.mjs）：
@@ -22,7 +22,7 @@ export const MAX_CUSTOM = 20;
 const ID = /^[a-z0-9]{3,12}$/;
 
 /** 每份自定义服务商有哪些设置项 */
-export const CUSTOM_FIELDS = ["Name", "Builtin", "AuthType", "AccountId", "AccountSpeed", "Template", "Format", "URL", "Key", "Model", "Effort", "Speed", "ImageModel", "Profile", "Vision", "UserAgent", "Headers", "Body", "TokensField", "BalanceURL", "BalancePath"];
+export const CUSTOM_FIELDS = ["Builtin", "AuthType", "AccountId", "AccountSpeed", "Template", "Format", "URL", "Key", "Model", "Effort", "Speed", "ImageModel", "Profile", "Vision", "UserAgent", "Headers", "Body", "TokensField", "BalanceURL", "BalancePath"];
 const FIELD_NAME = new RegExp(`^Custom_([a-z0-9]{3,12})_(${CUSTOM_FIELDS.join("|")})$`);
 
 const FORMAT_IDS = ["openai", "responses", "anthropic", "azure"];
@@ -160,7 +160,7 @@ export function readCustom(args, id) {
 	return {
 		id,
 		exists: parseIds(args.CustomIds).includes(id),
-		name: text("Name") || (typeof template === "string" && Object.hasOwn(TEMPLATE_NAMES, template) ? TEMPLATE_NAMES[template] : "未命名服务商"),
+		name: typeof template === "string" && Object.hasOwn(TEMPLATE_NAMES, template) ? TEMPLATE_NAMES[template] : "未命名服务商",
 		format: FORMAT_IDS.includes(text("Format")) ? text("Format") : "openai",
 		url: text("URL"),
 		key: text("Key").replace(/^Bearer\s+/i, ""),

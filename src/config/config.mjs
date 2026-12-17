@@ -100,9 +100,8 @@ function providerAccount(args, provider) {
 	if (id && (!builtin || !parseIds(args.CustomIds).includes(id))) return { id, prefix };
 	if (builtin && !DUPLICABLE_PROVIDERS.includes(builtin)) return null;
 	const preset = PROVIDERS[builtin || provider];
-	const label = args[prefix + "Name"] || preset.label;
 	const key = (args[prefix + "Key"] ?? "").replace(/^Bearer\s+/i, "");
-	return { prefix, preset, key, identity: { provider, label, ...(builtin && { builtin }) } };
+	return { prefix, preset, key, identity: { provider, label: preset.label, ...(builtin && { builtin }) } };
 }
 
 /** 能画图的内置服务商名称（自定义服务商另算：OpenAI 兼容和 Responses 格式的都能画图） */

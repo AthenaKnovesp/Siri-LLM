@@ -69,15 +69,13 @@ button.row{border:0;background:none;text-align:left}
 .delete-provider:is(:hover,:active){background:var(--thin)}
 .row:is(.provider,.provider-group) .l1{font-size:15px}
 .provider-group .provider-account{font-size:12px;font-weight:400;color:var(--muted)}
-.provider-group .l2,.provider .l1,.provider p.l2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.provider-group .l2,.provider .l1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pick>.grow,.hero .big,.hero .eyebrow{overflow-wrap:anywhere;white-space:normal}
 .provider-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:4px}
 .provider-meta .badge{margin-left:auto;padding-inline:8px}
-.provider-modes{display:flex;flex-wrap:wrap;gap:2px 10px}
 .provider-modes span{white-space:nowrap}
 @media (max-width:380px){
 .row:is(.provider,.provider-group){gap:6px;padding-inline:12px 4px}
-.provider-modes{column-gap:6px}
 }
 :is(.row.provider-group,.row.provider,.hero) .chip{color:var(--text);background:var(--thin)}
 :is(.row.provider-group,.row.provider,.hero) .chip .ic{width:23px;height:23px}
@@ -151,6 +149,10 @@ textarea[readonly]{color:var(--muted)}
 .assignments .row.chevron{min-width:0;min-height:44px;padding:0}
 .assignments .row.chevron .value{flex:1;min-width:0;min-height:44px;padding-inline:10px 32px;line-height:26px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .image-task .row.chevron .value{white-space:normal;line-height:1.4;align-content:center}
+.assignments .value:has(.option-provider){display:flex;align-items:center}
+.value .option-model{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.option-provider{margin-left:auto;color:var(--muted);font-size:.88em;white-space:nowrap}
+.value .option-provider{flex:none;max-width:50%;overflow:hidden;text-overflow:ellipsis}
 .task-off{grid-column:2/-1;justify-self:end;color:var(--muted);font-size:13px;white-space:nowrap}
 .check-action{display:inline-grid;place-items:center;min-height:44px;min-width:44px;white-space:nowrap;touch-action:manipulation}
 .link.check-action:disabled{cursor:default;color:var(--muted);text-decoration:none}
@@ -195,6 +197,8 @@ overflow:auto;overscroll-behavior:contain;padding:6px;border:1px solid var(--lin
 .row.chevron option:enabled:not(:checked):is(:hover,:active){background:var(--field)}
 .row.chevron option:checked{background:var(--soft);color:var(--link);font-weight:600}
 .row.chevron option::checkmark{order:1;margin-left:auto;color:currentColor}
+.row.chevron option:has(.option-provider)::checkmark{margin-left:0}
+.row.chevron option .option-provider{white-space:normal;text-align:right}
 .row.chevron option:focus-visible{outline:2px solid var(--link);outline-offset:-2px}
 .row.chevron option:disabled{color:var(--faint);cursor:default}
 .row.chevron option[value="__add__"]{position:relative;margin-top:9px;color:var(--link);font-weight:600}

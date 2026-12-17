@@ -18,6 +18,7 @@ import { cachedCatalog } from "../models/model-cache.mjs";
 import { IMAGE_ONLY_PATTERN, isImageOnlyModel } from "../models/image-only.mjs";
 import { describeEntry } from "../panel/panel.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../config/providers.mjs";
+import { isSettingName } from "../config/settings-rules.mjs";
 import { loadArgs, settingsSnapshot } from "../config/settings.mjs";
 import { lastStorageIssue, readState } from "../core/state.mjs";
 import { DEFAULT_VISION_PROMPT } from "../features/vision.mjs";
@@ -272,7 +273,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache = {}) {
 	// 开关统一成 1 / 0（没填、填空都是打开）
 	for (const item of features) values[item.arg] = item.enabled ? "1" : "0";
 	for (const { arg, image } of Object.values(PROVIDERS)) {
-		for (const field of ["Name", "Effort", "Speed"]) values[arg + field] = args[arg + field] ?? "";
+		for (const field of ["Effort", "Speed"]) values[arg + field] = args[arg + field] ?? "";
 		if (image) values[arg + "ImageModel"] = args[arg + "ImageModel"] ?? "";
 	}
 	// 自定义服务商：编号清单和每一份的设置；高级请求参数只在脚本内部使用
@@ -316,7 +317,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache = {}) {
 		...(isQX && { accounts }),
 		values,
 		secrets,
-		saved: Object.keys(saved),
+		saved: Object.keys(saved).filter(isSettingName),
 		fromArgs: ["Provider", ...SECRET_NAMES].filter(name => args[name] && !Object.hasOwn(saved, name)),
 		providers: describeProviders(),
 		imageOnlyPattern: IMAGE_ONLY_PATTERN.source,

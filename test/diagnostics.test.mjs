@@ -406,7 +406,7 @@ test("分组中位数只看成功，调用数包括失败，旧数据不猜次�
 test("只带写作格式的请求也使用分配的独立供应商及其实际请求参数", async t => {
 	surge.reset();
 	const set = {
-		CustomIds: "abc", Custom_abc_Name: "test", Custom_abc_URL: "https://writing.example/v1",
+		CustomIds: "abc", Custom_abc_URL: "https://writing.example/v1",
 		Custom_abc_Model: "generic", Custom_abc_Body: '{"model":"special","temperature":0.3}',
 		ComposeProvider: "custom:abc",
 	};
@@ -427,7 +427,7 @@ test("只带写作格式的请求也使用分配的独立供应商及其实际�
 test("自定义余额地址和路径须成对、同源。刷新失败保留上次读数和时间", async t => {
 	surge.reset();
 	const set = {
-		Provider: "custom:abc", CustomIds: "abc", Custom_abc_Name: "test", Custom_abc_Model: "model",
+		Provider: "custom:abc", CustomIds: "abc", Custom_abc_Model: "model",
 		Custom_abc_URL: "https://test.example/v1", Custom_abc_BalanceURL: "https://test.example/balance",
 	};
 	await assert.rejects(api("save", { set }), /一起/);
@@ -514,7 +514,7 @@ test("批量首个请求返回前更改已保存密钥，旧回答失效并停�
 	assert.doesNotMatch(panel.hero().textContent, /测试通过|最近测试/);
 });
 
-test("确认框用任务分配里的配置名区分同名模型，保留实际请求的型号", async () => {
+test("确认框用任务分配里的序号区分同名模型，保留实际请求的型号", async () => {
 	const panel = await openPanel({ args: {
 		Provider: "custom:abc", ComposeProvider: "custom:def", VisionProvider: "custom:def", CustomIds: "abc,def",
 		Custom_abc_URL: "https://one.example/v1", Custom_abc_Model: "same", Custom_abc_Body: '{"model":"actual"}',

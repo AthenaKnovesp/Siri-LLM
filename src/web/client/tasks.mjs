@@ -13,7 +13,7 @@ export function confirmation(ids, targets, draft, profiles) {
 		const profile = profiles.find(p => p.id === target?.provider);
 		let label = target?.label;
 		if (profile) {
-			if (profiles.some(p => p !== profile && p.label === profile.label)) label = profile.label + "（" + profile.id + "）";
+			if (profiles.some(p => p !== profile && p.label === profile.label)) label = profile.label + " · " + profile.brand;
 			else if (profile.custom || profile.suffix) label = profile.label;
 		}
 		const model = [label, target?.model].filter(Boolean).join(" / ");

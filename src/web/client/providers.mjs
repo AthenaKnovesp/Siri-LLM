@@ -17,30 +17,30 @@ export function providerList(view, read) {
 		const image = preset ? preset.image : ["openai", "responses"].includes(format) ? { model: "" } : null;
 		const template = read(arg + "Template");
 		const brand = preset?.label || (template === "relay" ? "中转" : view.templates.find(t => t.id === template)?.name) || formatInfo(view, format).label;
-		return { id: "custom:" + id, cid: id, custom: true, builtin, brand, label: read(arg + "Name").trim() || brand, arg, model: preset?.model || "", format, image };
+		return { id: "custom:" + id, cid: id, custom: true, builtin, brand, label: brand, arg, model: preset?.model || "", format, image };
 	};
 	return [
 		...view.providers.map(item => ({
 			...item, image: item.relay && read("RelayFormat") !== "openai" ? null : item.image,
-			brand: item.label, label: read(item.arg + "Name").trim() || item.label, format: read(item.arg + "Format") || item.format,
+			brand: item.label, format: read(item.arg + "Format") || item.format,
 		})),
 		...idsOf(read).map(customItem),
 	].map(p => canLogin(view, p) && read(p.arg + "AuthType") === "chatgpt"
-		? { ...p, oauth: true, format: "responses", image: null, account: view.accounts.find(a => a.id === read(p.arg + "AccountId")) }
+		? { ...p, oauth: true, brand: "ChatGPT", format: "responses", image: null, account: view.accounts.find(a => a.id === read(p.arg + "AccountId")) }
 		: p);
 }
 
-export function labelConfigs(items, val, autoName) {
-	const names = new Set(items.map(p => val(p.arg + "Name").trim()));
+export function labelConfigs(items, autoName) {
+	const names = new Set();
 	for (const p of items) {
-		if (val(p.arg + "Name").trim()) continue;
+		const prefix = p.brand + "\n";
 		const base = autoName(p);
 		p.label = base;
-		for (let i = 2; names.has(p.label); i++) {
+		for (let i = 2; names.has(prefix + p.label); i++) {
 			p.suffix = " " + i;
 			p.label = base + p.suffix;
 		}
-		names.add(p.label);
+		names.add(prefix + p.label);
 	}
 	return items;
 }

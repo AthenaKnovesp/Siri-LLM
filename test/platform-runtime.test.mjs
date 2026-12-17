@@ -553,7 +553,7 @@ test("Quantumult X：千问账户和面板预览只显示对话任务绑定的�
 	const other = { ...chatAccount, expiresAt, id: "c".repeat(32), label: "z***@outlook.com · cccccc", sub: "other", clientId: "oaiapp_other" };
 	qx.store.set("SiriLLMOAuthAccounts", JSON.stringify([{ ...chatAccount, expiresAt }, other]));
 	const set = {
-		...chatSettings, Provider: "custom:two", CustomIds: "two", Custom_two_Builtin: "openai", Custom_two_Name: "工作",
+		...chatSettings, Provider: "custom:two", CustomIds: "two", Custom_two_Builtin: "openai",
 		Custom_two_AuthType: "chatgpt", Custom_two_AccountId: other.id, Custom_two_Model: "gpt-6-luna",
 		ComposeProvider: "openai", VisionProvider: "grok", ImageProvider: "grok", GrokKey: "test-key",
 	};

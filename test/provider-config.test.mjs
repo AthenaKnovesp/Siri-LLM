@@ -9,7 +9,7 @@ import { readSettings, saveSettings } from "../src/config/settings.mjs";
 
 const body = cfg => JSON.parse(buildRequest(cfg, "system", []).body);
 
-test("同一服务商供多项任务复用，只使用该配置的模型和档位", () => {
+test("同一服务商供多项任务复用，忽略旧配置名，只使用该配置的模型和档位", () => {
 	const args = {
 		Provider: "openai", OpenAIName: "主账号", OpenAIKey: "a", OpenAIModel: "base", OpenAIEffort: "high", OpenAISpeed: "fast",
 		ReasoningEffort: "medium", Speed: "ultrafast", ChatEffort: "none", ComposeSpeed: "standard", VisionEffort: "original",
@@ -18,7 +18,7 @@ test("同一服务商供多项任务复用，只使用该配置的模型和档�
 	for (const [task, model] of [["chat", "base"], ["compose", "base"], ["vision", "base"]]) {
 		const cfg = resolveConfig(args, task);
 		const sent = body(cfg);
-		assert.deepEqual([cfg.label, sent.model, sent.reasoning.effort, sent.service_tier], ["主账号", model, "high", "fast"]);
+		assert.deepEqual([cfg.label, sent.model, sent.reasoning.effort, sent.service_tier], ["GPT", model, "high", "fast"]);
 	}
 	const writer = resolveConfig({ ...args, OpenAISpeed: "" }, "compose");
 	assert.deepEqual([writer.effort, writer.speed], ["high", undefined]);
@@ -37,26 +37,26 @@ test("自定义服务商 original 跳过任务和全局参数，保留原 JSON�
 });
 
 const accounts = {
-	Provider: "openai", OpenAIName: "主账号", OpenAIKey: "main", OpenAIModel: "old", OpenAIEffort: "high", OpenAISpeed: "fast",
+	Provider: "openai", OpenAIKey: "main", OpenAIModel: "old", OpenAIEffort: "high", OpenAISpeed: "fast",
 	CustomIds: "abc,xyz", ComposeProvider: "custom:abc", VisionProvider: "custom:xyz",
-	Custom_abc_Builtin: "openai", Custom_abc_Name: "写作", Custom_abc_Key: "Bearer writer", Custom_abc_Effort: "medium", Custom_abc_Speed: "standard",
-	Custom_xyz_Builtin: "openai", Custom_xyz_Name: "视觉", Custom_xyz_Key: "viewer", Custom_xyz_Model: "visual", Custom_xyz_Format: "openai",
+	Custom_abc_Builtin: "openai", Custom_abc_Key: "Bearer writer", Custom_abc_Effort: "medium", Custom_abc_Speed: "standard",
+	Custom_xyz_Builtin: "openai", Custom_xyz_Key: "viewer", Custom_xyz_Model: "visual", Custom_xyz_Format: "openai",
 };
 
 test("同品牌多份配置独立使用密钥、地址、模型及协议，副本缺密钥或删除后不能使用主账号", () => {
 	const chat = resolveConfig(accounts);
-	assert.deepEqual([chat.label, chat.key, chat.model, chat.format], ["主账号", "main", "old", "responses"]);
+	assert.deepEqual([chat.label, chat.key, chat.model, chat.format], ["GPT", "main", "old", "responses"]);
 	const writer = resolveConfig({
-		...accounts, Custom_abc_URL: "https://other.test", Custom_abc_UserAgent: "custom", Custom_abc_Profile: "deepseek",
+		...accounts, Custom_abc_Name: "写作", Custom_abc_URL: "https://other.test", Custom_abc_UserAgent: "custom", Custom_abc_Profile: "deepseek",
 		Custom_abc_Headers: "X-Test: foo", Custom_abc_Body: '{"model":"wrong"}',
 	}, "compose");
-	assert.deepEqual([writer.provider, writer.builtin, writer.label, writer.key], ["custom:abc", "openai", "写作", "writer"]);
+	assert.deepEqual([writer.provider, writer.builtin, writer.label, writer.key], ["custom:abc", "openai", "GPT", "writer"]);
 	assert.deepEqual([writer.format, writer.profile, writer.baseURL, writer.model], ["responses", "openai", PROVIDERS.openai.baseURL, PROVIDERS.openai.model]);
 	assert.deepEqual([writer.userAgent, writer.headers, writer.body], [undefined, undefined, undefined]);
 	const sent = body(writer);
 	assert.deepEqual([sent.reasoning.effort, sent.service_tier, sent.store], ["medium", "default", false]);
 	const viewer = resolveConfig(accounts, "vision");
-	assert.deepEqual([viewer.provider, viewer.label, viewer.key, viewer.model, viewer.format, viewer.effort, viewer.speed], ["custom:xyz", "视觉", "viewer", "visual", "openai", undefined, undefined]);
+	assert.deepEqual([viewer.provider, viewer.label, viewer.key, viewer.model, viewer.format, viewer.effort, viewer.speed], ["custom:xyz", "GPT", "viewer", "visual", "openai", undefined, undefined]);
 	const sameKey = resolveConfig({ ...accounts, Custom_xyz_Key: "main", Custom_xyz_Model: "old" }, "vision");
 	assert.notEqual(conversationScope(chat), conversationScope(sameKey));
 	assert.equal(resolveConfig({ ...accounts, Custom_abc_Key: "" }, "compose").issue, "缺少密钥");
@@ -64,7 +64,7 @@ test("同品牌多份配置独立使用密钥、地址、模型及协议，副�
 	assert.equal(resolveConfig({ ...accounts, Custom_abc_Builtin: "relay", Custom_abc_URL: "https://other.test" }, "compose").ok, false);
 });
 
-test("品牌副本使用各自的预设与协议，模型别名和高级设置不能更改品牌", () => {
+test("品牌副本使用各自的预设与协议，高级设置不能更改品牌", () => {
 	for (const builtin of ["grok", "claude", "gemini", "deepseek"]) {
 		const preset = PROVIDERS[builtin];
 		const cfg = resolveConfig({ ...accounts, Custom_abc_Builtin: builtin, Custom_abc_Profile: "openai", Custom_abc_Format: "responses" }, "compose");
@@ -81,16 +81,16 @@ test("绘图独立使用所选账号和模型，缺省时沿用原 ImageModel �
 	};
 	const image = (provider, extra) => resolveImageConfig({ ...args, ImageProvider: provider, ...extra });
 	const copy = image("custom:abc");
-	assert.deepEqual([copy.provider, copy.builtin, copy.key, copy.label, copy.model], ["custom:abc", "openai", "writer", "写作", "gpt-image-alias"]);
+	assert.deepEqual([copy.provider, copy.builtin, copy.key, copy.label, copy.model], ["custom:abc", "openai", "writer", "GPT", "gpt-image-alias"]);
 	assert.deepEqual([copy.baseURL, copy.headers, copy.extra], [PROVIDERS.openai.baseURL, undefined, { output_format: "jpeg" }]);
 	assert.equal(image("custom:abc", { Custom_abc_Key: "" }).ok, false);
 	assert.equal(image("custom:abc", { Custom_abc_Builtin: "claude" }).ok, false);
 	assert.equal(image("custom:xyz").model, "legacy");
 	assert.equal(image("custom:xyz", { ImageModel: "" }).model, PROVIDERS.openai.image.model);
 	const main = image("openai");
-	assert.deepEqual([main.label, main.model], ["主账号", "primary"]);
+	assert.deepEqual([main.label, main.model], ["GPT", "primary"]);
 	const relay = image("relay", { RelayURL: "https://relay.test", RelayName: "中转 A", RelayImageModel: "r" });
-	assert.deepEqual([relay.label, relay.model], ["中转 A", "r"]);
+	assert.deepEqual([relay.label, relay.model], ["中转", "r"]);
 	const custom = image("custom:abc", { Custom_abc_Builtin: "" });
 	assert.deepEqual([custom.model, custom.headers], ["gpt-image-alias", { "X-Test": "foo" }]);
 });

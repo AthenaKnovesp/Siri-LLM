@@ -130,15 +130,12 @@ function mount(boot) {
 		if (isSecret(name) ? value === "" : value === saved(name)) delete draft[name];
 		else draft[name] = value ?? "";
 		revision++;
-		if (affectsModes(name) || name.endsWith("Name")) {
+		const modelChanged = !!ui.before && /Model$|Effort$|Speed$/.test(name);
+		let updateTasks = modelChanged || Object.keys(ui.checks).length > 0;
+		let updateTest = !!ui.testResult || (modelChanged && name === modelName(editor()));
+		if (affectsModes(name)) {
 			targets = null;
 			modeRequest = null;
-		}
-		const rename = !!ui.before && /Model$|Effort$|Speed$/.test(name);
-		let updateTasks = rename || Object.keys(ui.checks).length > 0;
-		let updateTest = (!!ui.testResult && !name.endsWith("Name")) || (rename && name === modelName(editor()));
-		if (rename) renderOne("name");
-		if (affectsModes(name)) {
 			if (shared.includes(name)) tested = [];
 			else if (tested.includes(editingId) && name.startsWith(editor().arg) && !name.endsWith("ImageModel")) {
 				tested = tested.filter(id => id !== editingId);
@@ -218,8 +215,12 @@ function mount(boot) {
 		const original = current ?? (val(name) || fallback || "");
 		// 旧任务可保留原绑定的显示名，但下拉选项只提供已验证配置。
 		const choices = display || options.some(option => option.value === original) ? options : [...options, { value: original, label: original }];
-		const caption = value => choices.find(option => option.value === value).label;
-		const shown = h("span", { class: "value" }, display || caption(original));
+		const caption = (label, supplier) => supplier
+			? [h("span", { class: "option-model" }, label), h("span", { class: "option-provider" }, SEP + supplier)]
+			: label;
+		const choice = value => choices.find(option => option.value === value);
+		const selected = choice(original);
+		const shown = h("span", { class: "value" }, caption(display || selected.label, selected?.supplier));
 		const select = h(
 			"select",
 			{
@@ -230,12 +231,12 @@ function mount(boot) {
 						select.value = original;
 						return;
 					}
-					shown.textContent = caption(select.value);
+					shown.textContent = choice(select.value).label;
 					edit(name, select.value);
 					if (affectsModes(name)) loadModes();
 				},
 			},
-			choices.map(option => h("option", { value: option.value, selected: option.value === original, disabled: option.disabled }, option.label)),
+			choices.map(option => h("option", { value: option.value, selected: option.value === original, disabled: option.disabled }, caption(option.label, option.supplier))),
 		);
 		if (display) select.value = original;
 		return h("label", { class: "row chevron" }, !inline && label(title), shown, select);
@@ -303,7 +304,7 @@ function mount(boot) {
 		return resultRow({ ok: result.ok, meta, body: result.error || result.pending, details });
 	};
 
-	const brandChip = p => h("span", { class: "chip" }, icon(p.builtin || (p.custom ? "relay" : p.id)));
+	const brandChip = (p, name) => h("span", { class: "chip", role: name && "img", "aria-label": name }, icon(p.builtin || (p.custom ? "relay" : p.id)));
 	// 绘图单独选模型，接管开关与对话共用。
 	const taskEnabled = prefix => featureOn(prefix === "Image" ? "chat" : taskId(prefix));
 	const testTasks = () => Object.keys(TASKS).filter(t => taskEnabled(t) && (t !== "Image" || val("ImageProvider"))).map(taskId);
@@ -320,6 +321,8 @@ function mount(boot) {
 			},
 		}, h("span", { class: "switch", "aria-hidden": "true" }, h("span", { class: "knob" })));
 	};
+	const modeSummary = (effort, speed) => h("p", { class: "eyebrow provider-modes" },
+		h("span", {}, "思考 " + modeLabel(effort)), SEP, h("span", {}, "响应 " + modeLabel(speed)));
 	const taskRow = ([prefix, title]) => {
 		const image = prefix === "Image";
 		const id = taskId(prefix);
@@ -333,15 +336,15 @@ function mount(boot) {
 		const p = pickProvider(saved, saved(key) ? key : "Provider");
 		if (!info.ok || !p) return inactive(image ? info.error : "未配置", "bad");
 		const mode = info.preview;
-		const note = [p.brand, p.label !== p.brand && p.label, ...[mode?.effort, mode?.speed].filter(Boolean).map(modeLabel)];
+		const note = mode && modeSummary(mode.effort, mode.speed);
 		const result = !changes() && ui.checks[id];
 		const issue = result?.error || info.conflict || info.pending || info.warning;
 		let status;
 		if (ui.checking === id && !changes()) status = badge("检测中");
 		else if (result?.ok === false) status = badge("未通过", "bad");
 		else if (result?.ok && !info.conflict && !info.pending) status = badge("测试通过", "good");
-		return row(label(title), brandChip(p), grow(paragraph("big", info.model),
-			div("provider-meta", paragraph("eyebrow", note.filter(Boolean).join(SEP)), status),
+		return row(label(title), brandChip(p, p.brand), grow(paragraph("big", info.model),
+			(note || status) && div("provider-meta", note, status),
 			issue && paragraph("err", issue)), image && result?.ok && viewImage(result), control);
 	};
 
@@ -437,18 +440,14 @@ function mount(boot) {
 		}, kids, h("span", { class: "chev" }, icon("chevron", 18)));
 
 	const option = item => ({ value: item.id, label: item.label });
-	const configured = p => p.custom || p.oauth || addresses[p.id] && draft[p.arg + "URL"] !== "" || val(p.arg + "Name") || val(p.arg + "URL") || val(keyName(p)) ||
+	const configured = p => p.custom || p.oauth || addresses[p.id] && draft[p.arg + "URL"] !== "" || val(p.arg + "URL") || val(keyName(p)) ||
 		(!Object.hasOwn(draft, keyName(p)) && view.secrets[keyName(p)]) || val(modelName(p)) && val(modelName(p)) !== p.model || val(p.arg + "Effort") || val(p.arg + "Speed");
 	const modelTitle = p => val(modelName(p)).trim() || !p.oauth && p.model || p.brand;
 	const autoName = p => {
 		const modes = imageOnly(p) ? [] : ["Effort", speedField(p)].map(k => val(p.arg + k)).filter(v => v && v !== "original").map(modeLabel);
 		return [modelTitle(p), ...modes].join(SEP);
 	};
-	const configs = () => labelConfigs(providers(val).filter(configured), val, autoName);
-	const nameRow = () => textRow({ title: "配置名称", name: editor().arg + "Name", placeholder: autoName(editor()), onedit: () => {
-		renderOne("picker");
-		renderOne("tasks");
-	} });
+	const configs = () => labelConfigs(providers(val).filter(configured), autoName);
 
 	function finishEditor(cancel) {
 		if (cancel) {
@@ -482,17 +481,9 @@ function mount(boot) {
 	const byLabel = (a, b) => compareNames(a.label, b.label);
 	const selectedMode = (item, suffix) => val(item.arg + suffix) || "original";
 	const providerInfo = p => {
-		const model = modelTitle(p);
-		const named = val(p.arg + "Name").trim();
-		const title = named || model + (p.suffix || "");
-		const level = key => {
-			const value = selectedMode(p, key);
-			return value === "original" ? "默认" : modeLabel(value);
-		};
-		const modes = imageOnly(p) ? "仅绘图" : div("provider-modes",
-			h("span", {}, "思考 " + level("Effort")),
-			h("span", {}, "速度 " + level(speedField(p))));
-		return grow(paragraph("l1", title), named && paragraph("l2", model),
+		const title = modelTitle(p) + (p.suffix || "");
+		const modes = imageOnly(p) ? "仅绘图" : modeSummary(selectedMode(p, "Effort"), selectedMode(p, speedField(p)));
+		return grow(paragraph("l1", title),
 			div("l2 provider-meta", modes, tested.includes(p.id) ? passedBadge(p) : badge("未测试")));
 	};
 	const passedBadge = item => badge(imageOnly(item) ? "绘图通过" : "对话通过", "good");
@@ -505,9 +496,9 @@ function mount(boot) {
 		const rows = group.models.map(p => div("provider-item",
 			h("button", { class: "row provider", "data-id": p.id, "aria-current": p.id === editingId ? "true" : null, onclick: () => open(p) },
 				providerInfo(p), icon("chevron", 16)),
-			h("button", { class: "delete-provider", "aria-label": "删除" + p.label, title: "删除", onclick: () => deleteProvider(p) }, icon("trash", 18))));
+			h("button", { class: "delete-provider", "aria-label": "删除" + p.label, title: "删除", onclick: () => removeModels([p]) }, icon("trash", 18))));
 		openSheet(group.label, null, [
-			h("button", { class: "link cleanup", "aria-label": "删除供应商", onclick: () => removeModels(group.models) }, "删除"),
+			h("button", { class: "link cleanup", "aria-label": "删除供应商", onclick: () => removeModels(group.models, group) }, "删除"),
 			linkButton("添加模型", () => addModel(group)),
 		]).append(list(rows));
 	}
@@ -515,7 +506,7 @@ function mount(boot) {
 	const modelCard = () => {
 		const groups = new Map();
 		for (const p of configs().sort(byLabel)) {
-			const label = p.oauth ? "ChatGPT" : p.brand;
+			const label = p.brand;
 			const source = providerGroups[p.id] ? p.id : val(p.arg + "From") || p.id;
 			const connection = providerGroups[source];
 			const key = JSON.stringify([label, p.oauth ? val(p.arg + "AccountId") : connection || [val(p.arg + "URL"), val(keyName(p))]]);
@@ -652,7 +643,7 @@ function mount(boot) {
 		const custom = item.custom && !item.builtin;
 		const info = formatInfo(view, item.format);
 		const main = ui.group ? [] : [
-			slot("picker"),
+			picker(),
 			...(canLogin(view, item) ? authRows(item) : credentialRows(item, custom ? info.urlPlaceholder : "https://example.com/v1")),
 			!item.oauth && (item.builtin || item.id) === "openai" && selectRow({
 				title: "接口格式", name: item.arg + "Format", fallback: "responses",
@@ -665,15 +656,14 @@ function mount(boot) {
 		return div("mask bottom editor-mask", h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
 			sheetHead(title,
 				div("editor-buttons", linkButton("取消", () => finishEditor(true)), linkButton("完成", () => finishEditor(false)))),
-			div("sheet-body", list(main), slot("modes"), slot("name"), slot("test"))));
+			div("sheet-body", list(main), slot("modes"), slot("test"))));
 	};
 
-	const imageLabel = p => {
+	const imageModel = p => {
 		const current = p.id === val("ImageProvider");
-		const model = current && !imageOnlyPattern.test(val(modelName(p)).trim())
+		return current && !imageOnlyPattern.test(val(modelName(p)).trim())
 			? val(p.arg + "ImageModel") || val("ImageModel") || p.image.model || "未指定绘图模型"
 			: val(modelName(p)).trim() || p.model;
-		return val(p.arg + "Name").trim() || model + (p.suffix || "");
 	};
 	function assign(prefix, id) {
 		if (prefix === "Image") {
@@ -697,8 +687,8 @@ function mount(boot) {
 		const items = configs();
 		const available = items.filter(p => tested.includes(p.id));
 		const images = items.filter(p => p.image && (imageProviders[p.id] || p.id === val("ImageProvider")));
-		for (const p of images) p.imageLabel = imageLabel(p);
-		const drawName = p => p.label !== p.imageLabel && images.some(other => other !== p && other.imageLabel === p.imageLabel)
+		for (const p of images) p.imageLabel = imageModel(p) + (p.suffix || "");
+		const drawName = p => p.label !== p.imageLabel && images.some(other => other !== p && other.brand === p.brand && other.imageLabel === p.imageLabel)
 			? p.imageLabel + "（配置 " + p.label + "）" : p.imageLabel;
 		for (const [prefix, title] of Object.entries(TASKS)) {
 			const id = taskId(prefix);
@@ -718,7 +708,13 @@ function mount(boot) {
 			const first = prefix ? [{ value: "", label: image ? "不画图" : blocked ? "跟随对话（当前模型不支持识图）" : "跟随对话", disabled: blocked }] : [];
 			const taskLabel = p => image && p.oauth ? "请选择独立绘图配置" : image && p.image ? drawName(p) : p.label;
 			const choices = available.filter(p => image ? p.image && imageProviders[p.id] : !imageOnly(p) && (id !== "vision" || visionProviders.includes(p.id)) && (prefix || !draw || toolProviders.includes(p.id)));
-			const options = [...first, ...choices.map(p => ({ value: p.id, label: taskLabel(p) })).sort(byLabel)];
+			// 仅比较当前任务可选的型号，档位不同也可能来自不同供应商。
+			const modelOf = image ? imageModel : modelTitle;
+			const options = [...first, ...choices.map(p => {
+				const model = modelOf(p);
+				const duplicate = choices.some(other => other !== p && modelOf(other) === model);
+				return { value: p.id, label: taskLabel(p), supplier: duplicate ? p.brand : undefined };
+			}).sort((a, b) => byLabel(a, b) || compareNames(a.supplier, b.supplier))];
 			const display = selected ? taskLabel(selected) : pickProvider(val, name)?.missing ? "已删除的供应商" : first[0]?.label || "请选择";
 			const change = id => {
 				assign(prefix, id);
@@ -952,7 +948,7 @@ function mount(boot) {
 		{ id: "settings", label: "设置", glyph: "sliders", cards: ["general", "maintenance", "diagnostics", "about"] },
 	];
 
-	const BUILDERS = { hero: heroCard, stats: statsCard, history: historyCard, model: modelCard, picker, name: nameRow, tasks: taskCard, modes: modeCard, test: testCard, general: generalCard, diagnostics: diagnosticsCard, maintenance: maintenanceCard, about: aboutCard };
+	const BUILDERS = { hero: heroCard, stats: statsCard, history: historyCard, model: modelCard, tasks: taskCard, modes: modeCard, test: testCard, general: generalCard, diagnostics: diagnosticsCard, maintenance: maintenanceCard, about: aboutCard };
 
 	const build = id => {
 		if (id.startsWith("prompt:")) return promptCard(id.slice(7));
@@ -1635,27 +1631,25 @@ function mount(boot) {
 		switchEditor("custom:" + id, true);
 	}
 
-	async function deleteProvider(p) {
+	async function removeModels(models, group) {
 		if (saving) return toast("请等待当前保存完成。");
 		const base = view.providers[0];
-		const tasks = Object.keys(TASKS).filter(t => val(t + "Provider") === p.id);
+		const ids = new Set(models.map(p => p.id));
+		const tasks = Object.keys(TASKS).filter(t => ids.has(val(t + "Provider")));
 		const impact = tasks.map(t => {
 			if (t === "Image") return "绘图关闭";
 			if (t) return TASKS[t] + "跟随对话";
-			return p.id !== base.id && configured(base) ? "对话改用 " + base.label : "对话需重新配置";
+			return !ids.has(base.id) && configured(base) ? "对话改用 " + base.label : "对话需重新配置";
 		});
-		const message = ["从面板删除「" + p.label + "」及其密钥？", impact.join("，"), "保存后生效，放弃可恢复。"].filter(Boolean).join("\n");
-		if (!(await ask("删除模型配置", message, { confirm: "删除", danger: true }))) return;
-		removeModels([p]);
-	}
-
-	function removeModels(models) {
+		const title = group ? "删除供应商" : "删除模型配置";
+		const name = group ? [group.label, group.account].filter(Boolean).join(SEP) : models[0].label;
+		const scope = group ? "下的全部 " + models.length + " 个模型" : "";
+		const question = "删除「" + name + "」" + scope + (models[0].oauth ? "？账号会保留。" : "及其密钥？");
+		const message = [question, impact.join("，"), "保存后生效，放弃可恢复。"].filter(Boolean).join("\n");
+		if (!(await ask(title, message, { confirm: "删除", danger: true }))) return;
 		if (saving) return toast("请等待当前保存完成。");
 		closeSheet();
-		const ids = new Set(models.map(p => p.id));
-		for (const task of Object.keys(TASKS)) {
-			if (ids.has(val(task + "Provider"))) assign(task, task ? "" : view.providers[0].id);
-		}
+		for (const task of tasks) assign(task, task ? "" : base.id);
 		for (const p of models) {
 			if (p.custom) {
 				for (const field of [...view.customFields, "From"]) delete draft[fieldName(p.cid, field)];

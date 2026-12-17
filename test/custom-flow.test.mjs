@@ -20,7 +20,7 @@ const ask = (text = "你好") => siriBody([{ type: "text", text }]);
 const customArgs = (up, fields = {}, extra = {}) => ({
 	Provider: `custom:${ID}`,
 	CustomIds: ID,
-	Custom_ab12cd_Name: "我的中转",
+	Custom_ab12cd_Template: "relay",
 	Custom_ab12cd_URL: up.url,
 	Custom_ab12cd_Model: "m-1",
 	Custom_ab12cd_Key: "k-123",
@@ -45,7 +45,7 @@ const state = () => JSON.parse(surge.store.get("SiriLLM"));
 const responsesReply = (...parts) => ({ status: "completed", error: null, output: [{ type: "message", role: "assistant", content: parts.map(text => ({ type: "output_text", text })) }] });
 const openaiReply = content => ({ choices: [{ message: { role: "assistant", content } }] });
 
-test("自定义服务商（OpenAI 兼容）：Siri 的问话发到它的 /chat/completions，带上它的 User-Agent、额外请求头、额外请求体参数；回答里开头的思考去掉；状态里记的是它的名字", async t => {
+test("自定义服务商（OpenAI 兼容）：Siri 的问话发到它的 /chat/completions，带上它的 User-Agent、额外请求头、额外请求体参数；回答里开头的思考去掉；状态里记录模板名称", async t => {
 	const up = await startUpstream((_, res) => reply(res, openaiReply("<think>用户在打招呼</think>\n\n你好，世界！")));
 	t.after(() => up.close());
 	surge.reset();
@@ -59,7 +59,7 @@ test("自定义服务商（OpenAI 兼容）：Siri 的问话发到它的 /chat/c
 	assert.equal(request.body.enable_thinking, false);
 	assert.equal(request.body.model, "m-1");
 	assert.equal(state().last.provider, `custom:${ID}`);
-	assert.equal(state().last.label, "我的中转");
+	assert.equal(state().last.label, "中转");
 	assert.equal(state().last.model, "m-1");
 });
 
@@ -154,7 +154,7 @@ test("视觉智能 + 自定义服务商：识图能力设成「不能」就直�
 	t.after(() => up.close());
 	surge.reset();
 	const { json } = await trigger({ args: customArgs(up, { Vision: "no" }), headers: { "user-agent": AGENTS.vision }, body: visionBody([IMG]) });
-	assert.equal(json.content, noVisionText({ label: "我的中转", model: "m-1" }));
+	assert.equal(json.content, noVisionText({ label: "中转", model: "m-1" }));
 	assert.equal(up.requests.length, 0);
 	assert.equal(state().ok ?? 0, 0);
 	assert.equal(state().fail, 1);
@@ -166,7 +166,7 @@ test("视觉智能：服务商说图片有问题（模型不能识图）时，�
 	t.after(() => up.close());
 	surge.reset();
 	const rejected = await trigger({ args: customArgs(up), headers: { "user-agent": AGENTS.vision }, body: visionBody([IMG]) });
-	assert.match(rejected.json.content, /请求失败\n服务商：我的中转 · m-1\n原因：上游返回 400：图片输入不受支持或格式有误。/);
+	assert.match(rejected.json.content, /请求失败\n服务商：中转 · m-1\n原因：上游返回 400：图片输入不受支持或格式有误。/);
 	assert.ok(rejected.json.content.endsWith(`\n${hint}`), rejected.json.content);
 
 	const other = await trigger({ args: customArgs(up, { URL: `${up.url}/bad` }), headers: { "user-agent": AGENTS.vision }, body: visionBody([IMG]) });

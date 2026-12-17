@@ -69,7 +69,7 @@ test("QX 登录只传短期票据，返回时刷新账号并保留草稿，取�
 	assert.ok(!panel.hasRow(CARD, "密钥"));
 	assert.deepEqual(panel.select(CARD, "响应速度").children.map(option => option.value), ["original", "fast"]);
 	assert.ok(panel.cardButton(CARD, "测试连接").disabled);
-	panel.type(panel.input(CARD, "配置名称"), "草稿名称");
+	panel.choose(panel.select(CARD, "响应速度"), "fast");
 	panel.button("Continue with ChatGPT").click();
 	await panel.settle();
 	const { ticket } = JSON.parse(qx.store.get("SiriLLMOAuthTicket"));
@@ -82,7 +82,7 @@ test("QX 登录只传短期票据，返回时刷新账号并保留草稿，取�
 	saveAccounts(account);
 	browser.dispatchEvent(new Event("focus"));
 	await panel.settle();
-	assert.equal(panel.input(CARD, "配置名称").value, "草稿名称");
+	assert.equal(panel.select(CARD, "响应速度").value, "fast");
 	panel.choose(panel.select(CARD, "账号"), account.id);
 	assert.equal(panel.value(CARD, "账号"), account.label);
 	assert.ok(!panel.cardButton(CARD, "测试连接").disabled);
@@ -169,12 +169,12 @@ test("QX GPT 副本按显示名称 ASCII 升序排列，传递 slug 和 Fast，�
 	assert.equal(entry.querySelector(".l1").textContent, "gpt-z");
 	assert.equal(entry.querySelector(".provider-account"), null);
 	const meta = entry.querySelector(".provider-meta");
-	assert.equal(meta.querySelector(".provider-modes").textContent, "思考 默认速度 Fast");
+	assert.equal(meta.querySelector(".provider-modes").textContent, "思考 默认 · 响应 Fast");
 	assert.equal(meta.querySelector(".badge").textContent, "对话通过");
 	entry.click();
 	const dialog = panel.section(CARD).querySelector(".editor-mask");
 	assert.equal(dialog.querySelector(".sheet-head").querySelector("strong").textContent, "模型设置");
-	assert.deepEqual(panel.labels(CARD), ["模型", "思考强度", "响应速度", "配置名称"]);
+	assert.deepEqual(panel.labels(CARD), ["模型", "思考强度", "响应速度"]);
 	assert.doesNotMatch(dialog.textContent, /认证方式|管理账号|刷新账号|额度|API Key|hotmail/);
 	assert.equal(panel.input(CARD, "模型").value, "gpt-z");
 	assert.match(panel.value(CARD, "响应速度"), /Fast · 实测通过/);
@@ -205,7 +205,7 @@ test("QX 二级添加模型沿用原 ChatGPT 账号，保留原型号和任务",
 	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set: settings }) });
 	openChatGPTGroup(panel);
 	panel.button("添加模型").click();
-	assert.deepEqual(panel.labels(CARD), ["模型", "思考强度", "响应速度", "配置名称"]);
+	assert.deepEqual(panel.labels(CARD), ["模型", "思考强度", "响应速度"]);
 	panel.type(panel.input(CARD, "模型"), "gpt-b");
 	panel.cardButton(CARD, "完成").click();
 	panel.button("保存").click();
@@ -323,7 +323,7 @@ test("QX 刷新后仅供应商保留测试状态，概览与任务分配清空�
 	assert.equal(restored.section("任务分配").querySelector(".check-feedback"), null);
 });
 
-test("QX 按账号分开显示 ChatGPT，直接添加和删除只影响当前账号下的模型", async t => {
+test("QX 按账号分开显示 ChatGPT，确认删除供应商只移除当前账号下的模型", async t => {
 	qx.reset();
 	const other = { ...account, id: "c".repeat(32), sub: "other", label: "v***@example.org" };
 	saveAccounts(account, other);
@@ -347,6 +347,17 @@ test("QX 按账号分开显示 ChatGPT，直接添加和删除只影响当前账
 	selectOther();
 	assert.deepEqual(panel.sheet().findAll(el => el.hasClass("provider")).map(el => el.querySelector(".l1").textContent), ["gpt-a", "gpt-b"]);
 	panel.button("删除").click();
+	assert.equal(panel.dialog().querySelector("h3").textContent, "删除供应商");
+	assert.match(panel.dialog().textContent, /ChatGPT.*v\*{3}@example\.org.*2 个模型.*账号会保留/);
+	assert.doesNotMatch(panel.dialog().textContent, /密钥|mock-access-token|u\*{3}@example/);
+	panel.answer("取消");
+	await panel.settle();
+	assert.ok(panel.sheet());
+	assert.equal(panel.barShown(), false);
+	panel.button("删除").click();
+	panel.answer("删除");
+	await panel.settle();
+	assert.equal(groups().length, 1);
 	panel.button("保存").click();
 	await panel.settle();
 	assert.deepEqual(readSettings(), settings);
@@ -467,8 +478,8 @@ test("QX 旧 GPT 绘图配置切换账号模式后需重新选择绘图供应商
 	panel.choose(panel.select(CARD, "账号"), account.id);
 	assert.match(panel.section(CARD).textContent, /回答长度上限不生效/);
 	assert.equal(panel.value(CARD, "响应速度"), "默认");
-	assert.doesNotMatch(panel.input(CARD, "配置名称").getAttribute("placeholder"), /Fast/);
 	panel.button("完成").click();
+	assert.doesNotMatch(panel.value("任务分配", "对话"), /Fast/);
 	assert.equal(panel.value("任务分配", "绘图"), "请选择独立绘图配置");
 	panel.button("放弃").click();
 	assert.match(panel.value("任务分配", "绘图"), /gpt-image/);

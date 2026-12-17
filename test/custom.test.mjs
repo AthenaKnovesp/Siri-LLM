@@ -23,7 +23,7 @@ test("parseIds：按逗号拆开，去空白、转小写、去重，认不得的
 test("customName / parseCustomName：设置项的名字拆得回去；别的名字、大写编号、没有的项都不算", () => {
 	assert.equal(customName("ab12cd", "URL"), "Custom_ab12cd_URL");
 	for (const field of CUSTOM_FIELDS) assert.deepEqual(parseCustomName(customName("ab12cd", field)), { id: "ab12cd", field });
-	for (const bad of ["Custom_ab12cd_Nope", "Custom_AB12CD_URL", "Custom_ab_URL", "custom_ab12cd_URL", "Custom_ab12cd_", "RelayURL", "CustomIds", "Custom_ab12cd_URLx", "xCustom_ab12cd_URL"]) assert.equal(parseCustomName(bad), null, bad);
+	for (const bad of ["Custom_ab12cd_Nope", "Custom_ab12cd_Name", "Custom_AB12CD_URL", "Custom_ab_URL", "custom_ab12cd_URL", "Custom_ab12cd_", "RelayURL", "CustomIds", "Custom_ab12cd_URLx", "xCustom_ab12cd_URL"]) assert.equal(parseCustomName(bad), null, bad);
 });
 
 test("编号和 Provider 的写法：custom:<编号>，不分大小写；不合规矩的不认", () => {
@@ -70,15 +70,15 @@ test("parseBody：留空表示没有；要是 JSON 对象；数组、数字、�
 	assert.equal(({}).polluted, undefined);
 });
 
-test("readCustom：手填名称优先，留空时用模板名称；模板不改变连接设置", () => {
+test("readCustom：忽略旧配置名，使用模板名称；模板不改变连接设置", () => {
 	for (const { id, name } of TEMPLATES) {
-		const args = profile({ Template: id, Name: "  ", URL: "https://relay.test/v1", Model: "m" });
+		const args = profile({ Template: id, URL: "https://relay.test/v1", Model: "m" });
 		const config = resolveCustom(args, "ab12cd");
 		assert.equal(config.label, name);
 		assert.equal(config.baseURL, "https://relay.test/v1");
 		assert.equal(config.format, "openai");
 	}
-	assert.equal(readCustom(profile({ Template: "openrouter", Name: " 写作 " }), "ab12cd").name, "写作");
+	assert.equal(readCustom(profile({ Template: "openrouter", Name: "写作" }), "ab12cd").name, "OpenRouter");
 	for (const Template of ["", "unknown", "__proto__", ["openrouter"]]) {
 		assert.equal(readCustom(profile({ Template }), "ab12cd").name, "未命名服务商");
 	}
@@ -89,10 +89,10 @@ test("readCustom：没填的项用默认值；格式、识图、长度字段认�
 	assert.deepEqual(blank, { id: "ab12cd", exists: false, name: "未命名服务商", format: "openai", url: "", key: "", model: "", vision: "auto", userAgent: "", headers: {}, body: {}, tokensField: "" });
 
 	const full = readCustom(
-		profile({ Name: " 我的中转 ", Format: "responses", URL: " https://x.test/v1 ", Key: "Bearer sk-1", Model: "m1", Vision: "no", UserAgent: "Claude-Code/1.0", Headers: "X-A: 1", Body: '{"a":1}', TokensField: "max_completion_tokens" }),
+		profile({ Template: "relay", Format: "responses", URL: " https://x.test/v1 ", Key: "Bearer sk-1", Model: "m1", Vision: "no", UserAgent: "Claude-Code/1.0", Headers: "X-A: 1", Body: '{"a":1}', TokensField: "max_completion_tokens" }),
 		"ab12cd",
 	);
-	assert.deepEqual(full, { id: "ab12cd", exists: true, name: "我的中转", format: "responses", url: "https://x.test/v1", key: "sk-1", model: "m1", vision: "no", userAgent: "Claude-Code/1.0", headers: { "X-A": "1" }, body: { a: 1 }, tokensField: "max_completion_tokens" });
+	assert.deepEqual(full, { id: "ab12cd", exists: true, name: "中转", format: "responses", url: "https://x.test/v1", key: "sk-1", model: "m1", vision: "no", userAgent: "Claude-Code/1.0", headers: { "X-A": "1" }, body: { a: 1 }, tokensField: "max_completion_tokens" });
 
 	const odd = readCustom(profile({ Format: "gemini", Vision: "maybe", TokensField: "max_foo", Headers: "坏掉", Body: "{坏掉}" }), "ab12cd");
 	assert.deepEqual([odd.format, odd.vision, odd.tokensField, odd.headers, odd.body], ["openai", "auto", "", {}, {}]);
@@ -106,11 +106,11 @@ test("readCustom：没填的项用默认值；格式、识图、长度字段认�
 
 test("resolveCustom：OpenAI 兼容 / Responses / Claude 格式——地址只写域名自动补 /v1，识图默认「能」，没填的高级项是 undefined", () => {
 	for (const format of ["openai", "responses", "anthropic"]) {
-		const cfg = resolveCustom(profile({ Name: "中转甲", Format: format, URL: "https://relay.test", Key: "k", Model: "m" }), "ab12cd");
+		const cfg = resolveCustom(profile({ Template: "relay", Format: format, URL: "https://relay.test", Key: "k", Model: "m" }), "ab12cd");
 		assert.deepEqual(cfg, {
 			ok: true,
 			provider: "custom:ab12cd",
-			label: "中转甲",
+			label: "中转",
 			format,
 			baseURL: "https://relay.test/v1",
 			key: "k",
@@ -141,7 +141,7 @@ test("resolveCustom：识图、长度字段、User-Agent、请求头、请求体
 });
 
 test("resolveCustom：Azure——地址整理成资源地址，api-version 从地址里取（没有就用默认），模型处是部署名", () => {
-	const cfg = resolveCustom(profile({ Name: "Azure 甲", Format: "azure", URL: "https://res.openai.azure.com/openai/deployments/old/chat/completions?api-version=2025-01-01-preview", Model: "gpt4o-prod" }), "ab12cd");
+	const cfg = resolveCustom(profile({ Format: "azure", URL: "https://res.openai.azure.com/openai/deployments/old/chat/completions?api-version=2025-01-01-preview", Model: "gpt4o-prod" }), "ab12cd");
 	assert.equal(cfg.baseURL, "https://res.openai.azure.com");
 	assert.equal(cfg.apiVersion, "2025-01-01-preview");
 	assert.equal(cfg.model, "gpt4o-prod");
@@ -157,17 +157,17 @@ test("resolveCustom：失败时给出原因——不存在、地址没填或不�
 	assert.equal(gone.provider, "custom:ab12cd");
 	assert.equal(gone.label, "自定义服务商");
 
-	const noURL = resolveCustom(profile({ Name: "甲", Model: "m" }), "ab12cd");
-	assert.equal(noURL.error, "甲 的地址没填，或不是以 http:// 或 https:// 开头。");
-	assert.equal(noURL.label, "甲");
-	assert.equal(resolveCustom(profile({ Name: "甲", URL: "relay.test/v1", Model: "m" }), "ab12cd").error, "甲 的地址没填，或不是以 http:// 或 https:// 开头。");
-	assert.equal(resolveCustom(profile({ Name: "甲", Format: "azure", URL: "ftp://x", Model: "m" }), "ab12cd").error, "甲 的地址没填，或不是以 http:// 或 https:// 开头。");
+	const noURL = resolveCustom(profile({ Template: "relay", Model: "m" }), "ab12cd");
+	assert.equal(noURL.error, "中转 的地址没填，或不是以 http:// 或 https:// 开头。");
+	assert.equal(noURL.label, "中转");
+	assert.equal(resolveCustom(profile({ Template: "relay", URL: "relay.test/v1", Model: "m" }), "ab12cd").error, "中转 的地址没填，或不是以 http:// 或 https:// 开头。");
+	assert.equal(resolveCustom(profile({ Template: "azure", Format: "azure", URL: "ftp://x", Model: "m" }), "ab12cd").error, "Azure OpenAI 的地址没填，或不是以 http:// 或 https:// 开头。");
 
-	const noModel = resolveCustom(profile({ Name: "甲", URL: "https://r.test" }), "ab12cd");
-	assert.equal(noModel.error, "甲 的模型名称没填。");
-	assert.equal(resolveCustom(profile({ Name: "甲", Format: "azure", URL: "https://r.test" }), "ab12cd").error, "甲 的部署名没填。");
+	const noModel = resolveCustom(profile({ Template: "relay", URL: "https://r.test" }), "ab12cd");
+	assert.equal(noModel.error, "中转 的模型名称没填。");
+	assert.equal(resolveCustom(profile({ Template: "azure", Format: "azure", URL: "https://r.test" }), "ab12cd").error, "Azure OpenAI 的部署名没填。");
 	assert.equal(resolveCustom(profile({ URL: "https://r.test", Model: "" }), "ab12cd").label, "未命名服务商");
-	assert.equal(resolveCustom(profile({ Name: "乙", URL: "https://r.test" }), "ab12cd").model, "");
+	assert.equal(resolveCustom(profile({ URL: "https://r.test" }), "ab12cd").model, "");
 });
 
 test("normalizeAzureURL：只留资源地址；多写的 /openai、/openai/v1、整条接口地址都去掉；api-version 单独取出", () => {

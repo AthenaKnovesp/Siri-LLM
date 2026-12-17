@@ -16,7 +16,7 @@ const C = (field, id = ID) => `Custom_${id}_${field}`;
 /** 一份自定义服务商的设置（可以覆盖其中几项），连同编号清单 */
 const draft = (fields = {}, id = ID) => ({
 	CustomIds: id,
-	[C("Name", id)]: "我的中转",
+	[C("Template", id)]: "relay",
 	[C("Format", id)]: "openai",
 	[C("URL", id)]: "https://r.test/v1",
 	[C("Model", id)]: "m1",
@@ -37,7 +37,7 @@ const check = (name, raw) => {
 test("resolveConfig：Provider 填 custom:<编号> 就用那一份自定义服务商；其余（超时、提示词、画图、账号名）和内置的一样", () => {
 	const cfg = resolveConfig({ Provider: `custom:${ID}`, ...draft({ Key: "sk-1", Format: "responses" }), MaxTokens: "300", Timeout: "40", Policy: "我的节点" });
 	assert.equal(cfg.ok, true);
-	assert.deepEqual([cfg.provider, cfg.label, cfg.format, cfg.baseURL, cfg.key, cfg.model], [`custom:${ID}`, "我的中转", "responses", "https://r.test/v1", "sk-1", "m1"]);
+	assert.deepEqual([cfg.provider, cfg.label, cfg.format, cfg.baseURL, cfg.key, cfg.model], [`custom:${ID}`, "中转", "responses", "https://r.test/v1", "sk-1", "m1"]);
 	assert.deepEqual([cfg.maxTokens, cfg.timeout, cfg.policy, cfg.accountText], [300, 40, "我的节点", "{model} · {balance}"]);
 	assert.equal(cfg.image, null);
 	assert.match(cfg.system, /Siri 背后的智能助手/);
@@ -47,8 +47,8 @@ test("resolveConfig：自定义服务商没配好或已经删掉，给出原因�
 	const gone = resolveConfig({ Provider: `custom:${ID}` });
 	assert.deepEqual([gone.ok, gone.provider, gone.label], [false, `custom:${ID}`, "自定义服务商"]);
 	assert.match(gone.error, /找不到这个自定义服务商，可能已经删掉了/);
-	assert.match(resolveConfig({ Provider: `custom:${ID}`, ...draft({ URL: "" }) }).error, /我的中转 的地址没填/);
-	assert.match(resolveConfig({ Provider: `custom:${ID}`, ...draft({ Model: "" }) }).error, /我的中转 的模型名称没填/);
+	assert.match(resolveConfig({ Provider: `custom:${ID}`, ...draft({ URL: "" }) }).error, /中转 的地址没填/);
+	assert.match(resolveConfig({ Provider: `custom:${ID}`, ...draft({ Model: "" }) }).error, /中转 的模型名称没填/);
 	assert.equal(resolveConfig({ Provider: `custom:${ID}`, ...draft({ URL: "" }) }).issue, "地址有误");
 	assert.equal(resolveConfig({ Provider: `custom:${ID}`, ...draft({ Model: "" }) }).issue, "缺少模型");
 	assert.equal(resolveConfig({ Provider: `custom:${ID}`, ...draft({ Model: "", Format: "azure" }) }).issue, "缺少部署名");
@@ -67,7 +67,7 @@ test("resolveConfig：内置服务商的配置里多了 thirdParty（只有中�
 test("resolveImageConfig：自定义服务商也能画图（OpenAI 兼容或 Responses 格式），模型名取 ImageModel，地址、密钥、User-Agent、请求头用它自己的", () => {
 	for (const format of ["openai", "responses"]) {
 		const image = resolveImageConfig({ ImageProvider: `custom:${ID}`, ImageModel: "img-1", ...draft({ Key: "sk-1", Format: format, UserAgent: "UA/1", Headers: "X-A: 1" }) });
-		assert.deepEqual(image, { ok: true, provider: `custom:${ID}`, label: "我的中转", baseURL: "https://r.test/v1", key: "sk-1", model: "img-1", extra: {}, userAgent: "UA/1", headers: { "X-A": "1" } }, format);
+		assert.deepEqual(image, { ok: true, provider: `custom:${ID}`, label: "中转", baseURL: "https://r.test/v1", key: "sk-1", model: "img-1", extra: {}, userAgent: "UA/1", headers: { "X-A": "1" } }, format);
 	}
 	const plain = resolveImageConfig({ ImageProvider: `custom:${ID}`, ImageModel: "img-1", ...draft() });
 	assert.equal("userAgent" in plain, false);
@@ -92,9 +92,9 @@ test("resolveImageConfig：自定义服务商指到 Google 时画图走原生 :g
 });
 
 test("resolveImageConfig：Claude 格式和 Azure 的不能画图；没填 ImageModel、地址、已经删掉的都说明原因", () => {
-	for (const format of ["anthropic", "azure"]) assert.match(resolveImageConfig({ ImageProvider: `custom:${ID}`, ImageModel: "i", ...draft({ Format: format }) }).error, /我的中转 的接口格式不能画图，画图要选 OpenAI 兼容或 OpenAI Responses 格式的服务商/, format);
+	for (const format of ["anthropic", "azure"]) assert.match(resolveImageConfig({ ImageProvider: `custom:${ID}`, ImageModel: "i", ...draft({ Format: format }) }).error, /中转 的接口格式不能画图，画图要选 OpenAI 兼容或 OpenAI Responses 格式的服务商/, format);
 	assert.match(resolveImageConfig({ ImageProvider: `custom:${ID}`, ...draft() }).error, /画图的模型名称（ImageModel）没填/);
-	assert.match(resolveImageConfig({ ImageProvider: `custom:${ID}`, ImageModel: "i", ...draft({ URL: "" }) }).error, /我的中转 的地址没填/);
+	assert.match(resolveImageConfig({ ImageProvider: `custom:${ID}`, ImageModel: "i", ...draft({ URL: "" }) }).error, /中转 的地址没填/);
 	assert.match(resolveImageConfig({ ImageProvider: `custom:${ID}`, ImageModel: "i" }).error, /画图用的自定义服务商找不到了/);
 	assert.match(resolveImageConfig({ ImageProvider: "nope" }).error, /ImageProvider 填得不对（nope）。可以填：grok、openai、gemini、relay/);
 	assert.deepEqual(IMAGE_PROVIDERS, ["grok", "openai", "gemini", "relay"], "内置的能画图的几家没变");
@@ -113,10 +113,7 @@ test("CustomIds：整理成小写、去重、逗号隔开；编号不对、超�
 	assert.equal(check("CustomIds", many.split(",").slice(0, 20).join(",")).value.split(",").length, 20);
 });
 
-test("自定义服务商的各项设置：名称、格式、地址、密钥、模型、识图、User-Agent、长度字段的规则", () => {
-	assert.deepEqual(check(C("Name"), "  甲  "), { value: "甲" });
-	assert.match(check(C("Name"), "x".repeat(31)).error, /服务商名称太长了，最多 30 个字/);
-	assert.match(check(C("Name"), "第一行\n第二行").error, /服务商名称里不能有换行或特殊字符/);
+test("自定义服务商的各项设置：格式、地址、密钥、模型、识图、User-Agent、长度字段的规则", () => {
 	assert.deepEqual(check(C("Format"), " Azure "), { value: "azure" });
 	assert.deepEqual(check(C("Format"), ""), { value: "" });
 	assert.match(check(C("Format"), "gemini").error, /接口格式只能选：OpenAI 兼容、OpenAI Responses、Claude 格式、Azure OpenAI/);
@@ -157,7 +154,7 @@ test("Provider / ImageProvider 认 custom:<编号>（规范成小写）；不认
 	assert.deepEqual(check("ImageProvider", "relay"), { value: "relay" });
 	assert.match(check("ImageProvider", "deepseek").error, /绘图只支持：grok、openai、gemini、relay，或者 OpenAI 兼容格式的自定义服务商/);
 	assert.deepEqual(check(C("Nope"), "x"), { error: `不认识的设置项：${C("Nope")}` });
-	assert.deepEqual(check("Custom_AB12CD_Name", "x"), { error: "不认识的设置项：Custom_AB12CD_Name" });
+	assert.deepEqual(check("Custom_AB12CD_Model", "x"), { error: "不认识的设置项：Custom_AB12CD_Model" });
 	assert.equal(isSettingName("Provider"), true);
 	assert.equal(isSettingName("CustomIds"), true);
 	assert.equal(isSettingName(C("Headers")), true);
@@ -172,7 +169,7 @@ test("Provider / ImageProvider 认 custom:<编号>（规范成小写）；不认
 test("saveSettings：CustomIds 里没有的编号，它的设置项一起删掉（删除服务商就是改编号清单）；留着的不受影响", () => {
 	fresh();
 	saveSettings({ set: { ...draft({ Key: "k1" }), ...draft({ Key: "k2" }, "x9y8z7"), CustomIds: "ab12cd,x9y8z7", Provider: "custom:x9y8z7" } });
-	assert.equal(Object.keys(readSettings()).filter(name => name.startsWith("Custom_")).length, 10, "两份各 5 项：名称、格式、地址、模型、密钥");
+	assert.equal(Object.keys(readSettings()).filter(name => name.startsWith("Custom_")).length, 10, "两份各 5 项：模板、格式、地址、模型、密钥");
 
 	saveSettings({ set: { CustomIds: "ab12cd" } });
 	const left = readSettings();
@@ -187,13 +184,13 @@ test("saveSettings：CustomIds 里没有的编号，它的设置项一起删掉�
 
 test("saveSettings：没有对应编号的残留设置项存不进去；remove 也可以点名删自定义服务商的设置项", () => {
 	fresh();
-	saveSettings({ set: { [C("Name")]: "孤儿" } });
+	saveSettings({ set: { [C("Model")]: "orphan" } });
 	assert.deepEqual(readSettings(), {});
 	saveSettings({ set: draft({ Headers: "X-A: 1" }) });
 	assert.ok(C("Headers") in readSettings());
 	saveSettings({ remove: [C("Headers")] });
 	assert.ok(!(C("Headers") in readSettings()));
-	assert.equal(readSettings()[C("Name")], "我的中转");
+	assert.equal(readSettings()[C("Template")], "relay");
 });
 
 test("删除自定义服务商时，清除引用它的任务服务商和模型，保留其他任务", () => {
@@ -209,7 +206,7 @@ test("clearSettings：默认全清；keepCustom 只保留自定义服务商（�
 	saveSettings({ set: { ...draft({ Key: "k1" }), Provider: "claude", Timeout: "70" } });
 	clearSettings({ keepCustom: true });
 	const kept = readSettings();
-	assert.equal(Object.keys(kept).length, 6, "编号清单 + 名称、格式、地址、模型、密钥");
+	assert.equal(Object.keys(kept).length, 6, "编号清单 + 模板、格式、地址、模型、密钥");
 	assert.deepEqual(Object.keys(kept).filter(name => !name.startsWith("Custom")), [], "只剩自定义服务商的");
 	assert.equal(kept.CustomIds, ID);
 	assert.equal(kept[C("Key")], "k1");
@@ -229,7 +226,7 @@ test("loadArgs：自定义服务商的设置和别的设置一起并进参数，
 	const args = loadArgs();
 	assert.equal(args.GrokKey, "module-key");
 	assert.equal(args[C("URL")], "https://r.test/v1");
-	assert.equal(resolveConfig(args).label, "我的中转");
+	assert.equal(resolveConfig(args).label, "中转");
 });
 
 // ---------- 设置面板的后端接口 ----------
@@ -256,14 +253,14 @@ test("save + state：保存的自定义服务商出现在 values 里，密钥只
 	assert.equal(view.values.Provider, `custom:${ID}`);
 	assert.equal(view.values.CustomIds, ID);
 	assert.deepEqual(
-		["Name", "Format", "URL", "Model", "Vision", "UserAgent", "TokensField"].map(field => view.values[C(field)]),
-		["我的中转", "openai", "", "m1", "no", "UA/1", "max_completion_tokens"],
+		["Template", "Format", "URL", "Model", "Vision", "UserAgent", "TokensField"].map(field => view.values[C(field)]),
+		["relay", "openai", "", "m1", "no", "UA/1", "max_completion_tokens"],
 	);
 	assert.deepEqual(view.secrets[C("Key")], { hint: "" });
 	assert.ok(!(C("Key") in view.values));
 	assert.ok(!JSON.stringify(view).includes("sk-custom-secret"), "密钥不会出现在响应里");
-	assert.deepEqual([view.config.ok, view.config.label, view.config.model], [true, "我的中转", "m1"]);
-	assert.deepEqual(view.saved.filter(name => name.startsWith("Custom_")).sort(), ["Name", "Format", "URL", "Key", "Model", "Vision", "UserAgent", "Headers", "Body", "TokensField"].map(field => C(field)).sort());
+	assert.deepEqual([view.config.ok, view.config.label, view.config.model], [true, "中转", "m1"]);
+	assert.deepEqual(view.saved.filter(name => name.startsWith("Custom_")).sort(), ["Template", "Format", "URL", "Key", "Model", "Vision", "UserAgent", "Headers", "Body", "TokensField"].map(field => C(field)).sort());
 
 	const blank = await api("save", { set: { [C("Key")]: "" } });
 	assert.equal(blank.secrets[C("Key")], null, "清除密钥：没有填");
@@ -274,17 +271,19 @@ test("save：自定义服务商的设置有一项不合规矩就整批不保存�
 	await assert.rejects(api("save", { set: draft({ URL: "ftp://x", Headers: "坏掉", Format: "gemini" }) }), error => error instanceof ApiError && error.status === 400 && /服务商地址要以 http/.test(error.message) && /额外请求头第 1 行/.test(error.message) && /接口格式只能选/.test(error.message));
 	assert.deepEqual(readSettings(), {});
 	await assert.rejects(api("save", { set: { [C("Nope")]: "x" } }), /不认识的设置项/);
+	await assert.rejects(api("save", { set: draft({ Name: "旧名称" }) }), /不认识的设置项：Custom_ab12cd_Name/);
+	assert.deepEqual(readSettings(), {});
 	await assert.rejects(api("save", { set: draft(), remove: ["Custom_ab12cd_Nope"] }), /要恢复的设置项不对/);
 });
 
 test("save：改编号清单就是删除服务商——它的设置、密钥都没了；另一份不受影响", async () => {
 	fresh({ Provider: "grok", GrokKey: "xai-abcdefghijkl" });
-	await api("save", { set: { ...draft({ Key: "k-one-0123456789" }), ...draft({ Key: "k-two-0123456789", Name: "第二份" }, "x9y8z7"), CustomIds: "ab12cd,x9y8z7" } });
+	await api("save", { set: { ...draft({ Key: "k-one-0123456789" }), ...draft({ Key: "k-two-0123456789", Model: "m2" }, "x9y8z7"), CustomIds: "ab12cd,x9y8z7" } });
 	const view = await api("save", { set: { CustomIds: "x9y8z7" } });
 	assert.equal(view.values.CustomIds, "x9y8z7");
-	assert.ok(!(C("Name") in view.values));
+	assert.ok(!(C("Model") in view.values));
 	assert.ok(!(C("Key") in view.secrets));
-	assert.equal(view.values[C("Name", "x9y8z7")], "第二份");
+	assert.equal(view.values[C("Model", "x9y8z7")], "m2");
 	assert.ok(view.secrets[C("Key", "x9y8z7")]);
 	assert.ok(!JSON.stringify(view).includes("k-one-0123456789"));
 });
@@ -297,7 +296,7 @@ test("reset：「恢复为模块参数」把面板里对模块参数的改动清
 	const view = await api("reset");
 	assert.equal(view.values.Provider, "grok", "Provider 退回模块参数");
 	assert.equal(view.values.Timeout, "60");
-	assert.equal(view.values[C("Name")], "我的中转", "自定义服务商还在");
+	assert.equal(view.values[C("Template")], "relay", "自定义服务商还在");
 	assert.ok(view.secrets[C("Key")]);
 	assert.deepEqual(
 		view.saved.filter(name => !name.startsWith("Custom")),
@@ -310,7 +309,7 @@ test("test：用草稿里还没保存的自定义服务商问一句（Responses 
 	t.after(() => up.close());
 	fresh({ Provider: "grok", GrokKey: "xai-abcdefghijkl" });
 	const result = await api("test", { values: { ...draft({ Format: "responses", URL: up.url, Key: "sk-draft-1", Headers: "X-A: 1", UserAgent: "UA/7" }), Provider: `custom:${ID}` }, prompt: "你好" });
-	assert.deepEqual([result.ok, result.label, result.model, result.reply], [true, "我的中转", "m1", "来自草稿"]);
+	assert.deepEqual([result.ok, result.label, result.model, result.reply], [true, "中转", "m1", "来自草稿"]);
 	assert.equal(up.requests[0].url, "/v1/responses");
 	assert.equal(up.requests[0].headers.authorization, "Bearer sk-draft-1");
 	assert.equal(up.requests[0].headers["x-a"], "1");
@@ -359,7 +358,7 @@ test("draw：用自定义服务商画图，请求带它的请求头；Claude 格
 	t.after(() => up.close());
 	fresh();
 	const ok = await api("draw", { values: { ...draft({ URL: up.url, Key: "sk-1", Headers: "X-A: 1" }), ImageProvider: `custom:${ID}`, ImageModel: "img-1" }, prompt: "一只猫" });
-	assert.deepEqual([ok.ok, ok.label, ok.model, ok.width, ok.height], [true, "我的中转", "img-1", 64, 48]);
+	assert.deepEqual([ok.ok, ok.label, ok.model, ok.width, ok.height], [true, "中转", "img-1", 64, 48]);
 	assert.equal(up.requests[0].url, "/v1/images/generations");
 	assert.equal(up.requests[0].body.model, "img-1");
 	assert.equal(up.requests[0].body.prompt, "一只猫");

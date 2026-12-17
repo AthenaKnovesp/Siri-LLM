@@ -81,11 +81,11 @@ test("state：服务商清单包含每家的默认模型、能不能画图、能
 	assert.equal(by("relay").image.model, "");
 });
 
-test("state：原品牌和别名分别返回，副本按任务读取独立配置", async () => {
+test("state：同品牌副本按任务读取独立配置", async () => {
 	fresh({ Provider: "openai", OpenAIKey: "original-key" });
 	const set = {
-		OpenAIName: "日常", OpenAIEffort: "low", OpenAISpeed: "original", OpenAIImageModel: "image-a", RelayName: "备用",
-		CustomIds: "abc", Custom_abc_Builtin: "openai", Custom_abc_Name: "写手", Custom_abc_Key: "second-secret",
+		OpenAIEffort: "low", OpenAISpeed: "original", OpenAIImageModel: "image-a",
+		CustomIds: "abc", Custom_abc_Builtin: "openai", Custom_abc_Key: "second-secret",
 		Custom_abc_Effort: "high", Custom_abc_Speed: "fast", Custom_abc_ImageModel: "image-b", ComposeProvider: "custom:abc",
 	};
 	await api("save", { set });
@@ -99,6 +99,25 @@ test("state：原品牌和别名分别返回，副本按任务读取独立配置
 	assert.ok(!JSON.stringify(view).includes("second-secret"));
 	assert.equal(view.modes.chat.preview.effort, "low");
 	assert.deepEqual(view.modes.compose.preview, { format: "responses", tools: false, selectedEffort: "high", selectedSpeed: "fast", effort: "high", speed: "fast" });
+});
+
+test("旧配置名称不参与显示或保存，原有任务绑定和模型仍然生效", async () => {
+	fresh({ Provider: "openai", OpenAIKey: "original-key" });
+	const names = { OpenAIName: "旧主账号", Custom_abc_Name: "旧写作" };
+	const settings = {
+		...names, ComposeProvider: "custom:abc", CustomIds: "abc", Custom_abc_Template: "relay",
+		Custom_abc_URL: "https://relay.test/v1", Custom_abc_Model: "writer",
+	};
+	surge.store.set("SiriLLMSettings", JSON.stringify(settings));
+	const view = await api("state");
+	assert.equal(view.modes.chat.label, "GPT");
+	assert.deepEqual([view.modes.compose.label, view.modes.compose.model], ["中转", "writer"]);
+	assert.ok(!view.customFields.includes("Name"));
+	for (const name of Object.keys(names)) {
+		assert.ok(!(name in view.values) && !view.saved.includes(name));
+		await rejects(api("save", { set: { [name]: "新名称", Provider: "grok" } }), 400, /不认识的设置项/);
+	}
+	assert.deepEqual(readSettings(), settings);
 });
 
 test("新增模型：草稿沿用已保存的连接，保存时复制凭据并保留新型号，面板只返回脱敏地址", async () => {
@@ -219,7 +238,7 @@ test("save：HTTP 错误只回传冲突服务商和受影响任务，未分配�
 test("models、model-capabilities 和 test：编辑同品牌另一份配置时沿用其官方地址和默认模型，保留原分配", async t => {
 	fresh({ Provider: "openai", OpenAIKey: "primary", OpenAIModel: "daily" });
 	const values = {
-		Provider: "custom:abc", CustomIds: "abc", Custom_abc_Builtin: "openai", Custom_abc_Name: "写手",
+		Provider: "custom:abc", CustomIds: "abc", Custom_abc_Builtin: "openai",
 		Custom_abc_Key: "second", Custom_abc_Effort: "high", Custom_abc_Speed: "fast", Custom_abc_URL: "https://other.test/v1",
 	};
 	const gets = stubHttp(t, "get", (_, done) => done(null, { status: 200 }, '{"data":[{"id":"gpt-6-luna"}]}'));
@@ -448,15 +467,15 @@ test("test：不写问题就问「只回复：pong」；问题太长会截断；
 	assert.equal(asked[2].length, 2000);
 });
 
-test("任务候选只包含当前配置测试通过的供应商，草稿、保存、改名和失败复测互不串用", async t => {
+test("任务候选只包含当前配置测试通过的供应商，草稿、保存和失败复测互不串用", async t => {
 	fresh({ Provider: "relay", RelayURL: "https://relay.test/v1", RelayModel: "daily", RelayEffort: "low", GrokKey: "grok", ImageProvider: "grok" });
 	const requests = stubHttp(t, "post", (_, done, n) => {
 		if (n >= 3) return done(null, { status: 401 }, '{"error":{"message":"bad key"}}');
 		done(null, { status: 200 }, '{"reasoning_effort":"low","choices":[{"message":{"content":"pong"}}]}');
 	});
 	const draft = {
-		CustomIds: "abc,def", Custom_abc_Name: "写作", Custom_abc_Model: "writer", Custom_abc_URL: "https://api.test/v1", Custom_abc_Key: "credential-writer",
-		Custom_def_Name: "同地址另一份", Custom_def_Model: "writer", Custom_def_URL: "https://api.test/v1", Custom_def_Key: "credential-writer",
+		CustomIds: "abc,def", Custom_abc_Model: "writer", Custom_abc_URL: "https://api.test/v1", Custom_abc_Key: "credential-writer",
+		Custom_def_Model: "writer", Custom_def_URL: "https://api.test/v1", Custom_def_Key: "credential-writer",
 	};
 	const caps = values => api("model-capabilities", { editingProvider: "custom:abc", values, cacheOnly: true });
 	const both = ["relay", "custom:abc"];
@@ -473,7 +492,7 @@ test("任务候选只包含当前配置测试通过的供应商，草稿、保�
 	assert.deepEqual((await caps(draft)).testedProviders, both);
 	assert.deepEqual(buildView().testedProviders, ["relay"], "未保存的供应商不出现在已保存候选中");
 	assert.deepEqual((await api("save", { set: draft })).testedProviders, both);
-	assert.deepEqual((await api("save", { set: { ImageProvider: "", SystemPrompt: "新提示词", Custom_abc_Name: "助手" } })).testedProviders, both);
+	assert.deepEqual((await api("save", { set: { ImageProvider: "", SystemPrompt: "新提示词" } })).testedProviders, both);
 	const before = await api("state");
 	assert.deepEqual(before.testedProviders, both);
 	const cleared = await api("clear-stats");
@@ -817,7 +836,7 @@ test("纯绘图配置：GPT 副本独立测试和分配使用同一绘图模型�
 	fresh({ Provider: "openai", OpenAIFormat: "openai", OpenAIKey: "daily-key", OpenAIModel: "gpt-4o", ImageProvider: "grok", GrokKey: "old-key" });
 	const editingProvider = "custom:paint";
 	const values = {
-		CustomIds: "paint", Custom_paint_Builtin: "openai", Custom_paint_Name: "画图",
+		CustomIds: "paint", Custom_paint_Builtin: "openai",
 		Custom_paint_Key: "paint-secret", Custom_paint_Model: "gpt-image-2", Custom_paint_ImageModel: "old",
 	};
 	const png = bytesToBase64(fakePng(64, 48));
