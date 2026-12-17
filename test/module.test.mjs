@@ -143,6 +143,16 @@ test("五个脚本、面板、MITM 三段配置互相对得上", () => {
 	assert.equal(find("hostname = "), `hostname = %APPEND% ${SIRI_HOST}, ${OAUTH_HOST}, ${IMAGE_HOST}, ${BAIDU_HOST}`);
 });
 
+test("Surge 五个入口都使用 WebView，只有对话与网页接口读取受限的请求体", () => {
+	for (const name of ["request", "account", "image", "web", "panel"]) {
+		const rule = find(`SiriLLM.${name} = `);
+		assert.match(rule, /, engine=webview, /);
+		const size = { request: 4194304, web: 262144 }[name];
+		assert.equal(rule.includes("requires-body=1"), size !== undefined);
+		assert.equal(/max-size=(\d+)/.exec(rule)?.[1], size?.toString());
+	}
+});
+
 test("请求脚本的超时比「最多等」的上限大，保证先由脚本自己报错而不是被 Surge 掐断；图片脚本用二进制模式", () => {
 	const limit = resolveConfig({ GrokKey: "k", Timeout: "9999" }).timeout;
 	assert.ok(timeoutOf("SiriLLM.request") > limit, `${timeoutOf("SiriLLM.request")} 应大于 ${limit}`);

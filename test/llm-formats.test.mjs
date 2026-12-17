@@ -184,8 +184,8 @@ test("parseResponse（OpenAI Responses）：content 是字符串、拒绝回答�
 });
 
 test("parseResponse（OpenAI Responses）：服务商报错（HTTP 错误、失败状态）都抛出中文信息", () => {
-	assert.throws(() => parseResponse(401, JSON.stringify({ error: { message: "Incorrect API key" } })), error => error instanceof UpstreamError && error.status === 401 && /上游返回 401：Incorrect API key/.test(error.message));
-	assert.throws(() => parseResponse(200, JSON.stringify({ status: "failed", error: { message: "模型不存在", code: "model_not_found" }, output: [] })), /上游报错：.*模型不存在/);
+	assert.throws(() => parseResponse(401, JSON.stringify({ error: { message: "Incorrect API key" } })), error => error instanceof UpstreamError && error.status === 401 && /上游返回 401：密钥无效/.test(error.message));
+	assert.throws(() => parseResponse(200, JSON.stringify({ status: "failed", error: { message: "模型不存在", code: "model_not_found" }, output: [] })), /上游报错：模型不可用，请重新选择模型。/);
 });
 
 test("parseResponse（OpenAI Responses 的流式）：个别服务忽略 stream:false 仍返回 SSE，把 response.output_text.delta 拼起来；别的事件忽略；失败事件报错", () => {
@@ -199,7 +199,7 @@ test("parseResponse（OpenAI Responses 的流式）：个别服务忽略 stream:
 	const sse = `${events.map(item => `event: ${item.type}\ndata: ${JSON.stringify(item)}`).join("\n\n")}\n\n`;
 	assert.deepEqual(parseResponse(200, sse), { text: "你好", toolCalls: [] });
 	const failed = `event: response.failed\ndata: ${JSON.stringify({ type: "response.failed", response: { error: { message: "额度用完了" } } })}\n\n`;
-	assert.throws(() => parseResponse(200, failed), /上游报错：.*额度用完了/);
+	assert.throws(() => parseResponse(200, failed), /上游报错：额度不足，请检查可用额度。/);
 });
 
 const streamed = (...events) => parseResponse(200, events.map(event => "data: " + (event === "[DONE]" ? event : JSON.stringify(event))).join("\r\n\r\n"));
@@ -226,7 +226,7 @@ test("Responses：最终 output 明确为空或只有文字时清除旧工具，
 		assert.deepEqual(parseResponse(200, body, "", [], mode), { text: "半句", toolCalls: [] });
 		assert.equal(mode.accepted, undefined);
 	}
-	assert.deepEqual(streamed(done, { type: "response.output_item.done", item: end.response.output[0] }, "[DONE]").toolCalls, []);
+	assert.deepEqual(streamed(done, { type: "response.output_item.done", item: end.response.output[0] }, "[DONE]"), { text: "半句", toolCalls: [] });
 });
 
 test("SSE：后续正常结束标记不得覆盖截断、拒绝或异常结束", () => {
@@ -273,12 +273,12 @@ test("Chat：显式错误优先于同帧的 delta 和后续完成标记，错误
 	const partial = chatChunk({ content: "半句" });
 	const failed = chatChunk({ content: "" }, "error");
 	for (const error of [{ error: { message: "限流" } }, { type: "error", message: "限流" }, { type: "response.failed", response: { error: { message: "限流" } } }]) {
-		assert.throws(() => streamed(partial, { ...partial, ...error }, "[DONE]"), /上游报错：限流/);
+		assert.throws(() => streamed(partial, { ...partial, ...error }, "[DONE]"), /上游报错：请求频率受限/);
 	}
 	assert.throws(() => streamed(partial, failed, chatChunk({}, "stop"), "[DONE]"), /上游报错/);
 	assert.throws(() => parseResponse(200, JSON.stringify(failed)), /上游报错/);
 	const body = "data: " + JSON.stringify({ ...failed, error: { code: 429, message: "限流 secret-value" } });
-	assert.throws(() => parseResponse(200, body, "", ["secret-value"]), error => /限流/.test(error.message) && !error.message.includes("secret-value"));
+	assert.throws(() => parseResponse(200, body, "", ["secret-value"]), error => /请求频率受限/.test(error.message) && !error.message.includes("secret-value"));
 });
 
 test("Responses：带完整工具的完成事件后出现失败事件，不能提前放行工具", () => {
@@ -319,10 +319,10 @@ test("Responses SSE 参数分片与 done、completed 中的完整副本不重复
 		{ type: "response.function_call_arguments.delta", output_index: 1, delta: draw.arguments.slice(0, 6) },
 		{ type: "response.function_call_arguments.delta", output_index: 1, delta: draw.arguments.slice(6) },
 	];
-	assert.deepEqual(streamed(...parts, "[DONE]"), full);
+	assert.deepEqual(streamed(...parts, "[DONE]"), { text: "绘图", toolCalls: [] }, "[DONE] 不代表 Responses 完成");
 	parts.push({ type: "response.function_call_arguments.done", output_index: 1, arguments: draw.arguments });
 	parts.push({ type: "response.output_item.done", output_index: 1, item });
-	assert.deepEqual(streamed(...parts), full);
+	assert.deepEqual(streamed(...parts), { text: "绘图", toolCalls: [] }, "仅工具 done 不能执行");
 	assert.deepEqual(streamed(...parts, { type: "response.completed", response }), full);
 });
 
@@ -348,7 +348,7 @@ test("SSE 中断、参数类型错误、损坏的 JSON 不能触发绘图或泄�
 	assert.throws(() => streamed(start, chatChunk({}, "content_filter"), "[DONE]"), /拒绝/);
 	for (const args of ["{", "[]", "null", '{"prompt":42}', '{"caption":{}}']) {
 		const fn = { ...draw, arguments: args };
-		assert.throws(() => streamed(chatChunk({ tool_calls: [{ index: 0, function: fn }] }), "[DONE]"), UpstreamError);
+		assert.throws(() => streamed(chatChunk({ tool_calls: [{ index: 0, function: fn }] }, "tool_calls"), "[DONE]"), UpstreamError);
 	}
 	assert.throws(() => parseResponse(200, 'data: {"private":"secret"'), error => error instanceof UpstreamError && !error.message.includes("secret"));
 	assert.equal(streamed({ type: "response.refusal.delta", delta: "不能答复" }).text, "不能答复");
@@ -376,11 +376,11 @@ test("stripThinking：只去掉回答开头的思考（think / thinking / though
 	assert.equal(stripThinking(""), "");
 });
 
-test("stripThinking：不是开头的不动；开头的标签没收尾（被截断）也不动；标签对不上不动；正文里讲到标签的句子不动", () => {
+test("stripThinking：丢弃开头未闭合的思考，保留正文里提到的标签", () => {
 	assert.equal(stripThinking("答案是 <think>这个标签</think> 用来写思考。"), "答案是 <think>这个标签</think> 用来写思考。");
 	assert.equal(stripThinking("<think>想</think>正文<think>注解</think>"), "正文<think>注解</think>", "只去开头那一段，后面的不动");
-	assert.equal(stripThinking("<think>想到一半就断了"), "<think>想到一半就断了");
-	assert.equal(stripThinking("<think>一</thinking>答案"), "<think>一</thinking>答案");
+	assert.equal(stripThinking("<think>想到一半就断了"), "");
+	assert.equal(stripThinking("<think>一</thinking>答案"), "");
 	assert.equal(stripThinking("用 <think> 标签包住思考"), "用 <think> 标签包住思考");
 	assert.equal(stripThinking("普通回答\n\n<think>后面才出现</think>"), "普通回答\n\n<think>后面才出现</think>");
 	assert.equal(stripThinking("<thinker>不是思考标签</thinker>你好"), "<thinker>不是思考标签</thinker>你好");

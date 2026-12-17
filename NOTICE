@@ -14,3 +14,8 @@ node-forge 1.4.5（QX OAuth 身份令牌签名校验）
 作者：Digital Bazaar, Inc.；jsbn 作者：Tom Wu
 许可：BSD-3-Clause 和 jsbn 原许可，见 licenses/node-forge.txt
 来源：https://github.com/digitalbazaar/forge
+
+tiny-inflate 1.0.3（设置面板本地静态资源解压）
+作者：Devon Govett
+许可：MIT，全文见 licenses/tiny-inflate.txt
+来源：https://github.com/devongovett/tiny-inflate

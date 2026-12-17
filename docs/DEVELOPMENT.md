@@ -2,15 +2,20 @@
 
 ## 命令和目录
 
+测试、体积统计和基准使用当前源码，打包时设置 `write: false`。正式发布使用 `npm run build` 同步生成 `dist/` 和订阅文件。见[2.0 验收报告](VERIFICATION-2.0.md)。
+
+项目要求 Node.js 20.3 及以上。使用锁文件安装依赖，把性能测试与全量测试分开运行。
+
 ```bash
-npm test                         # 全部测试（不会访问外网）
-node dev/size.mjs                # 在内存中统计各脚本大小和占用最多的六个模块
-node dev/benchmark.mjs           # 使用模拟存储运行离线基准
-npm run build                    # 打包脚本并生成四个工具的配置
-npm run dev                      # 在电脑上预览设置面板
+npm ci
+npm test                        # 单元测试、模拟宿主及页面交互
+node dev/size.mjs               # 六个脚本大小及主要模块
+node dev/benchmark.mjs          # 会话、大图、长响应、指纹、面板
+node dev/request-benchmark.mjs  # QX 八类任务成对测量，另测续期与切换模型
+git diff --check
 ```
 
-`npm run dev` 之后打开 <http://localhost:5191/>（需要 Node 22.2 以上）。面板从空白配置启动，不提供模拟模型列表、对话、绘图或余额接口。预览沿用测试环境的网络限制，只允许访问 `http://127.0.0.1` 上的服务。查看界面和编辑设置无需接入服务商，数据只保存在内存中，重启即清空。看手机上的效果，把浏览器窗口调成手机宽度即可。改了 `src/web/web-style.mjs` 里的样式，刷新页面就能看到，不用重启（改 `src/web/web-client.mjs` 要重启）。
+需要发布时单独执行 `npm run build`，它会改写脚本和订阅。需要桌面预览时执行 `npm run dev`，在 Node 22.2 以上打开 <http://localhost:5191/>。面板以空配置启动，测试网络只允许访问本机 `127.0.0.1`。不提供模拟模型服务，数据只存在内存中。改动网页端逻辑后需重启，样式可刷新查看。
 
 用 `node dev/readme-preview.mjs` 启动 README 截图专用的只读预览，打开 <http://127.0.0.1:5192/>。预览模拟 Quantumult X 环境，内置六份模型配置和五条请求记录。供应商测试使用本地示例响应，不访问模型服务。
 
@@ -20,18 +25,19 @@ npm run dev                      # 在电脑上预览设置面板
 SIRI_SAMPLE=/路径/文字回答样本 SIRI_IMAGE_SAMPLE=/路径/画图回答样本 SIRI_COMPOSE_SAMPLE=/路径/创作回答样本 SIRI_VISION_HAR=/路径/视觉智能的抓包.har npm test
 ```
 
-在电脑上用打包好的脚本真实调用一次，不用等手机上的 Siri（会依次演示对话、账号名、面板，生成了图片的话还会把图取回来存到临时目录）：
+真实抓包可能含个人照片和凭据，请勿提交。只有在明确需要且接受费用时才使用 `e2e.mjs` 调用真实服务。它会读取已生成的发布文件，依次演示对话、账号名和面板，有图片时会存到临时目录。
 
 ```bash
 E2E_PROVIDER=deepseek E2E_KEY=你的密钥 node e2e.mjs
 E2E_PROVIDER=deepseek E2E_KEY=对话密钥 E2E_IMAGE_PROVIDER=openai E2E_IMAGE_KEY=画图密钥 node e2e.mjs "画一只小企鹅"
 ```
 
-目录：
+主要文件分工如下。
 
 ```
 src/entries/               六个独立脚本的入口，文件名由 bundle-options.mjs 指定
-src/siri/main.mjs         对话脚本：解析 Siri 请求 → 问模型 → （画图）→ 生成 Siri 响应
+src/siri/main.mjs         请求识别、开关、上下文、结果交付与记录
+src/siri/task.mjs         正式任务、绘图意图、调用和回答检查
 src/panel/account.mjs      账号信息脚本：生成账号名
 src/features/serve-image.mjs  本地图片脚本：返回存好的图片
 src/panel/panel.mjs        Surge 面板脚本
@@ -43,12 +49,17 @@ src/web/view.mjs         面板状态、任务预览和统计
 src/web/save.mjs         草稿合并、保存校验和落盘
 src/web/catalog.mjs      模型目录和能力查询
 src/web/diagnostics.mjs  连接、能力、绘图和余额测试
-src/oauth/                 QX 本机管理页面、OAuth 回调、身份验证和凭据轮换
+src/oauth/backend.mjs      QX 本机管理、登录回调、账号操作和版本状态
+src/oauth/session.mjs      登录和续期共用的令牌校验、轮换和失效处理
 src/security/chatgpt.mjs   QX 账号摘要、请求前身份核对和本机续期
 src/security/web-auth.mjs     设置面板的访问令牌
 src/web/web-page.mjs     设置面板的页面外壳、响应头（内容安全策略）、提示页
 src/web/web-icons.mjs    设置面板内嵌的图标和供应商品牌标志
-src/web/web-client.mjs   设置面板的网页端程序（在手机浏览器里运行；页面直接用它的源码）
+src/web/web-client.mjs   开发工具把网页端模块组合为可内联的脚本
+src/web/client/app.mjs   页面、编辑、保存、草稿与异步更新
+src/web/client/providers.mjs   编辑与分配共用的配置列表和名称
+src/web/client/tasks.mjs       任务、费用确认及对话与上下文测试
+src/web/client/diagnostics.mjs 请求详情、分组统计与设置页诊断
 src/web/web-style.mjs    设置面板的样式（纯色卡片、浅色和深色、手机底部标签栏 / 宽屏侧栏）
 src/config/settings.mjs     面板里保存的设置，和模块参数合并
 src/config/settings-rules.mjs  面板提交的值的校验规则（每个模块参数一条）
@@ -71,7 +82,8 @@ src/features/features.mjs     接管项：按 User-Agent 认出是哪个功能�
 src/core/headers.mjs      读请求头（名字不分大小写）
 src/config/config.mjs       参数解析与校验
 src/config/providers.mjs    服务商表（想再兼容一家，在这里加一行；`textOnly` 标出不能识图的型号，`body` 是对话请求里固定带的参数）
-src/config/custom.mjs       自定义服务商：设置项的名字、接口格式和模板、请求头 / 请求体参数的校验、整理成配置
+src/config/custom.mjs       自定义服务商设置、接口格式与请求头和请求体校验
+src/config/templates.mjs    仅供设置面板使用的服务商模板
 src/config/urls.mjs         服务商地址的整理（自动补 /v1、Azure 的资源地址和 api-version、认 Google 的地址）
 src/llm/index.mjs          对其他模块导出的模型调用接口
 src/llm/request.mjs        请求、工具声明、连接和配置指纹
@@ -93,27 +105,32 @@ src/core/constants.mjs    要拦截的主机名与 pattern
 src/config/argument-defaults.mjs   参数名、顺序和默认值
 src/build/arguments.mjs    构建时补充参数说明和选项
 src/build/module.mjs       生成四个配置：.sgmodule（Surge）、.lpx（Loon）、.quanx.conf（Quantumult X）、.stoverride（Stash）
-src/core/deps.mjs         统一从 util 取用工具；补上 Loon / Stash 删存储、Quantumult X 取二进制
+src/build/panel-assets.mjs  压缩面板资源和文案，构建时验证解压结果
+src/core/deps.mjs         原生存储、网络、响应与平台差异
+src/core/qx-fetch.mjs     QX 原生请求、策略、计时器与二进制
+src/core/records.mjs      历史、测试与诊断数据的字段校验
 dev/panel-server.mjs 在电脑上预览设置面板（npm run dev）
 test/fake-dom.mjs、test/panel-harness.mjs  在 Node 里运行设置面板网页端程序的假浏览器和测试台
+test/qx-device.mjs    供全任务测试和首用基准共用的模拟 QX 设备
 test/platform-env.mjs  Loon / Quantumult X / Stash 的假运行环境（Surge 的是 surge-env.mjs）
 test/platforms.test.mjs  检查四个配置文件的写法和一致性。platform-runtime.test.mjs 在四个平台的模拟环境里跑打包后的脚本
 test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明和代入；yaml-subset.mjs 是配套的严格 YAML 解析器
 ```
 
-- 为什么不用 util 的包入口：它在加载时会解析整个 `$argument`，日志开到 `DEBUG` 会把密钥打出来，它的 `qs.parse` 还会截断含 `=` 的值、遇到单独的 `%` 直接抛错。所以参数由 `src/config/config.mjs` 自己解析，只按需引入 util 的具体模块，见 `src/core/deps.mjs`。
-- 测试跑的是最终打包出来的脚本：放进一个只有 Surge（或 Loon / Quantumult X / Stash）全局变量的沙盒里，没有 Node 的 `require` / `process`。打包结果必须是纯 ASCII，所以源码里正则里的中文要写成 Unicode 转义。
-- 除 QX 可选账号后端，四个工具的差别主要在三处：配置文件的写法（`src/build/module.mjs`）、脚本交出结果的方式（`src/core/log.mjs` 的 `complete`）、存储删除和二进制请求（`src/core/deps.mjs`）。本地回复统一写成 Surge 的 `{response:{…}}`，放行统一写成 `{}`，由 `complete` 转成各工具认的格式。
-- 面板和构建脚本共用 `src/config/argument-defaults.mjs`。仅生成订阅时引入 `src/build/arguments.mjs` 中的说明和选项，避免把这些文本打包进面板。面板还可保存 `ComposeProvider`、`VisionProvider` 和各份供应商配置，由 `src/config/settings-rules.mjs` 校验。
-- Stash 的覆写参数（`arguments`）同样由参数表生成：只有 `1` / `0` 的做成 `switch`，有固定选项的做成 `select`，其余是 `input`。Stash 脚本的 `argument` 是字符串，所以每个脚本和磁贴写成 `{"名称":${args.名称|json},…}`，Stash 代入后脚本拿到一段 JSON 文本，`parseArgument` 解开它（开关的 `true` / `false` 变成 `1` / `0`）。万一 Stash 没有代入（模板原样留在 `$argument` 里），`parseArgument` 解析出来是空，设置面板里存的设置照常生效。
-- 设置面板的网页端程序（`src/web/web-client.mjs`）是一个自给自足的函数，页面把独立的客户端代码放进 `<script>`。测试在隔离的沙盒里用假浏览器运行它（也运行打包压缩后的版本），所以它引用了模块里的任何变量都会当场失败；同时检查它不使用 `innerHTML` 之类会把文字当成网页代码的接口。
-- 面板只注入一段带 nonce 的网页脚本。页面和样式测试检查静态背景、文字对比度、触控尺寸和减少动态效果的设置。
-- 对话请求和测试都把 `configId` 写入本地记录。`src/llm/request.mjs` 用不含用户问题和动态时间的实际请求参数计算 SHA-256 摘要。指纹不发给网页。旧记录仍可查看和计数，缺少指纹时不参与当前配置的状态和测试匹配。
-- 设置面板的 `state` 和 `save` 响应用 `saved` 与 `fromArgs` 中的参数名标识来源。单项恢复使用现有 `save` 的 `remove` 数组。`balance` 接受可选布尔值 `force`，默认复用缓存，手动刷新传 `true`。
-- 本地图片：Surge 单个存储值最大 4MB，所以按每块 3,000,000 个 base64 字符拆开存（`SiriLLMImage_<id>`、`SiriLLMImage_<id>_<序号>`，第一块带 `parts`）。单张最多 4 块（9 MB），所有图合计最多 6 块；写完新分块并保存索引后，才删除被淘汰的旧块。
-- 追问：Siri 接着问时发往 `/v1/sessions/<会话号>/responses`（抓包确认），请求里只有新的一句话和 `previous_choice_id`；这个地址不拦的话，请求会原样发给千问，千问返回 `session not exist or expired`，Siri 显示「无法从千问获得回答」。`SiriLLMSessions` 只保存消息、照片索引与会话归属，`SiriLLMPhotos` 单独保存追问照片。归属由服务商、实际接口、密钥和请求头计算，未标记归属的记录不会参与续聊。面板的 `clear-conversations` 清空这两项。视觉智能的追问请求里没有照片（抓包确认），不存的话模型只看到一句说明，会答「没收到图片」。各段对话的照片合计不超过 `KEEP_PHOTO_CHARS`（240 万个 base64 字符，给 Surge 单个存储值 4MB 的上限留足余量），超出的从最早的开始换成一句说明；照片写不进去时只存文字；模型不能识图时不存。追问的响应沿用地址里的会话号，开头不发 `session.created`：这一点是照首次回答推的，没抓到千问对追问的真实响应，只有 @Rabbit-Spec 在 iOS 和 Mac 上测试过这种写法。要对照，在设置里关掉「Siri 对话」接管，让千问真的答一次首问和一次追问，抓下来看。
-- 断流重发：连接被复用时，如果对方已经把它关掉，会报 `EOF`、`Connection reset by peer` 之类的错，原样重发一次通常就通（`src/llm/client.mjs` 的 `fetchWithRetry`，对话、画图、下载都走它）。只认这类错误：超时、DNS、证书不重发；剩下的时间不到 10 秒也不重发。不加 `Connection: close`，HTTP/2 不允许这个头。
-- 上游忙：抓包里 Gemini 回过一次 503（`UNAVAILABLE`，「This model is currently experiencing high demand」）。`fetchWithRetry` 对 503 隔 1 秒（util 的 `wait`，Surge 手册确认脚本支持 `setTimeout`）再发一次，同样只一次、剩不到 10 秒不发，重发的超时是剩下的秒数减去等的 1 秒。只认 503：429（限流或额度问题）、502 / 504（网关）、529（Claude 过载）不重发，要加再说。日志里会有「上游回 503（太忙），1 秒后重发一次」。
+## 脚本与平台边界
+
+- 在模拟宿主中执行内存打包后的六份独立脚本，检查严格模式、纯 ASCII、无运行时模块依赖，每份严格小于 200,000 B。入口仅按需引入 util 模块。直接导入包入口会在加载时解析模块参数，并可能在调试输出中带出凭据。
+- `bundle-options.mjs` 在构建时用 esbuild 消除未引用的模块。面板构建插件用 Acorn 区分字符串、模板与代码，用 Node 的 DEFLATE 压缩文案、样式、图标和页面脚本，逐字节校验。代理端仅用 `tiny-inflate` 还原内置数据。处理 API 时无需展开页面资源。不执行动态求值，浏览器仍只加载一段带 nonce 的脚本。测试同时运行源页面和打包页面。
+- `argument-defaults.mjs` 管理模块参数名和默认值，生成订阅时才引入说明和选项。Stash 将开关、选择或输入值以 `${args.名称|json}` 嵌入 JSON，解析时将布尔值转为 `1` 或 `0`。未替换的模板不会覆盖面板设置。
+- `complete` 按宿主转换响应。明确关闭且已识别的任务可以放行。QX 放行需要原样重发，只有此路径使用转发逻辑。无法识别、配置无效、授权失败及本地错误都在本机结束。当前脚本无法控制宿主跳过的请求，详见[接管边界](USAGE.md#工作原理)。
+- 重写、登录及图片入口分开。OAuth 的签名验证依赖仅进入本机后端。请求与面板脚本直接对经核对的账号续期，首问无需请求后端状态。后端仍处理登录、回调与管理。
+
+## 任务与等待时间
+
+- 脚本入口记录开始时间。解析、配置、授权、模型、输出解析、图片生成和下载共用剩余时间，交付前再次检查。QX 适配层把秒换成毫秒，同时设置脚本等待计时器。结束时在宿主支持的情况下释放计时器。脚本超时不代表远端已停止计费。未指定策略时省略 `opts.policy`。
+- QX 的 ChatGPT 推理每项正式任务最多一次，断线、503 或工具拒绝都直接报告。普通接口保留原有断线和 503 至多一次重试，剩余不足 10 秒不重试，503 等待 1 秒并重算剩余时间。普通接口对明确拒绝工具的处理见 `src/siri/task.mjs`。实际生成图片最多一次，下载沿用普通断线和 503 规则且不携带模型认证头。
+- ChatGPT 使用固定 Responses 地址。令牌到期前 5 分钟内且已到允许续期时间才申请轮换。等待已有续期的时限、标记有效期和单次轮换时限各自最多 10 秒，同时受任务预算约束。有效令牌直接使用。写回时核对账号与原凭据，授权失效、临时网络故障和用量暂停分开处理。详见[账号说明](USAGE.md#qx-登录-chatgpt)。
+- Chat、Responses、Claude 的 JSON 和流式结果共用结束状态和工具校验。一般接口可展示带中断提示的部分正文，不能执行工具、保存正常会话或通过测试。订阅要求完整的 Responses 结束事件。只有显式绘图意图和完整有效的已声明工具调用才能发起生成。
 
 ## 凭据与设置
 
@@ -127,13 +144,13 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 - `Provider`、`ComposeProvider`、`VisionProvider`、`ImageProvider` 保存任务分配。编辑对象仅在前端记录，获取模型和测试时临时传入相应的配置。保存时发生档位冲突，接口返回 `providerId` 和可选的 `task`，用于定位错误。
 - 内置服务使用品牌参数前缀。新增配置使用 `Custom_<编号>_` 前缀，`Builtin` 指向官方预设，留空表示自定义服务。每份配置保存自己的 `Name`、`Model`、`Key`、`Effort`、`Speed` 和适用的 `ImageModel`。任务只引用配置，写作和识图留空时跟随对话。旧版全局档位、任务档位和任务模型覆盖不再参与解析。`original` 使用请求体、服务商预设或上游默认值。
 - GPT API Key 默认使用 Responses，可选 Chat Completions。仅 QX 的 GPT 配置可使用 ChatGPT 账号，固定 Responses，速度独立读取 `AccountSpeed`，默认不指定，Fast 请求 `service_tier: "priority"`。其他官方服务用 API Key，自建接口可免密。
-- `state` 和 `model-capabilities` 返回普通候选 `testedProviders` 和带工具的对话候选 `toolProviders`。文字配置先核对本机 `connectionId`，再检查目标组合的档位。改名不改变连接指纹，清除统计保留测试记录。纯绘图配置单独核对绘图指纹。
+- `state` 和 `model-capabilities` 返回 `targets` 中的实际目标，另给出连接通过的 `testedProviders`、支持图片的 `visionProviders`、能带工具的 `toolProviders` 和冲突原因 `toolIssues`。文字配置先核对本机 `connectionId`，再检查目标组合的档位。改名不改变连接指纹，清除统计保留测试记录。纯绘图配置单独核对绘图指纹。
 - `models` 返回 `models`、`hidden`、`cache` 及可选 `warning`。`model-capabilities` 接受草稿 `values`、任务 `target`（`chat`、`compose`、`vision`）及可选的 `editingProvider`。两者共享目录，`force: true` 手动刷新。能力接口的 `cacheOnly: true` 只读本机，不能同时强制刷新。`state.modes` 给出已保存配置的三项预览。
-- 目录查询参考 [Magpie 的实时列表与能力合并](https://github.com/yetone/magpie/blob/6e7acb5ee271f5d041bed06b6a4816221bd6d563/internal/catalog/live.go)，只列出当前服务商返回的 ID。GPT API Key 查询 `/v1/models`，订阅读取账号目录。上游明确返回 `has_more` 和 `last_id` 时通过 `after_id` 翻页，Gemini 官方原生目录使用 `nextPageToken`。最多 20 页或 500 个模型，共享超时预算。翻页失败保留已有缓存。本地整理的 [models.dev](https://models.dev/) 型号资料只补充图标，不授予档位，也不向外部目录发送请求。
-- 目录按服务商、地址、协议、凭据和请求头的摘要隔离。索引 `SiriLLMModelIndex` 管理独立的 `SiriLLMModels_*` 记录，最多 26 个来源，合计 90 万字符。`SiriLLMModelChecks` 最多保存 100 条实测组合，另区分模型、规格、是否携带工具、思考和速度。缓存不按时间过期。`clear-model-cache` 删除目录和验证记录，保留设置、会话、余额及请求统计。
+- 目录查询参考 [Magpie 的实时列表与能力合并](https://github.com/yetone/magpie/blob/6e7acb5ee271f5d041bed06b6a4816221bd6d563/internal/catalog/live.go)，只列出当前服务商返回的 ID。GPT API Key 查询 `/v1/models`，订阅读取账号目录。上游明确返回 `has_more` 和 `last_id` 时通过 `after_id` 翻页，Gemini 官方原生目录使用 `nextPageToken`。最多 20 页或 500 个模型，共享超时预算。翻页失败保留已有缓存。本地型号提示只帮助显示和筛选，不能单独授予档位。列表按实际 ID 选择，保留旧型号，初次只渲染前 200 项。
+- 目录按服务商、地址、协议、凭据、请求头和请求体中的认证字段摘要隔离。失败时保留上次成功数据与时间，晚到的旧结果不能覆盖较新目录。索引 `SiriLLMModelIndex` 管理独立的 `SiriLLMModels_*` 记录，最多 26 个来源，合计 90 万字符。`SiriLLMModelChecks` 最多保存 100 条实测组合，另区分模型、规格、是否携带工具、思考和速度。缓存不按时间过期。`clear-model-cache` 删除目录和验证记录，仅留清理时间以阻止迟到的旧结果写回，不影响设置、会话、余额及请求统计。
 - `clear-stats` 只重置成功、失败、放行次数和请求记录（`last`、`history`），保留账号响应、连接与绘图测试记录，以及页面上的临时测试结果。
 - 设置页的「一键清除」调用 `clear-all`，清理对话、请求统计和模型缓存，同时删除账号响应和测试结果，返回更新后的面板状态。保留设置、余额和已生成的图片。
-- 连接测试、能力检测和请求历史的 `metrics.mode` 中，`selectedEffort/selectedSpeed` 表示面板指定值，`effort/speed` 表示最终请求，`reportedEffort/reportedSpeed` 为上游回报。只记录可识别的档位和非负整数 `reasoningTokens`。缺少回执时不推断档位，`accepted` 只说明参数组合是否被明确拒绝或返回了有效回答。
+- 连接测试、能力检测和请求历史的 `metrics.mode` 中，`selectedEffort/selectedSpeed` 表示面板指定值，`effort/speed` 表示最终请求，`reportedEffort/reportedSpeed` 为上游回报。仅采纳可识别的档位和可靠的用量字段。缺少回执时不推断档位，`accepted` 只说明参数组合是否被明确拒绝或返回了有效回答。
 
 ### 档位依据
 
@@ -150,57 +167,31 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 
 `conflict` 表示当前组合被明确禁止。`pending` 表示尚有待验证项，保留已有值，阻止对应正式请求、新分配和新启用的工具组合。仅主动连接测试和工具组合测试允许携带未知档位。试测成功与档位确认分别判断。除 Fast 降至 Standard 外，回执不匹配或缺失时仍保留待验证状态。耗时和思考 Token 数不能确认档位。
 
-维护官方表时逐项核对接口和型号，未列出的型号保留未知状态。
+官方表、实际发送字段、完成事件、工具限制和各家兼容路径详见[接口兼容性说明](API-COMPATIBILITY.md)。目录没有声明的型号仍可手动选择。正式请求不为查证能力而获取远程目录。
 
-- OpenAI 的[推理设置](https://developers.openai.com/api/docs/guides/reasoning)、[Fast](https://developers.openai.com/api/docs/guides/fast-mode)、[Ultrafast](https://developers.openai.com/api/docs/guides/ultrafast-mode) 和 [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)
-- Claude 的[思考模式](https://platform.claude.com/docs/en/build-with-claude/thinking)、[思考强度](https://platform.claude.com/docs/en/build-with-claude/effort) 和 [Fast](https://platform.claude.com/docs/en/build-with-claude/fast-mode)
-- DeepSeek 的[思考模式](https://api-docs.deepseek.com/guides/thinking_mode/)和[模型目录](https://api-docs.deepseek.com/api/list-models/)
-- [Gemini 的 OpenAI 兼容接口](https://ai.google.dev/gemini-api/docs/openai)和 [Grok 的推理设置](https://docs.x.ai/developers/model-capabilities/text/reasoning)
+## 草稿与测试
+
+- 面板提交改变任务绑定的 `save` 时带 `panel: true`。使用最终设置生成预览并核对新目标和连接资格，通过后一次写入。不主动调用模型。既有失效绑定可以保留，原有直接保存接口沿用原校验契约。保存过程中继续修改的字段留在草稿中。
+- `SiriLLM.connections` 按服务商和实际连接指纹匹配，`imageTests` 另按绘图请求匹配。各保留 26 条，容量不足时优先保留已保存的配置。同一服务商测试草稿 B 后取消可恢复 A 的资格。改名不使记录失效，变更地址、密钥、型号或请求参数时重新核对。
+- `test` 默认验证完整回答。`capability` 可选 `context`、`compose`、`vision` 和 `tools`。分别检查复述指定数字、正文与三条建议、识别内置图片、返回有效绘图工具。识图另以本地样例核对搜索卡片。工具试测不出图。`draw` 会实际生成并检查格式、尺寸和下载结果。
+- 概览和任务分配的批量检测共用一次费用确认。仅对已启用的任务执行，顺序为普通对话与多轮、已分配的实际绘图、写作、识图。将普通对话和多轮合并为一项。确认前通过已保存状态或 `cacheOnly: true` 获取目标。途中修改配置会停止余下测试，已发出的请求仍可能计费。
+- 批量请求带 `temporary: true`，`batch` 使用确认时预览返回的 `testRevision`。服务端按所有生效参数和登录归属的摘要核对同一配置，调用前后发现其他页面改过配置便返回 `changed: true`。批量检测不改连接、绘图或档位验证记录。单独的临时测试不会改连接资格。编辑器中的纯绘图测试用 `editingProvider` 指定目标，独立记录绘图资格，不会改写对话测试。
+
+## 会话、图片与清理
+
+- 追问请求形如 `/v1/sessions/<会话号>/responses`，可能仅携带新问题。脚本按会话号及认证归属补上历史，已携带历史时避免重复。身份包括配置、实际接口和凭据摘要。普通续期和原身份下换模型保留历史，切换账号、实际接口或重新授权后隔离。
+- `SiriLLMSessions` 保存消息和照片索引，最多 6 段，每段最多 24 条、24,000 字符，有效期一小时。`SiriLLMPhotos` 单独保存追问照片，总计最多 2,400,000 个 Base64 字符。纯文字不加载无关照片。照片无法保留时仍可保存文字。
+- `SiriLLMSearchCards` 保存搜索文字、预览标识及大小。新卡片的预览图单独保存在 `SiriLLMSearchPhoto_<preview>`，读取时核对同一次识别的标识。兼容旧内嵌照片。文字详情不读新卡片的图片。
+- 生成结果使用 `SiriLLMImage_<id>` 和编号分块，单块最多 3,000,000 个 Base64 字符。每张最多 4 块、9,000,000 字节，总计最多 5 张及 6 块。分块与索引写入成功后才回收旧块。解码前检查大小，读取时核对分块、新记录的 CRC32、格式与尺寸。CRC32 用于识别存储损坏，不能证明数据来源。损坏或缺图仅在本机返回错误。
+- `clear-conversations` 同时清除会话、追问照片和搜索卡片。清理时合并各项写入结果，宿主拒写或抛错会报告失败，已完成的部分仍可能生效。统计写入失败会尝试在 `SiriLLMStorageIssue` 留下时间，无法写入任何键时只能保留本次答复。
 
 ## 诊断和性能验证
 
-- `test` 不传 `capability` 时执行普通连接测试。传入 `tools`、`context`、`compose` 或 `vision` 时只运行对应样例，结果不覆盖连接测试。`tools` 检查 `generate_image` 是否带有效描述，不执行绘图。概览和任务分配的对话测试依次调用普通连接测试和 `context`，都传入 `temporary: true`。两项都通过才算成功，结果合并到 `ui.checks.chat`。两个入口的批量测试都按对话、绘图、写作、识图的顺序执行，跳过关闭的任务。批量测试仅在对话接管开启且已分配绘图模型时调用 `draw`。点击预览直接读取本次返回的图片。
-- 纯绘图配置在编辑器中单独调用 `draw`，传入 `editingProvider` 和草稿。成功后按实际绘图请求记录连接指纹，不覆盖最近的对话测试，不自动分配任务。普通配置仍沿用独立的 `ImageModel` 或预设图片模型。所有绘图测试按实际请求指纹记录到 `SiriLLM.imageTests`，最多保留 26 条，概览从 `config.image.testOk` 读取匹配的结果。测试图片和上游错误原文不写入这份记录。
-- `history[].metrics` 包括实际 HTTP 次数 `calls` 和按需记录的 `modelMs`、`imageMs`、`downloadMs`、`localMs`。总耗时从进入请求脚本算到组装完响应，含读取和保存前文，不含统计写入和交付给宿主的时间。模型阶段包含构造请求、等待、重发和解析。本地阶段是其余耗时。
-- `performance` 按功能、服务商、模型及发送的思考和速度档位分组。绘图仅按图片模型统计。`samples` 是成功计时样本数，`counted` 是有实际调用数的记录数。`balanceInfo` 提供缓存状态、是否刷新失败、毫秒时间戳和展示时间，原有 `balance` 仍为金额文本或 null。
-- JSON 和 SSE 解析都检查错误与结束状态。按序号合并 Chat、Responses、Claude 的工具分片，Responses 完成事件中的完整输出优先。显式错误会使请求失败，截断或断流的正文可显示，但不会执行工具或验证档位。只执行本次允许且实际声明的工具。
-- 会话从最近消息向前裁剪。纯文字会话跳过无关照片，带图会话的文字追问复用原照片索引，仅在内容或保留范围变化后更新照片存储。账号名称需要统计时复用同一份同步读取的状态，调试日志按需生成。
-- 运行 `node dev/benchmark.mjs` 可在模拟存储上复测纯文字、24 条消息、200 万字符照片、有另一段带照片的会话时的文字读写，1 万个 SSE 事件、配置指纹和三种面板状态。每项预热 5 轮，取后续 31 轮单次耗时的中位数。比较两个版本时保留同一份基准脚本，单独运行，避免与测试套件争用 CPU。
-- [Quantumult X 真机验收清单](QX-CHECKLIST.md) 单独记录设备结果，模拟测试不能替代手机验证。
-
-### 本地对照结果
-
-在 Linux、Node.js 24.22.3 下对比 `560035c` 和 `9adc861`。两个版本用同一份基准脚本，仅调整导入路径。交替运行三次，取各次中位数的中位数，单位为毫秒。测量使用内存存储，不包含手机磁盘、网络等待或模型生成时间。
-
-| 样本 | 改动前 | 改动后 |
-| --- | ---: | ---: |
-| 文字读写 | 0.0060 | 0.0061 |
-| 24 条消息读写 | 0.0464 | 0.0467 |
-| 带 200 万字符照片的会话读写 | 5.2197 | 5.4474 |
-| 另一段会话有大图时的文字读写 | 0.0208 | 0.0102 |
-| 解析 1 万个 SSE 文字事件 | 4.2937 | 4.5502 |
-| 配置指纹 | 0.0077 | 0.0267 |
-| 默认面板状态 | 0.0827 | 0.0907 |
-| 三个任务共用 500 个模型 | 1.4407 | 0.3935 |
-| 20 份已测试的自定义配置 | 0.5173 | 0.9885 |
-
-一次面板请求内复用已校验的模型目录和验证记录，三个任务共用大型目录时耗时下降约 73%。配置和连接指纹改用 SHA-256，加上凭据来源检查，多份独立配置的核对成本增加。大图和 SSE 的测量有波动，不据此推断真机快慢。
-
-### 脚本体积
-
-`bundle-options.mjs` 分别压缩样式和独立面板脚本，检查脚本解包结果与压缩前一致。生成页面时解包客户端脚本，面板 API 请求无需解包。
-
-用 `node dev/size.mjs` 复查内存打包结果。下表记录两个历史提交的字节数及当时的目标，仓库测试仍执行每个脚本小于 200,000 字节的限制。
-
-| 脚本 | 560035c | ef1a6df | 当时目标上限 |
-| --- | ---: | ---: | ---: |
-| Siri 请求 | 97,171 | 98,917 | 100,000 |
-| 账号 | 54,878 | 57,806 | 58,000 |
-| 本地图片 | 26,777 | 27,463 | 30,000 |
-| Surge 面板 | 73,159 | 74,837 | 76,000 |
-| 网页设置面板 | 198,587 | 193,373 | 195,000 |
-
-后续修改公共模块时需同时复查六个入口，尤其是账号脚本。
+- `history` 最多 20 条。`metrics.calls` 只统计模型推理，`imageCalls` 和 `downloadCalls` 分别统计生成与下载。续期单列。请求可带 `inputMs`、`configMs`、`authMs`、`networkMs`、`parseMs`、`imageMs`、`downloadMs`、`deliveryMs`。其中授权、网络和解析是 `modelMs` 的组成部分，不能重复相加。总耗时截至本机响应和会话处理结束，不含统计落盘与宿主回调。
+- `metrics.mode` 与 `imageUsage` 按上游可靠字段记录 `inputTokens`、`outputTokens`、`reasoningTokens` 和 `cachedTokens`。缺失显示未知，零保留。诊断保留阶段、错误类别及必要状态码，不保留请求正文、原始错误、照片或凭据。
+- `performance` 按任务、服务商、模型和实际档位分组，视觉搜索与询问分开，绘图归入图片模型。`samples` 为成功计时样本数，`counted` 为有调用次数的记录数。`balanceInfo` 附带缓存状态、刷新失败与更新时间。账号预览、上次账号脚本返回的名称和时间分开，手动检查不改实际记录。
+- 设置页的「刷新诊断」读取状态。仅 QX 会额外调用 `oauth` 的 `diagnostics: true`，访问本机 `/siri-llm/oauth/status`。无后台轮询，刷新不会保存草稿。
+- 两个基准脚本每项预热 5 轮，取后续 31 轮中位数。请以相同运行环境和样本独立测量。离线处理时间、调用次数和存储读写见[对照报告](VERIFICATION-2.0.md)。设备结果使用 [QX 真机清单](QX-CHECKLIST.md)单独记录。
 
 ## 自己托管脚本
 
@@ -216,7 +207,4 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 
 Surge、Loon 和 Stash 的图标地址由脚本前缀末尾的 `/dist` 替换为 `/docs/icon.png` 得到。前缀为空或不以 `/dist` 结尾时省略图标。Quantumult X 没有图标字段。
 
-## 没做的想法
-
-- 绘图的额外请求参数：自定义服务商和中转现在不能给画图请求加参数。可以加一个设置框，或对 `gpt-image*` 自动带 `output_format: "jpeg"`，让大图直接变小。
-- 超过上限时转成 JPEG：用 WebView 里的画布重新编码。画布在 Surge 的 WebView 里能不能用，还没验证。
+官方 QX 重写中，请求、账号、图片和网页脚本的地址附带对应文件 SHA-256 的前 12 位。可选后端片段在标签和官方脚本地址中标明版本。主配置里的后端片段需另行更新。自托管地址不自动附加查询参数。升级前后可按[升级说明](USAGE.md#升级到-20)核对版本和配置。

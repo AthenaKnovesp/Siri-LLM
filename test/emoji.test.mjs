@@ -152,7 +152,7 @@ test("Siri 里显示的各种回答（成功、配置错误、请求失败、画
 		await web();
 		noEmoji(surge.done.at(-1).response.body, "面板接口的响应");
 
-		// 放行时的通知：看不懂的请求、脚本出意外各一条
+		// 格式错误发送固定通知，统计写入失败不泄露其他信息
 		surge.notifications.length = 0;
 		setInput({ body: "不是 JSON", argument: deepseek });
 		await request();
@@ -166,8 +166,8 @@ test("Siri 里显示的各种回答（成功、配置错误、请求失败、画
 		} finally {
 			globalThis.$persistentStore.write = write;
 		}
-		assert.equal(surge.notifications.length, 2, "两种放行各弹一条通知");
-		noEmoji(JSON.stringify(surge.notifications), "放行通知");
+		assert.equal(surge.notifications.length, 1, "仅请求格式无效时弹一条通知");
+		noEmoji(JSON.stringify(surge.notifications), "格式通知");
 	});
 
 	assert.ok(logs.length >= 8, `日志级别 ALL 时应该有不少日志，实际 ${logs.length} 行`);

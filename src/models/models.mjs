@@ -5,7 +5,8 @@ import { headerOf } from "../core/headers.mjs";
 import { UpstreamError, apiRoot, errorMessage, failureText, notJsonError, requestHeaders, responseError } from "../llm/index.mjs";
 import { EFFORTS, SPEEDS, normalizeSpeed } from "./modes.mjs";
 import { cachedCatalog, saveCatalog, validCreated, validLabel, validModelId } from "./model-cache.mjs";
-import { authorizeChatgpt } from "../llm/chatgpt.mjs";
+import { networkError } from "../llm/errors.mjs";
+import { authorizeChatgpt, handleChatgptError } from "../llm/chatgpt.mjs";
 import { GEMINI_ROOT, splitServiceURL } from "../config/urls.mjs";
 
 /** 最多返回多少个模型名（个别中转会列出上千个） */
@@ -124,6 +125,19 @@ function modelCapabilities(item, deepseek) {
 	return result;
 }
 
+// 同一型号可在相邻页重复。显式禁用优先，只有各份声明都允许的档位才能使用。
+function mergeCapabilities(previous, next) {
+	if (!previous) return next;
+	const merged = { ...previous, ...next };
+	for (const key of Object.keys(next)) {
+		const first = previous[key], second = next[key];
+		if (first === false) merged[key] = false;
+		else if (Array.isArray(first)) merged[key] = key.startsWith("unsupported")
+			? [...new Set([...first, ...second])] : first.filter(value => second.includes(value));
+	}
+	return merged;
+}
+
 /**
  * 从「列出模型」的返回里取出模型名及档位：去重、按字母排序。
  * 兼容 { data: [{ id }] }（OpenAI、Claude）、{ models: [...] }、直接是数组，以及 Gemini 带的 models/ 前缀。
@@ -136,6 +150,7 @@ function modelCapabilities(item, deepseek) {
  */
 function parseCatalog(status, body, contentType, source, ...secrets) {
 	const chatgpt = source?.authType === "chatgpt";
+	if (!Number.isInteger(status) || status < 100 || status > 599) throw new UpstreamError("模型服务返回的 HTTP 状态无效。");
 	if (status < 200 || status >= 300) throw responseError(status, body, secrets);
 	let json;
 	try {
@@ -145,7 +160,7 @@ function parseCatalog(status, body, contentType, source, ...secrets) {
 	}
 	if (json?.error) throw new UpstreamError(`上游报错：${errorMessage(JSON.stringify(json), ...secrets)}`);
 	const list = chatgpt ? json?.models : Array.isArray(json) ? json : (json?.data ?? json?.models);
-	if (!Array.isArray(list)) return;
+	if (!Array.isArray(list) || json.has_more !== undefined && typeof json.has_more !== "boolean") return;
 	const byId = new Map();
 	// 短请求头（如 X-A: 1）只匹配整个名称，避免误删 whisper-1、gpt-image-1 等真实模型。
 	const longSecrets = secrets.filter(value => value?.length >= 4);
@@ -156,7 +171,8 @@ function parseCatalog(status, body, contentType, source, ...secrets) {
 		const id = chatgpt ? name : name.replace(/^models\//, "");
 		if (!validModelId(id)) continue;
 		if (secrets.includes(id) || safeError(id, ...longSecrets) !== id) continue;
-		if (!byId.has(id) || typeof item === "object") byId.set(id, item);
+		if (!byId.has(id)) byId.set(id, []);
+		if (typeof item === "object") byId.get(id).push(item);
 	}
 	// 账号目录可以只含隐藏项。这时应清空旧选项，不能把它当作刷新失败。
 	if (list.length && !byId.size && !(chatgpt && list.every(item => validModelId(item?.slug) &&
@@ -166,16 +182,17 @@ function parseCatalog(status, body, contentType, source, ...secrets) {
 	const labels = {};
 	const capabilities = {};
 	for (const id of ids) {
-		const item = byId.get(id);
-		const info = modelCapabilities(item, (source?.builtin ?? source?.provider) === "deepseek");
-		if (chatgpt) {
-			const label = item.display_name;
-			if (validLabel(label) && safeError(label, ...longSecrets) === label) labels[id] = label;
-			if (!info.speed && !info.unsupportedSpeed && Array.isArray(item.additional_speed_tiers)) {
-				info.speed = levels(item.additional_speed_tiers, SPEEDS, normalizeSpeed).values?.filter(value => value === "fast") ?? [];
+		for (const item of byId.get(id)) {
+			const info = modelCapabilities(item, (source?.builtin ?? source?.provider) === "deepseek");
+			if (chatgpt) {
+				const label = item.display_name;
+				if (validLabel(label) && safeError(label, ...longSecrets) === label) labels[id] = label;
+				if (!info.speed && !info.unsupportedSpeed && Array.isArray(item.additional_speed_tiers)) {
+					info.speed = levels(item.additional_speed_tiers, SPEEDS, normalizeSpeed).values?.filter(value => value === "fast") ?? [];
+				}
 			}
+			if (Object.keys(info).length) capabilities[id] = mergeCapabilities(capabilities[id], info);
 		}
-		if (Object.keys(info).length) capabilities[id] = info;
 	}
 	if (chatgpt) return { ids, capabilities, labels };
 	return { ids, capabilities, after: json.has_more === true ? json.last_id ?? "" : undefined, token: json.nextPageToken };
@@ -205,13 +222,18 @@ async function fetchCatalog(source, timeout) {
 		try {
 			response = await fetch({ url: next, method: "GET", headers, timeout: left, ...(source.policy && { policy: source.policy }) });
 		} catch (error) {
-			throw new UpstreamError(`连不上模型服务：${failureText(error, ...secrets)}`);
+			throw networkError("连不上模型服务：", error);
 		}
-		const page = parseCatalog(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"), source, ...secrets);
+		let page;
+		try {
+			page = parseCatalog(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"), source, ...secrets);
+		} catch (error) {
+			throw chatgpt ? handleChatgptError(source, error, secrets) : error;
+		}
 		if (!page || chatgpt) return page;
 		for (const id of page.ids) {
 			models.add(id);
-			if (page.capabilities[id]) capabilities[id] = page.capabilities[id];
+			if (page.capabilities[id]) capabilities[id] = mergeCapabilities(capabilities[id], page.capabilities[id]);
 			if (models.size === MAX_MODELS) break;
 		}
 		const cursor = native ? page.token : page.after;
@@ -246,14 +268,19 @@ export async function listModels(source, { timeout = 15 } = {}) {
 export async function getCatalog(source, { force = false, timeout = 15 } = {}) {
 	const cached = cachedCatalog(source);
 	if (cached && !force) return cached;
+	const started = Date.now();
 	try {
 		const data = await fetchCatalog(source, timeout);
 		if (!data) throw new UpstreamError("上游未返回有效的模型列表。");
-		const catalog = { ...data, t: Date.now() };
-		if (!saveCatalog(source, catalog, force)) throw new UpstreamError("本机无法保存模型缓存。");
+		const catalog = { ...data, t: started };
+		const saved = saveCatalog(source, catalog, force);
+		if (!saved) throw new UpstreamError("本机无法保存模型缓存。");
+		if (saved !== true) return saved;
 		return { ...catalog, status: "fresh" };
 	} catch (error) {
-		if (!cached) throw error;
-		return { ...cached, status: "stale", error: failureText(error, ...requestSecrets(source)) };
+		const issue = error instanceof UpstreamError ? error : new UpstreamError("模型目录读取失败，请检查本地设置。");
+		const current = cachedCatalog(source, { readOnly: true }) ?? cached;
+		if (!current) throw issue;
+		return { ...current, status: "stale", error: failureText(issue, ...requestSecrets(source)) };
 	}
 }

@@ -68,7 +68,8 @@ button.row{border:0;background:none;text-align:left}
 .delete-provider{display:grid;place-items:center;flex:none;width:44px;height:44px;margin-right:6px;border:0;border-radius:12px;background:none;color:var(--bad)}
 .delete-provider:is(:hover,:active){background:var(--thin)}
 .row.provider .l1{font-size:15px}
-.provider .l1,.provider p.l2:not(.provider-account),.pick>.grow,.hero .big{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.provider .l1,.provider p.l2:not(.provider-account){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pick>.grow,.hero .big,.hero .eyebrow{overflow-wrap:anywhere;white-space:normal}
 .provider-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:4px}
 .provider-meta .badge{margin-left:auto;padding-inline:8px}
 .provider-modes{display:flex;flex-wrap:wrap;gap:2px 10px}
@@ -135,7 +136,7 @@ textarea[readonly]{color:var(--muted)}
 .task-off{grid-column:2/-1;justify-self:end;color:var(--muted);font-size:13px;white-space:nowrap}
 .check-action{display:inline-grid;place-items:center;min-height:44px;min-width:44px;white-space:nowrap;touch-action:manipulation}
 .link.check-action:disabled{cursor:default;color:var(--muted);text-decoration:none}
-.assignment>.row:not(.chevron),.check-feedback{grid-column:1/-1;min-width:0;padding:0;overflow-wrap:anywhere}
+.task-target,.assignment>.row:not(.chevron),.check-feedback{grid-column:1/-1;min-width:0;padding:0;overflow-wrap:anywhere}
 .check-feedback{font-size:13px;color:var(--muted)}
 .check-head{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
 summary.check-head{flex-wrap:nowrap;min-height:44px;cursor:pointer;list-style:none}
@@ -303,8 +304,8 @@ details[open]>summary .ic{transform:rotate(90deg)}
 .editor-mask .row.actions{padding-block:10px}
 .editor-mask .actions .btn{flex:0 1 auto;min-width:max-content;padding-inline:14px}
 body:has(.mask){overflow:hidden}
-.mask.center{align-items:center;padding:24px}
-.dialog{width:100%;max-width:344px;padding:22px;border-radius:30px}
+.mask.center{align-items:center;padding:max(24px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}
+.dialog{width:100%;max-width:380px;max-height:100%;overflow:auto;overflow-wrap:anywhere;padding:22px;border-radius:30px}
 .dialog h3{font-size:17px;font-weight:700}
 .dialog p{margin-top:8px;font-size:14px;color:var(--muted);white-space:pre-line}
 .dialog .actions{display:flex;gap:10px;margin-top:20px}
@@ -371,6 +372,15 @@ input,textarea,.row input,.search{font-size:14px}
 .tab:not([aria-current=page]):hover,.cleanup-item:hover,.card-head.click:hover,.row.pick:hover,.row.tpl:hover,.row.provider:hover{background:var(--thin)}
 .row.chevron:has(select:enabled:hover):not(:focus-within) .value{background:var(--field);border-color:var(--line-strong)}
 @supports not (appearance:base-select){.row.chevron select{left:auto;right:18px;max-width:min(var(--select-w),100% - 36px)}}
+}
+@supports (font:-apple-system-body){
+html{font:-apple-system-body}
+body,.row.pick,.row.provider,.btn,.value,.link,.hero .big{font-size:1rem}
+.card-head h2,.dialog h3,.sheet-head strong{font-size:1.08rem}
+.hint,.foot,.dialog p,.l2,.eyebrow,.log-title{font-size:.88rem}
+input,textarea,select,.row input,.search{font-size:max(16px,1rem)}
+.dialog .actions{flex-wrap:wrap}
+.dialog .actions .btn{min-width:max-content}
 }
 @media (prefers-contrast:more){:root{--line:#98989e;--line-strong:#717177}}
 @media (prefers-contrast:more) and (prefers-color-scheme:dark){:root{--line:#79797d;--line-strong:#9c9ca2}}

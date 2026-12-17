@@ -49,6 +49,8 @@ test("打包文件：六个脚本，不依赖 Node（没有 require / import / p
 		assert.ok(!/^\s*(import|export)\s/m.test(text), `${name} 不应有 ES 模块语句`);
 		assert.ok(!text.includes("node-fetch") && !text.includes("fetch-cookie"), `${name} 不应带进 Node 专用依赖`);
 		assert.ok(!/[^\x00-\x7f]/.test(text), `${name} 应该只含 ASCII（中文被转义），避免编码问题`);
+		if (name !== "SiriLLM.web.js") assert.doesNotMatch(text, /api\.cerebras\.ai|urlPlaceholder|router\.huggingface\.co/);
+		if (name !== "SiriLLM.oauth.js") assert.doesNotMatch(text, /forge\.pki|encryptedPrivateKeyToPem|publicKeyFromPem/);
 		assert.ok(text.length < 200_000, `${name} 太大：${text.length}`);
 	}
 });
@@ -85,16 +87,16 @@ test("请求脚本（打包后）：追问发往带会话号的地址，取回�
 	assert.deepEqual(up.requests[1].body.messages.slice(1), [{ role: "user", content: "你好" }, { role: "assistant", content: "第1次回答" }, { role: "user", content: "你是什么模型" }]);
 });
 
-test("请求脚本（打包后）：配置有问题时显示原因；看不懂的请求原样放行", async () => {
+test("请求脚本（打包后）：配置有问题时显示原因；看不懂的请求在本机终止", async () => {
 	const surge = createSurge();
 	const out = await runBundle("SiriLLM.request.js", { surge, body: ask, argument: argString({ Provider: "claude" }) });
 	assert.equal(joinDeltas(parseFrames(out.response.body)).json.content, "还没配置好\n原因：Claude 的密钥（ClaudeKey）没填。\n处理：请从 iOS 设置 > 千问 > 反馈与申诉打开设置面板，在「模型」页修改并保存。面板保存的设置优先于 Surge 的模块参数。");
 	// 沙盒里创建的对象原型不同，deepEqual 会误报，所以比较序列化结果
 	const passThrough = await runBundle("SiriLLM.request.js", { surge, body: { hello: 1 }, argument: argString({ Provider: "grok", GrokKey: "k" }) });
-	assert.equal(JSON.stringify(passThrough), "{}");
-	assert.equal(surge.notifications.length, 1, "配置有问题显示在 Siri 里不弹通知；放行才弹一条");
+	assert.match(joinDeltas(parseFrames(passThrough.response.body)).json.content, /本机停止/);
+	assert.equal(surge.notifications.length, 1, "配置有问题显示在 Siri 里不弹通知；无法解析时弹一条");
 	assert.equal(surge.notifications[0].title, "Siri 大模型");
-	assert.equal(surge.notifications[0].subtitle, "请求格式看不懂，已交给千问");
+	assert.equal(surge.notifications[0].subtitle, "请求格式无法识别，已在本机停止。");
 	assert.equal(surge.calls.length, 0);
 });
 
@@ -107,7 +109,7 @@ test("画图（打包后）：请求脚本生成图片并存本地，图片脚�
 	t.after(() => up.close());
 	const surge = createSurge();
 	const argument = argString({ Provider: "relay", RelayURL: `${up.url}/v1`, RelayModel: "chat", RelayKey: "k", ImageProvider: "relay", ImageModel: "img" });
-	const out = await runBundle("SiriLLM.request.js", { surge, body: siriBody([{ type: "text", text: "嘿Siri让千问换一个小企鹅" }]), argument });
+	const out = await runBundle("SiriLLM.request.js", { surge, body: siriBody([{ type: "text", text: "嘿Siri让千问画一个小企鹅" }]), argument });
 	const frames = parseFrames(out.response.body);
 	assert.ok(frames.some(f => f.event.endsWith("image_generator_call.completed")));
 	assert.equal(joinDeltas(frames).json.content, "一只小企鹅");
@@ -123,7 +125,6 @@ test("画图（打包后）：请求脚本生成图片并存本地，图片脚�
 
 test("画图（打包后）：超过 3 MB 的大图分块存下（每块不超过 4MB），图片脚本再原样取回", async t => {
 	const png = fakePng(4000, 3000, 7_000_000);
-	for (let i = 33; i < png.length; i++) png[i] = (i * 31 + 7) & 255;
 	const up = await startFakeProvider({
 		chat: () => ({ body: toolCall({ prompt: "a big penguin", caption: "一只大企鹅" }) }),
 		image: () => ({ body: { data: [{ b64_json: bytesToBase64(png) }] } }),
@@ -131,7 +132,7 @@ test("画图（打包后）：超过 3 MB 的大图分块存下（每块不超�
 	t.after(() => up.close());
 	const surge = createSurge();
 	const argument = argString({ Provider: "relay", RelayURL: `${up.url}/v1`, RelayModel: "chat", RelayKey: "k", ImageProvider: "relay", ImageModel: "img" });
-	const out = await runBundle("SiriLLM.request.js", { surge, body: siriBody([{ type: "text", text: "嘿Siri让千问换一个大企鹅" }]), argument });
+	const out = await runBundle("SiriLLM.request.js", { surge, body: siriBody([{ type: "text", text: "嘿Siri让千问画一个大企鹅" }]), argument });
 	const frames = parseFrames(out.response.body);
 	assert.ok(frames.some(f => f.event.endsWith("image_generator_call.completed")));
 	const url = frames.find(f => f.event.endsWith("images[].added")).data["session.response.choices[].items[].image_generator_call.images[].added"].image.url;
@@ -265,8 +266,8 @@ test("设置面板（打包后）：入口直接跳到面板页；页面脚本�
 	assert.deepEqual(JSON.parse(surge.store.get("SiriLLMSettings")), { RelayModel: "bundle-model-b" });
 	assert.equal(panel.hero().querySelector(".big").textContent, "bundle-model-b");
 	assert.equal(panel.value("关于", "版本"), version, "打包时把 package.json 里的版本号放进了面板");
-	assert.deepEqual(panel.titles(), ["通用", "维护", "关于"]);
-	assert.equal(panel.app.findAll(element => element.hasClass("slot")).length, 3, "设置页没有空白卡片");
+	assert.deepEqual(panel.titles(), ["通用", "诊断", "维护", "关于"]);
+	assert.equal(panel.app.findAll(element => element.hasClass("slot")).length, 4, "设置页没有空白卡片");
 	assert.equal(panel.count("canvas"), 0);
 	assert.ok(!panel.dump().includes("bundle-secret-key"), "页面里没有密钥明文");
 });
@@ -302,7 +303,7 @@ test("密钥不会出现在任何日志里（五个脚本、日志开到最详�
 	const logs = [];
 	const surge = createSurge();
 	surge.route = url => url.replace("https://api.deepseek.com", up.url);
-	const out = await runBundle("SiriLLM.request.js", { surge, logs, body: ask, argument });
+	const out = await runBundle("SiriLLM.request.js", { surge, logs, body: siriBody("画一只猫"), argument });
 	const url = parseFrames(out.response.body).find(f => f.event.endsWith("images[].added")).data["session.response.choices[].items[].image_generator_call.images[].added"].image.url;
 	await runBundle("SiriLLM.image.js", { surge, logs, url, argument });
 	await runBundle("SiriLLM.account.js", { surge, logs, url: "https://oauth2-open.qianwen.com/gateway/oauth2/me", argument });

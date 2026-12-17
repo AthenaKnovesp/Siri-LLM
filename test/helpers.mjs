@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { deflateSync } from "node:zlib";
 
 /**
  * 把 SSE 文本拆成 {event, data(已解析 JSON)} 数组。
@@ -114,33 +115,75 @@ export function stubHttp(t, method, handler) {
 	return seen;
 }
 
-/** 造一个只有文件头的假 PNG（够识别格式和尺寸，不是能显示的图） */
+// 测试工具链兼容 Node 20，独立计算 PNG 块末的校验值。
+const CRC = Uint32Array.from({ length: 256 }, (_, value) => {
+	for (let i = 0; i < 8; i++) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
+	return value;
+});
+
+function pngChunk(type, data) {
+	const chunk = Buffer.alloc(data.length + 12);
+	chunk.writeUInt32BE(data.length);
+	chunk.write(type, 4);
+	chunk.set(data, 8);
+	let crc = -1;
+	for (let i = 4; i < chunk.length - 4; i++) crc = CRC[(crc ^ chunk[i]) & 255] ^ (crc >>> 8);
+	chunk.writeUInt32BE(~crc >>> 0, chunk.length - 4);
+	return chunk;
+}
+
+/** 单色 PNG。把大图分块测试用的字节放进独立的辅助块，保留有效的图像数据和校验值。 */
 export function fakePng(width, height, extra = 0) {
-	const bytes = new Uint8Array(33 + extra);
-	bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
-	new DataView(bytes.buffer).setUint32(16, width);
-	new DataView(bytes.buffer).setUint32(20, height);
+	const header = Buffer.alloc(13);
+	header.writeUInt32BE(width);
+	header.writeUInt32BE(height, 4);
+	header[8] = 1;
+	const chunks = [Buffer.from("89504e470d0a1a0a", "hex"), pngChunk("IHDR", header)];
+	if (extra) {
+		const data = Buffer.alloc(extra);
+		for (let i = 0; i < extra; i++) data[i] = (i * 31 + 7) & 255;
+		chunks.push(pngChunk("paDd", data));
+	}
+	const rows = Buffer.alloc((1 + Math.ceil(width / 8)) * height);
+	chunks.push(pngChunk("IDAT", deflateSync(rows)), pngChunk("IEND", []));
+	const bytes = Buffer.concat(chunks);
+	return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+}
+
+/** 灰色 JPEG。每个 8×8 块用两个零比特表示直流差值为零和交流系数结束。 */
+export function fakeJpeg(width, height) {
+	const table = [1, ...new Array(16).fill(0)];
+	const header = [
+		0xff, 0xd8, 0xff, 0xdb, 0, 67, 0, ...new Array(64).fill(1),
+		0xff, 0xc0, 0, 11, 8, height >> 8, height & 255, width >> 8, width & 255, 1, 1, 0x11, 0,
+		0xff, 0xc4, 0, 38, 0, ...table, 0x10, ...table,
+		0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0,
+	];
+	const bits = Math.ceil(width / 8) * Math.ceil(height / 8) * 2;
+	const bytes = new Uint8Array(header.length + Math.ceil(bits / 8) + 2);
+	bytes.set(header);
+	if (bits % 8) bytes[bytes.length - 3] = (1 << (8 - bits % 8)) - 1;
+	bytes.set([0xff, 0xd9], bytes.length - 2);
 	return bytes;
 }
 
-/** 造一个只有 SOF0 段的假 JPEG */
-export function fakeJpeg(width, height) {
-	return Uint8Array.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xd9]);
-}
-
-/** 造一个只有文件头的假 WebP；kind 是 "VP8X"、"VP8L" 或 "VP8 " */
+/** WebP 容器样本。扩展头后放一块 VP8L，普通格式用各自的位流头表示尺寸。 */
 export function fakeWebp(kind, width, height) {
-	const bytes = new Uint8Array(32);
-	bytes.set([...Buffer.from("RIFF"), 24, 0, 0, 0, ...Buffer.from("WEBP"), ...Buffer.from(kind), 10, 0, 0, 0]);
+	const bytes = new Uint8Array(Buffer.from(kind === "VP8 " ? "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA" : "UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==", "base64"));
 	if (kind === "VP8X") {
 		const w = width - 1;
 		const h = height - 1;
-		bytes.set([w & 255, (w >> 8) & 255, (w >> 16) & 255, h & 255, (h >> 8) & 255, (h >> 16) & 255], 24);
+		const extended = new Uint8Array(bytes.length + 18);
+		extended.set([...Buffer.from("RIFF"), extended.length - 8, 0, 0, 0, ...Buffer.from("WEBPVP8X"), 10], 0);
+		extended.set([w, w >> 8, w >> 16, h, h >> 8, h >> 16], 24);
+		extended.set(fakeWebp("VP8L", width, height).subarray(12), 30);
+		return extended;
 	} else if (kind === "VP8L") {
 		const bits = (width - 1) | ((height - 1) << 14);
 		bytes.set([0x2f, bits & 255, (bits >> 8) & 255, (bits >> 16) & 255, (bits >>> 24) & 255], 20);
 	} else {
-		bytes.set([0, 0, 0, 0x9d, 0x01, 0x2a, width & 255, width >> 8, height & 255, height >> 8], 20);
+		bytes.set(Buffer.from(kind), 12);
+		bytes.set([width, width >> 8, height, height >> 8], 26);
 	}
 	return bytes;
 }

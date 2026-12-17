@@ -1,8 +1,11 @@
 import { PROVIDERS } from "../config/providers.mjs";
 import { USER_AGENT } from "../core/constants.mjs";
 import { digest } from "../security/digest.mjs";
-import { applyModes, describeMode } from "../models/modes.mjs";
-import { DASHSCOPE_ROOT, DEFAULT_AZURE_VERSION, splitServiceURL } from "../config/urls.mjs";
+import { bodyCredentials } from "../security/redact.mjs";
+import { UpstreamError } from "./errors.mjs";
+import { applyModes, connectionProfile, describeMode, requiresStream } from "../models/modes.mjs";
+import { DEFAULT_AZURE_VERSION, splitServiceURL } from "../config/urls.mjs";
+export { isDashScopeChat } from "../models/modes.mjs";
 
 export const ANTHROPIC_VERSION = "2023-06-01";
 /** Claude 必须带 max_tokens；用户没填时用这个值。Sonnet 5.5 默认会先思考，思考也占这份额度，太小会把回答挤没 */
@@ -107,22 +110,11 @@ const responsesPart = (role, part) => (part.type === "text" ? { type: role === "
  */
 const azureEndpoint = (cfg, path) => `${cfg.baseURL.replace(/\/+$/, "")}/openai/deployments/${encodeURIComponent(cfg.model)}${path}?api-version=${encodeURIComponent(cfg.apiVersion ?? DEFAULT_AZURE_VERSION)}`;
 
-export function isDashScopeChat(cfg) {
-	if (cfg.format !== "openai") return false;
-	const [base] = splitServiceURL(cfg.baseURL);
-	return base === DASHSCOPE_ROOT || base === DASHSCOPE_ROOT + "/chat/completions";
-}
-
 /** 会话归属只需要实际地址、合并后的请求头，无须生成请求体。 */
 export function modelEndpoint(cfg, stream = false) {
 	const path = cfg.format === "anthropic" ? "/messages" : cfg.format === "responses" ? "/responses" : "/chat/completions";
 	const url = cfg.format === "azure" ? azureEndpoint(cfg, path) : endpoint(cfg.baseURL, path);
 	return { url, headers: requestHeaders(cfg, { "Content-Type": "application/json", ...(stream && { Accept: "text/event-stream" }) }) };
-}
-
-function toolName(format, tool) {
-	if (format === "anthropic") return tool?.name;
-	if (tool?.type === "function") return format === "responses" ? tool.name : tool.function?.name;
 }
 
 /**
@@ -137,20 +129,16 @@ function toolName(format, tool) {
  */
 export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens, tools, metrics } = {}) {
 	const chatgpt = cfg.authType === "chatgpt";
-	// 百炼明确要求这两个模型使用流式输出。高级请求体仍可显式覆盖。
-	const dashScopeStream = ["qwen3.5-122b-a10b", "qwen3.5-27b"].includes(cfg.model) && isDashScopeChat(cfg);
 	const finish = body => {
-		const final = applyModes(cfg, { ...body, ...cfg.body });
-		// 显式空列表用于不带工具的重试，优先于高级请求体。
-		if (tools?.length === 0) delete final.tools;
+		const final = applyModes(cfg, body);
+		if (final.stream !== undefined && typeof final.stream !== "boolean") throw new UpstreamError("stream 必须是布尔值。");
 		if (metrics) {
 			metrics.mode = describeMode(cfg, final);
-			// 高级参数可能替换 tools，只允许本次指定且最终实际声明的工具。
-			if (tools && metrics.mode.tools) metrics.allowedTools = tools.map(tool => tool.name).filter(name => final.tools.some(tool => toolName(cfg.format, tool) === name));
+			if (metrics.mode.tools) metrics.allowedTools = tools.map(tool => tool.name);
 		}
 		// ChatGPT 套餐要求本地函数置于命名空间内。面板测试和 Siri 的工具白名单仍按函数名匹配。
 		if (chatgpt && final.tools) final.tools = [{ type: "namespace", name: "siri", description: "Siri tools", tools: final.tools }];
-		const request = modelEndpoint(cfg, chatgpt || (dashScopeStream && final.stream === true));
+		const request = modelEndpoint(cfg, final.stream === true);
 		if ((cfg.builtin || cfg.provider) === "claude" && cfg.baseURL === PROVIDERS.claude.baseURL && cfg.model === "claude-opus-5" && final.speed === "fast") {
 			request.headers["anthropic-beta"] = "fast-mode-2026-02-01";
 		}
@@ -175,7 +163,7 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 	}
 	const body = {
 		model: cfg.model,
-		stream: dashScopeStream,
+		stream: requiresStream(cfg),
 		messages: [{ role: "system", content: system }, ...messages.map(m => ({ role: m.role, content: openAIContent(m.parts) }))],
 	};
 	// 不默认限制长度：GPT-5 / o 系列等推理模型不接受 max_tokens，且会把额度花在思考上
@@ -184,14 +172,20 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 	return finish(body);
 }
 
-/** 数组形式区分账号授权和普通密钥，既有 API Key 配置的指纹保持原样。 */
-export const credentialIdentity = cfg => cfg.authType === "chatgpt" ? [cfg.authType, cfg.accountScope] : cfg.key;
+/** 旧版自定义接口的身份没有记录 Body，无法区分未填和后来移除的凭据。内置预设及其副本无此歧义。 */
+export function credentialIdentity(cfg) {
+	if (cfg.authType === "chatgpt") return [cfg.authType, cfg.accountScope];
+	const fields = bodyCredentials(cfg.body);
+	if (fields.length) return ["body", cfg.key, digest(JSON.stringify(fields))];
+	return !cfg.builtin && cfg.provider?.startsWith("custom:") ? ["body", cfg.key] : cfg.key;
+}
 
 /** 用实际对话接口、请求头和参数区分配置。排除本次问题和动态时间，面板和 Siri 共用。 */
 export function configId(cfg, { connectionOnly = false } = {}) {
 	// 分配任务只核对连接本身。提示词（含启用绘图时的默认提示词）改变不影响连接资格。
 	const request = buildRequest(cfg, connectionOnly ? "" : cfg.system, []);
-	const parts = [cfg.provider, cfg.model, credentialIdentity(cfg), cfg.format, cfg.policy, cfg.timeout, request];
-	if (connectionOnly) parts.push(cfg.profile, cfg.effort, cfg.speed);
+	// 完整请求已包括高级参数，不再对请求体单独计算摘要。
+	const parts = [cfg.provider, cfg.model, cfg.authType ? credentialIdentity(cfg) : cfg.key, cfg.format, cfg.policy, cfg.timeout, request];
+	if (connectionOnly) parts.push(connectionProfile(cfg), cfg.effort, cfg.speed);
 	return digest(JSON.stringify(parts));
 }

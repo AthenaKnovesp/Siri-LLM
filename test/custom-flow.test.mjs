@@ -6,14 +6,14 @@ import { saveCatalog } from "../src/models/model-cache.mjs";
 import { resolveConfig } from "../src/config/config.mjs";
 import { run } from "../src/siri/main.mjs";
 import { noVisionText } from "../src/features/vision.mjs";
-import { AGENTS, argString, fakePng, joinDeltas, parseFrames, reply, siriBody, startFakeProvider, startUpstream, visionBody } from "./helpers.mjs";
+import { AGENTS, argString, fakeJpeg, fakePng, joinDeltas, parseFrames, reply, siriBody, startFakeProvider, startUpstream, visionBody } from "./helpers.mjs";
 
 /**
  * 自定义服务商的端到端测试：从 Siri 的请求进来，到发给假上游的请求、再到包成 Siri 事件的回答。
  */
 
 const ID = "ab12cd";
-const IMG = { type: "image_url", image_url: { url: "data:image/jpeg;base64,QUJDRA==" } };
+const IMG = { type: "image_url", image_url: { url: "data:image/jpeg;base64," + Buffer.from(fakeJpeg(64, 48)).toString("base64") } };
 const ask = (text = "你好") => siriBody([{ type: "text", text }]);
 
 /** 用某个假上游当自定义服务商的参数；fields 覆盖它的设置项 */
@@ -166,11 +166,11 @@ test("视觉智能：服务商说图片有问题（模型不能识图）时，�
 	t.after(() => up.close());
 	surge.reset();
 	const rejected = await trigger({ args: customArgs(up), headers: { "user-agent": AGENTS.vision }, body: visionBody([IMG]) });
-	assert.match(rejected.json.content, /请求失败\n服务商：我的中转 · m-1\n原因：上游返回 400：unknown variant `image_url`/);
+	assert.match(rejected.json.content, /请求失败\n服务商：我的中转 · m-1\n原因：上游返回 400：图片输入不受支持或格式有误。/);
 	assert.ok(rejected.json.content.endsWith(`\n${hint}`), rejected.json.content);
 
 	const other = await trigger({ args: customArgs(up, { URL: `${up.url}/bad` }), headers: { "user-agent": AGENTS.vision }, body: visionBody([IMG]) });
-	assert.match(other.json.content, /原因：上游返回 400：invalid api key/);
+	assert.match(other.json.content, /原因：上游返回 400：密钥无效/);
 	assert.ok(!other.json.content.includes("提示："), "别的错误不加这行");
 
 	const chat = await trigger({ args: customArgs(up), body: siriBody([{ type: "text", text: "这是什么" }, IMG]) });

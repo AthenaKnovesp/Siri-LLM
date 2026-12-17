@@ -1,6 +1,7 @@
 import { resolveConfig } from "../config/config.mjs";
 import { buildImageRequest } from "../features/image.mjs";
 import { digest } from "../security/digest.mjs";
+import { accountScope, isQX } from "../security/chatgpt.mjs";
 import { customProviderId, parseIds } from "../config/custom.mjs";
 import { time } from "../core/deps.mjs";
 import { isEnabled } from "../features/features.mjs";
@@ -37,6 +38,15 @@ export const balanceDetails = info => ({ status: info.status, failed: Boolean(in
 
 // 关闭 Siri 对话后，分配图片模型不再给普通连接附加绘图工具约束。
 export const modeTarget = (args, task) => task === "chat" && !isEnabled(args, "chat") ? "test" : task;
+
+// 页面可能同时打开多份。按确认时的生效参数和登录归属核对，不随普通令牌轮换改变。
+export function testRevision(args, cache = {}) {
+	const settings = Object.keys(args).sort().map(key => {
+		const value = args[key];
+		return isQX && value && key.endsWith("AccountId") ? [key, value, accountScope(value, cache)] : [key, value];
+	});
+	return digest(JSON.stringify(settings));
+}
 
 export const providerIds = args => [...Object.keys(PROVIDERS), ...parseIds(args.CustomIds).map(customProviderId)];
 

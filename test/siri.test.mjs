@@ -1,3 +1,5 @@
+import { fakeJpeg } from "./helpers.mjs";
+const jpeg = Buffer.from(fakeJpeg(64, 48)).toString("base64");
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { IMAGE_GONE, IMAGE_NOTICE, SIRI_IMAGE_MODEL_ID, SIRI_MODEL_ID, buildComposeBody, buildSiriBody, buildSiriImageBody, cleanSpeech, createSiriResponse, deriveSummary, describeShape, newSessionId, parseSiriRequest, sessionIdOf, splitText, stripImages, userText } from "../src/siri/siri.mjs";
@@ -172,11 +174,11 @@ test("parseSiriRequest：图片在前文字在后，data URL 拆成 mime 与 bas
 	const body = {
 		input_hint: "knowledge",
 		input: [
-			{ type: "message", message: { role: "user", content: [{ type: "image_url", image_url: { url: "data:image/jpeg;base64,QUJD" } }, { type: "text", text: "看看" }] } },
+			{ type: "message", message: { role: "user", content: [{ type: "image_url", image_url: { url: "data:image/jpeg;base64," + jpeg } }, { type: "text", text: "看看" }] } },
 			{ type: "unknown" },
 		],
 	};
-	assert.deepEqual(parseSiriRequest(body), [{ role: "user", parts: [{ type: "image", mime: "image/jpeg", data: "QUJD" }, { type: "text", text: "看看" }] }]);
+	assert.deepEqual(parseSiriRequest(body), [{ role: "user", parts: [{ type: "image", mime: "image/jpeg", data: jpeg }, { type: "text", text: "看看" }] }]);
 });
 
 test("parseSiriRequest：字符串 content、assistant 角色、空内容、远程图片链接", () => {
@@ -189,12 +191,13 @@ test("parseSiriRequest：字符串 content、assistant 角色、空内容、远�
 		],
 	};
 	assert.deepEqual(
-		parseSiriRequest(body).map(m => [m.role, m.parts[0].text]),
+		parseSiriRequest({ input: body.input.slice(0, -1) }).map(m => [m.role, m.parts[0].text]),
 		[
 			["user", "你好"],
 			["assistant", "嗨"],
 		],
 	);
+	assert.deepEqual(parseSiriRequest(body), [], "远程图片不能转交上游");
 	assert.deepEqual(parseSiriRequest({}), []);
 	assert.deepEqual(parseSiriRequest(null), []);
 });
@@ -207,12 +210,12 @@ test("stripImages 把图片换成说明且不修改入参", () => {
 	assert.deepEqual(stripImages(input, IMAGE_GONE)[0].parts[0], { type: "text", text: IMAGE_GONE });
 });
 
-test("userText / deriveSummary：去掉唤醒词、取首行、摘要最多 20 字", () => {
+test("userText / deriveSummary：解析后不再清理唤起词、取首行、摘要最多 20 字", () => {
 	const msg = t => [{ role: "user", parts: [{ type: "text", text: t }] }];
-	assert.equal(userText(msg("嘿Siri让千问换一个小企鹅")), "换一个小企鹅");
-	assert.equal(userText(msg("Hey Siri, 今天天气\n第二行")), "今天天气");
+	assert.equal(userText(msg("嘿Siri让千问换一个小企鹅")), "嘿Siri让千问换一个小企鹅");
+	assert.equal(userText(msg("Hey Siri, 今天天气\n第二行")), "Hey Siri, 今天天气");
 	assert.equal(userText([]), "");
-	assert.equal(deriveSummary(msg("嘿Siri帮我写一个小说呗")), "帮我写一个小说呗");
+	assert.equal(deriveSummary(msg("嘿Siri帮我写一个小说呗")), "嘿Siri帮我写一个小说呗");
 	assert.equal(Array.from(deriveSummary(msg("一二三四五六七八九十一二三四五六七八九十多余"))).length, 20);
 	assert.equal(deriveSummary([]), "对话");
 });
@@ -230,6 +233,10 @@ test("describeShape 只保留协议结构、字符串长度，不记录短句、
 test("cleanSpeech：去掉「嘿 Siri」和「问千问」「让千问」这类唤起说法，只留下真正要问的话", () => {
 	const cases = {
 		嘿Siri帮我问千问你是谁: "你是谁",
+		问千问去年天气: "去年天气",
+		问千问下周出差: "下周出差",
+		"问千问，来自哪里": "来自哪里",
+		千问是什么: "千问是什么",
 		"嘿Siri，问千问：明天会下雨吗": "明天会下雨吗",
 		问一下千问今天几号: "今天几号",
 		嘿Siri让千问换一个小企鹅: "换一个小企鹅",
@@ -265,7 +272,7 @@ test("parseSiriRequest：用户说的话会去掉唤起说法，助手之前的�
 	assert.deepEqual(
 		parseSiriRequest(body).map(m => [m.role, m.parts[0].text]),
 		[
-			["user", "你是谁"],
+			["user", "嘿Siri帮我问千问你是谁"],
 			["assistant", "问千问：我是 Mercury"],
 			["user", "讲个笑话"],
 		],

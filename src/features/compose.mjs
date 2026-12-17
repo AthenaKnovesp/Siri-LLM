@@ -1,3 +1,5 @@
+import { stripThinking } from "../llm/response.mjs";
+
 /**
  * 创作（iOS 写作工具里的「撰写」）：提示词、输出格式、把模型的回答拆成「正文 + 修改建议」。
  *
@@ -12,7 +14,8 @@ export const DEFAULT_COMPOSE_PROMPT = [
 	"直接给出完整的成品，不要寒暄，不要解释你做了什么，不要在前后加说明。",
 	"用户用什么语言提要求，就用什么语言写；用户指定了语言的除外。",
 	"信息不够时按常理补全；确实要用户自己填的地方，用【】标出来，不要反问。",
-	"用户要求修改之前写的内容时，输出修改后的完整全文，不要只给改动的部分。",
+	"改写时保留原文的事实、数字和专有名词。用户要求修改之前写的内容时，输出修改后的完整全文。",
+	"续写时承接上文的人物、时间和语气，按用户要求决定是否保留前文。",
 	"需要写日期、星期时，以系统提示最后给出的「当前时间」为准。",
 	"用纯文本写，不要使用 Markdown 的标题和加粗，需要列表时用数字或短横线开头，除非用户明确要求；不要使用 emoji。",
 ].join("\n");
@@ -55,7 +58,7 @@ const MAX_REFINEMENT = 30;
  * @returns {string} 整理后的建议；整理完是空的返回空字符串
  */
 function cleanRefinement(line) {
-	const chars = Array.from(line.trim());
+	const chars = Array.from(stripThinking(line).trim());
 	while (chars.length > 0 && LEADING.has(chars[0])) chars.shift();
 	while (chars.length > 0 && TRAILING.has(chars.at(-1))) chars.pop();
 	return Array.from(chars.join("").replace(NUMBERING, "").trim()).slice(0, MAX_REFINEMENT).join("");
@@ -70,11 +73,23 @@ function cleanRefinement(line) {
  * @returns {{body:string,refinements:string[]}|null} 正文和三条建议；严格检测未通过时返回 null
  */
 export function splitCompose(raw, strict = false) {
+	raw = stripThinking(raw);
+	const text = raw.trim().replace(/^`{3}(?:json)?\s*([\s\S]*?)\s*`{3}$/i, "$1");
+	// 有些模型直接返回 iOS 的 JSON 格式。只提取合规正文，绝不照读破损的信封。
+	if (/^\{/.test(text) && /"(?:body|refinements)"\s*:/.test(text)) {
+		let json;
+		try { json = JSON.parse(text); } catch { return null; }
+		if (typeof json.body !== "string" || !Array.isArray(json.refinements) || !json.refinements.every(line => typeof line === "string" && !/[\r\n]/.test(line))) return null;
+		const body = stripThinking(json.body).trim();
+		if (!body || strict && json.refinements.length !== 3) return null;
+		raw = [body, "@@@", ...json.refinements].join("\n");
+	}
 	const lines = raw.trim().split(/\r?\n/);
 	const at = lines.findLastIndex(line => DIVIDER.test(line));
 	if (at < 0) return strict ? null : { body: lines.join("\n").trim(), refinements: [...DEFAULT_REFINEMENTS] };
-	const refinements = [...new Set(lines.slice(at + 1).map(cleanRefinement).filter(Boolean))].slice(0, 3);
-	if (strict && refinements.length < 3) return null;
+	const suggestions = lines.slice(at + 1).map(cleanRefinement).filter(Boolean);
+	const refinements = [...new Set(suggestions)].slice(0, 3);
+	if (strict && (at === 0 || suggestions.length !== 3 || refinements.length < 3)) return null;
 	for (const fallback of DEFAULT_REFINEMENTS) if (refinements.length < 3 && !refinements.includes(fallback)) refinements.push(fallback);
 	return { body: lines.slice(0, at).join("\n").trim(), refinements };
 }

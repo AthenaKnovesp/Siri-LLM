@@ -1,46 +1,69 @@
 import { $app } from "@nsnanocat/util/lib/app.mjs";
-import { Storage as BaseStorage } from "@nsnanocat/util/polyfill/Storage.mjs";
-import { fetch as baseFetch } from "@nsnanocat/util/polyfill/fetch.mjs";
+import { StatusTexts } from "@nsnanocat/util/polyfill/StatusTexts.mjs";
+import { qxFetch } from "./qx-fetch.mjs";
 
-/**
- * 统一从 util（@nsnanocat/util）取用工具，业务代码不直接写 util 的深层路径。
- *
- * 注意：故意不用包入口 `@nsnanocat/util`（index.mjs）。
- * 包入口会在 import 时执行 lib/argument.mjs：
- * - 它在 LogLevel 为 DEBUG 时会把整个 `$argument`（含 API 密钥）打进日志；
- * - 它用的 qs 解析会截断含 `=` 的值，遇到单独的 `%` 还会直接抛错，不适合装密钥和提示词。
- * 所以参数由 src/config/config.mjs 自己解析，这里只按需引入具体模块。
- */
+// 只引入平台识别和通用常量，避免 util 入口解析并在 DEBUG 打印带凭据的 $argument。
 export { $app };
-export { done } from "@nsnanocat/util/lib/done.mjs";
 export { time } from "@nsnanocat/util/lib/time.mjs";
 export { wait } from "@nsnanocat/util/lib/wait.mjs";
-export { Console } from "@nsnanocat/util/polyfill/Console.mjs";
 
-/** util 的 Storage 在 Loon、Stash 上删不掉键：Loon 写 undefined 就是删除，Stash 只能写成空串（读取的地方都认空值） */
-export class Storage extends BaseStorage {
-	static removeItem(keyName) {
-		if (keyName.startsWith("@")) return super.removeItem(keyName);
-		if ($app === "Loon") return globalThis.$persistentStore.write(undefined, keyName);
-		if ($app === "Stash") return globalThis.$persistentStore.write("", keyName);
-		return super.removeItem(keyName);
+const qx = $app === "Quantumult X";
+const rawItem = key => qx ? $prefs.valueForKey(key) : $persistentStore.read(key);
+
+// 脚本只共享顶层 JSON 键。宿主读写异常由调用方按设置、图片或辅助记录分别处理。
+export const Storage = {
+	getItem(key, initial = null) {
+		const raw = rawItem(key);
+		if (!raw) return initial;
+		try {
+			return JSON.parse(raw) ?? initial;
+		} catch {
+			return initial;
+		}
+	},
+	setItem(key, value) {
+		const text = typeof value === "string" ? value : JSON.stringify(value);
+		return qx ? $prefs.setValueForKey(text, key) : $persistentStore.write(text, key);
+	},
+	// 清除时必须能识别损坏的 JSON。QX 删除不存在的键也会返回 false。
+	clearItem(key) {
+		return !rawItem(key) || Storage.removeItem(key) !== false;
+	},
+	removeItem(key) {
+		if (qx) return $prefs.removeValueForKey(key);
+		return $persistentStore.write($app === "Loon" ? undefined : $app === "Stash" ? "" : null, key);
+	},
+};
+
+/** 凭据只发给配置中指定的地址。二进制图片下载无认证头，按原路径处理跳转。 */
+export function fetch({ headers = {}, method = "GET", timeout = 5, ...request }) {
+	const sent = {};
+	for (const [name, value] of Object.entries(headers)) {
+		if (!/^(?:host|:authority|content-length)$/i.test(name)) sent[name] = value;
 	}
+	const options = { ...request, method, timeout, headers: sent };
+	if (qx) return qxFetch(options);
+	if (!request["binary-mode"]) options["auto-redirect"] = false;
+	if ($app === "Loon") {
+		options.timeout *= 1000;
+		if (request.policy) options.node = request.policy;
+	} else if ($app === "Stash" && request.policy) sent["X-Stash-Selected-Proxy"] = encodeURI(request.policy);
+	return new Promise((resolve, reject) => {
+		$httpClient[method.toLowerCase()](options, (error, response, body) => {
+			if (error) return reject(error);
+			resolve({ status: response.status, headers: response.headers, body });
+		});
+	});
 }
 
-/** util 的 fetch；Quantumult X 要字节（binary-mode）时它会丢掉 bodyBytes，这里直接调 $task.fetch 取 */
-export function fetch(request) {
-	// 服务商请求可能携带自定义认证字段，禁止跟随跳转。图片下载没有认证头。
-	if (!request["binary-mode"]) return baseFetch({ ...request, redirection: false, "auto-redirect": false });
-	if ($app !== "Quantumult X") return baseFetch(request);
-	const { url, method = "GET", headers, policy, timeout = 5 } = request;
-	return Promise.race([
-		globalThis.$task.fetch({ url, method, headers, ...(policy && { opts: { policy } }) }).then(
-			response => ({ ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode, headers: response.headers, bodyBytes: new Uint8Array(response.bodyBytes ?? 0) }),
-			reason => Promise.reject(reason?.error ?? reason),
-		),
-		new Promise((_, reject) => setTimeout(() => reject(new Error("请求超时")), timeout * 1000)),
-	]);
-}
+export const forwardFetch = request => qxFetch(request, true);
 
-// 原样放行仍使用宿主原有的重定向行为。
-export { baseFetch as forwardFetch };
+/** QX echo 需要状态行和独立的二进制字段，其他平台接受原生响应对象。 */
+export function done(payload) {
+	if (!qx) return $done(payload);
+	const { status, headers, body } = payload;
+	const data = ArrayBuffer.isView(body)
+		? { bodyBytes: body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) }
+		: { body };
+	return $done({ status: `HTTP/1.1 ${status} ${StatusTexts[status] ?? ""}`, headers, ...data });
+}

@@ -2,7 +2,6 @@ import { getBalanceInfo } from "../features/balance.mjs";
 import { resolveConfig } from "../config/config.mjs";
 import { time } from "../core/deps.mjs";
 import { complete, log, setLogLevel } from "../core/log.mjs";
-import { safeError } from "../security/redact.mjs";
 import { loadArgs } from "../config/settings.mjs";
 import { readState, recordTest } from "../core/state.mjs";
 import { matchingTest, testModel } from "../models/test-model.mjs";
@@ -100,21 +99,27 @@ export function renderPanel(cfg, state, balance) {
  * @returns {Promise<void>} `$done` 被调用后结束
  */
 export async function runPanel() {
+	let panel;
 	try {
 		const args = loadArgs();
 		setLogLevel(args.LogLevel);
 		const cfg = resolveConfig(args);
 		const button = globalThis.$trigger === "button";
-		if (cfg.ok && button) recordTest(await testModel(cfg, { timeout: Math.min(cfg.timeout, TEST_TIMEOUT) }));
+		const started = Date.now();
+		const saved = !cfg.ok || !button || recordTest(await testModel(cfg, { timeout: Math.min(cfg.timeout, TEST_TIMEOUT) }), undefined, started);
 		const info = cfg.ok ? await getBalanceInfo(cfg, { force: button }) : undefined;
 		const source = { fresh: "已更新", cached: "缓存", stale: "刷新失败，上次余额" };
 		const balance = info?.text ? [info.text, source[info.status], stamp(info.t)].join(SEPARATOR) : info?.failed ? "查询失败" : undefined;
-		complete(renderPanel(cfg, readState(), balance));
-	} catch (error) {
-		const reason = error instanceof SyntaxError ? "数据格式有误" : safeError(error?.message ?? error);
-		log.error(reason);
-		complete({ title: TITLE, content: `面板出错了：${reason}`, style: "error" });
+		panel = renderPanel(cfg, readState(), balance);
+		if (!saved) {
+			panel.content += "\n测试结果未保存，请检查本地存储。";
+			panel.style = "alert";
+		}
+	} catch {
+		log.error("读取面板失败。");
+		panel = { title: TITLE, content: "面板出错了：请检查本地存储和脚本设置。", style: "error" };
 	}
+	return complete(panel);
 }
 
 /**

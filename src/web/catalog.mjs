@@ -11,8 +11,8 @@ import { officialModes } from "../models/official.mjs";
 import { TASKS } from "../models/modes.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../config/providers.mjs";
 import { readState } from "../core/state.mjs";
-import { WAIT, plain, modeTarget, editorArgs, ApiError } from "./api-common.mjs";
-import { connectionStatus } from "./view.mjs";
+import { WAIT, plain, modeTarget, editorArgs, testRevision, ApiError } from "./api-common.mjs";
+import { connectionStatus, taskTargets } from "./view.mjs";
 import { draftArgs } from "./save.mjs";
 
 /**
@@ -43,10 +43,11 @@ export async function modelCapabilities({ values, target = "chat", editingProvid
 	if (typeof target !== "string" || !Object.hasOwn(TASKS, target)) throw new ApiError("未知的任务类型。");
 	if (typeof force !== "boolean" || typeof cacheOnly !== "boolean" || (force && cacheOnly)) throw new ApiError("能力刷新参数无效。");
 	const args = draftArgs(values);
-	const cfg = resolveConfig(editorArgs(args, editingProvider, target === "chat"), target);
+	const cache = {};
+	const cfg = resolveConfig(editorArgs(args, editingProvider, target === "chat"), target, { cache });
 	const result = catalog => {
-		const cache = {}, state = readState();
-		return { ...modeView(cfg, modeTarget(args, target), catalog, cache), ...connectionStatus(args, state, cache) };
+		const state = readState();
+		return { ...modeView(cfg, modeTarget(args, target), catalog, cache), ...connectionStatus(args, state, cache), targets: taskTargets(args, cache), testRevision: testRevision(args, cache) };
 	};
 	if (!cfg.ok || cacheOnly || cfg.format === "azure") return result();
 	try {

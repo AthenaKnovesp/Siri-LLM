@@ -12,6 +12,14 @@ import { cachedCatalog, clearModelCache, readVerifications, saveCatalog, saveVer
 const source = { provider: "relay", format: "openai", model: "alpha", key: "test-key", headers: { "X-Tenant": "tenant-token" } };
 const mode = { effort: "low", speed: "fast", tools: false, accepted: true };
 
+function onlyClearTime() {
+	assert.deepEqual([...surge.store.keys()], ["SiriLLMModelChecks"]);
+	const saved = JSON.parse(surge.store.get("SiriLLMModelChecks"));
+	assert.ok(Number.isSafeInteger(saved[0].clearedAt) && saved[0].clearedAt > 0);
+	assert.deepEqual(saved, [{ clearedAt: saved[0].clearedAt }]);
+	return saved[0].clearedAt;
+}
+
 test("面板加载、保存时同源任务只读一次目录、索引、实测记录和状态", async t => {
 	surge.reset();
 	const args = { Provider: "deepseek", DeepSeekKey: "test-key" };
@@ -272,7 +280,7 @@ test("实测按实际模型、手选规格、工具和参数组合记录，刷�
 
 test("实测记录写入抛错时仍返回回答和降档回执，拒绝参数时保留上游错误", async t => {
 	surge.reset();
-	const cfg = { ...source, baseURL: "https://example.test/v1", speed: "fast", system: "hello" };
+	const cfg = { ...source, baseURL: "https://example.test/v1", speed: "fast", system: "hello", timeout: 20 };
 	const write = globalThis.$persistentStore.write;
 	t.mock.method(globalThis.$persistentStore, "write", (value, key) => {
 		if (key === "SiriLLMModelChecks") throw new Error("存储空间不足");
@@ -286,7 +294,8 @@ test("实测记录写入抛错时仍返回回答和降档回执，拒绝参数�
 	const metrics = {};
 	assert.equal((await callModel(cfg, [], { metrics, trial: true })).text, "pong");
 	assert.equal(metrics.mode.reportedSpeed, "standard");
-	await assert.rejects(callModel(cfg, [], { trial: true }), /unsupported service_tier/);
+	assert.equal(metrics.storage, "verification");
+	await assert.rejects(callModel(cfg, [], { trial: true }), /不支持.*service_tier/);
 	assert.equal(requests.length, 2);
 	assert.deepEqual(readVerifications(cfg), []);
 });
@@ -302,8 +311,13 @@ test("模型目录容量受限时先淘汰最早使用的来源，实测结果�
 	for (let i = 0; i <= 100; i++) saveVerification(account(i), mode);
 	assert.deepEqual(readVerifications(account(0)), []);
 	assert.equal(readVerifications(account(100)).length, 1);
-	clearModelCache();
-	assert.equal(surge.store.size, 0);
+	assert.equal(clearModelCache(), true);
+	const clearedAt = onlyClearTime();
+	for (let i = 0; i < 100; i++) saveVerification(account(i), mode, clearedAt + 1);
+	assert.equal(readVerifications(account(0)).length, 1);
+	assert.equal(readVerifications(account(99)).length, 1);
+	saveVerification(account(0), { ...mode, accepted: false }, clearedAt - 1);
+	assert.equal(readVerifications(account(0))[0].accepted, true);
 });
 
 test("连续正式请求的相同回执不重复落盘，上游改档时保留新回执", async t => {
@@ -319,4 +333,93 @@ test("连续正式请求的相同回执不重复落盘，上游改档时保留�
 		assert.equal(writes.mock.calls.filter(call => call.arguments[1] === "SiriLLMModelChecks").length, expected);
 	}
 	assert.equal(readVerifications(cfg)[0].reportedSpeed, "standard");
+});
+
+test("目录索引更新失败保留有效缓存，不额外联网，损坏数据可清除", async t => {
+	surge.reset();
+	const cfg = { ...source, baseURL: "https://local.test/v1" };
+	const catalog = { ids: ["alpha"], capabilities: {}, t: 1 };
+	saveCatalog(cfg, catalog);
+	saveCatalog({ ...cfg, key: "other" }, catalog);
+	const calls = stubHttp(t, "get", (_, done) => done("unexpected"));
+	const write = globalThis.$persistentStore.write;
+	t.mock.method(globalThis.$persistentStore, "write", (value, key) => {
+		if (value && key === "SiriLLMModelIndex") throw new Error("写入失败");
+		return write(value, key);
+	});
+	assert.deepEqual((await getCatalog(cfg)).ids, ["alpha"]);
+	assert.equal(calls.length, 0);
+	const key = [...surge.store.keys()].find(name => name.startsWith("SiriLLMModels_"));
+	for (const change of [{ ids: [cfg.key] }, { labels: { alpha: "Bearer hidden-value" } }, { labels: { alpha: "tenant-token" } }]) {
+		surge.store.set(key, JSON.stringify({ ...catalog, ...change }));
+		assert.equal(cachedCatalog(cfg), undefined);
+	}
+	surge.store.set(key, "{");
+	surge.store.set("SiriLLMModelChecks", "{");
+	assert.equal(clearModelCache(), true);
+	onlyClearTime();
+});
+
+test("清理检测记录时宿主拒绝删除或保存清理时间都不得报告成功", t => {
+	const { write } = $persistentStore;
+	let rejectDelete;
+	t.mock.method($persistentStore, "write", (value, key) => {
+		if (key === "SiriLLMModelChecks" && (value === null) === rejectDelete) return false;
+		return write(value, key);
+	});
+	for (rejectDelete of [true, false]) {
+		surge.reset();
+		surge.store.set("SiriLLMModelChecks", "[]");
+		assert.equal(clearModelCache(), false);
+	}
+});
+
+test("同一目录的两次刷新倒序完成，显示和存储均保留新结果", async t => {
+	surge.reset();
+	const cfg = { ...source, baseURL: "https://local.test/v1" };
+	const replies = [];
+	stubHttp(t, "get", (_, done) => replies.push(done));
+	let now = Date.now();
+	t.mock.method(Date, "now", () => now);
+	const older = getCatalog(cfg, { force: true });
+	now += 10;
+	const newer = getCatalog(cfg, { force: true });
+	replies[1](null, { status: 200 }, '["new"]');
+	assert.deepEqual((await newer).ids, ["new"]);
+	now += 20;
+	replies[0](null, { status: 200 }, '["old"]');
+	assert.deepEqual((await older).ids, ["new"]);
+	assert.deepEqual(cachedCatalog(cfg).ids, ["new"]);
+});
+
+test("清理后迟到的目录和档位都不能重新落盘，后续刷新或试测可正常保存", async t => {
+	const args = { Provider: "relay", RelayURL: "https://local.test/v1", RelayModel: "alpha", RelaySpeed: "fast" };
+	const cfg = resolveConfig(args);
+	const replies = {};
+	for (const method of ["get", "post"]) stubHttp(t, method, (_, done) => { replies[method] = done; });
+	let now = Date.now();
+	t.mock.method(Date, "now", () => now);
+	for (const action of ["clear-model-cache", "clear-all"]) {
+		surge.reset();
+		setInput({ argument: JSON.stringify(args) });
+		const directory = getCatalog(cfg, { force: true });
+		const trial = handleApi("test", "{}");
+		now += 5;
+		await handleApi(action, "{}");
+		now += 5;
+		replies.get(null, { status: 200 }, '["old"]');
+		replies.post(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"}}],"service_tier":"priority"}');
+		await trial;
+		assert.deepEqual(readVerifications(cfg), []);
+		assert.deepEqual((await directory).ids, []);
+		assert.equal(cachedCatalog(cfg), undefined);
+		const next = getCatalog(cfg, { force: true });
+		const check = handleApi("test", "{}");
+		replies.get(null, { status: 200 }, '["new"]');
+		replies.post(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"}}],"service_tier":"priority"}');
+		assert.deepEqual((await next).ids, ["new"]);
+		assert.equal((await check).pending, undefined);
+		assert.equal(readVerifications(cfg)[0].reportedSpeed, "fast");
+		assert.deepEqual(cachedCatalog(cfg).ids, ["new"]);
+	}
 });

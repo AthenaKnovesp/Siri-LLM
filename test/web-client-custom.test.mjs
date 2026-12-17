@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
 import { bytesToBase64 } from "../src/core/bytes.mjs";
+import { resolveConfig } from "../src/config/config.mjs";
+import { configId } from "../src/llm/request.mjs";
+import { recordTest } from "../src/core/state.mjs";
 import { FORMATS, TEMPLATES } from "../src/config/custom.mjs";
 import { PROVIDERS } from "../src/config/providers.mjs";
 import { readSettings, saveSettings } from "../src/config/settings.mjs";
@@ -14,6 +17,8 @@ import { openPanel } from "./panel-harness.mjs";
  */
 
 const GROK = { Provider: "grok", GrokKey: "xai-abcdefghijkl" };
+// 删除当前配置时会明确询问改用 Grok，面板需要核对该目标已通过连接测试。
+const testedGrok = () => recordTest({ ok: true, ms: 10, provider: "grok", connectionId: configId(resolveConfig(GROK), { connectionOnly: true }) });
 const CARD = "模型供应商";
 const TASKS = "任务分配";
 const MAIN_FIELDS = ["供应商", "地址", "密钥", "模型", "思考强度", "响应速度", "配置名称"];
@@ -286,6 +291,41 @@ test("修改已验证的模型后立即取消可选资格，还原模型可复�
 	assert.equal(requests.length, 3);
 });
 
+test("同一配置 A 保存并测通，草稿 B 也测通后取消，A 可直接分配且重开仍有效", async t => {
+	const panel = await openPanel({ seed: () => saveSettings({ set: {
+		Provider: "relay", RelayURL: "https://relay.example/v1", RelayKey: "sample", RelayModel: "model-a",
+	} }) });
+	const requests = stubProvider(t);
+	panel.go("模型");
+	openConfig(panel, "relay");
+	await verifyConnection(panel);
+	finish(panel);
+	await panel.settle();
+	assert.deepEqual(taskOptions(panel, "对话"), ["中转 · model-a"]);
+	openConfig(panel, "relay");
+	panel.type(panel.input(CARD, "模型"), "model-b");
+	await verifyConnection(panel);
+	assert.deepEqual(taskOptions(panel, "对话"), ["中转 · model-b"]);
+	panel.button("取消").click();
+	await panel.settle();
+	assert.equal(panel.barShown(), false);
+	assert.equal(readSettings().RelayModel, "model-a");
+	assert.deepEqual(taskOptions(panel, "对话"), ["中转 · model-a"]);
+	assign(panel, "写作", "relay");
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(panel.toast().textContent, "已保存");
+	assert.equal(readSettings().ComposeProvider, "relay");
+	assert.equal(panel.value(TASKS, "写作"), "中转 · model-a");
+	const snapshot = new Map(surge.store);
+	const reopened = await openPanel({ seed: () => {
+		for (const [key, value] of snapshot) surge.store.set(key, value);
+	} });
+	assert.deepEqual(taskOptions(reopened, "对话"), ["中转 · model-a"]);
+	assert.equal(reopened.value(TASKS, "写作"), "中转 · model-a");
+	assert.deepEqual(requests.map(r => JSON.parse(r.body).model), ["model-a", "model-b"]);
+});
+
 test("同一个模板添加几次：名字重复就加序号（二、三……），方便分辨", async () => {
 	const panel = await openPanel({ args: GROK });
 	panel.go("模型");
@@ -501,7 +541,7 @@ test("自定义地址不合法时整批不保存，改正后能保存", async ()
 });
 
 test("列表删除中转：单独确认、可撤销，保存后清除密钥和任务覆盖，保留其他供应商", async () => {
-	const panel = await openPanel({ args: {
+	const panel = await openPanel({ seed: testedGrok, args: {
 		...GROK, Provider: "relay", RelayName: "我的中转", RelayKey: "sk-delete-me", RelayURL: "https://example.org/v1",
 		RelayModel: "m", RelayFormat: "anthropic", RelayEffort: "low", RelaySpeed: "fast",
 		ComposeProvider: "relay", ImageProvider: "relay", ImageModel: "img", VisionProvider: "grok",
@@ -581,7 +621,7 @@ test("删除：先确认，点取消什么都不变；新建还没保存的删�
 test("删除已经保存的：只改草稿，点「放弃」能恢复，点「保存」才真的删（设置和密钥都清掉，选用的服务商退回 Grok，指向它的绘图也取消）", async t => {
 	const up = await startFakeProvider({ chat: () => ({ body: pong }) });
 	t.after(() => up.close());
-	const panel = await openPanel({ args: GROK });
+	const panel = await openPanel({ seed: testedGrok, args: GROK });
 	panel.go("模型");
 	await addFrom(panel, "OpenAI 兼容");
 	panel.type(panel.input(CARD, "地址"), up.url);
@@ -1047,6 +1087,7 @@ test("单独测试未分配的绘图配置，保留概览中的对话测试结�
 	const panel = await openPanel({ args: { ...GROK, EnableCompose: "0", EnableVision: "0", OpenAIKey: "draw-key", OpenAIModel: "gpt-image-2" } });
 	stubProvider(t);
 	panel.button("测试连接").click();
+	await panel.approveBatch();
 	await panel.settle();
 	const summary = panel.heroValue("最近测试");
 	assert.match(summary, /1\/1 通过/);
@@ -1118,9 +1159,9 @@ test("维护：恢复为模块参数时自定义服务商保留，服务商退�
 	panel.go("模型");
 	await addFrom(panel, "Groq");
 	panel.type(panel.input(CARD, "模型"), "llama-3.3-70b-versatile");
+	panel.type(panel.input("通用", "最多等待（秒）"), "70");
 	await verifyConnection(panel);
 	assign(panel, "对话", finish(panel));
-	panel.type(panel.input("通用", "最多等待（秒）"), "70");
 	panel.button("保存").click();
 	await panel.settle();
 	assert.equal(panel.section("维护").querySelector(".hint").textContent, "已保存 2 项设置 · 1 个自定义服务商");
@@ -1210,4 +1251,25 @@ test("接口格式没存过（旧数据、手写的设置）：按 OpenAI 兼容
 	assert.equal(panel.hasRow(CARD, "模型"), true);
 	assert.equal(panel.hasRow(CARD, "部署名"), false);
 	assert.equal(panel.hasButton("选择"), true);
+});
+
+test("删除当前唯一的自定义或中转配置后可以保存空列表，清除密钥并提示重新配置", async () => {
+	for (const settings of [
+		{ CustomIds: "abc", Custom_abc_URL: "https://example.org/v1", Custom_abc_Key: "retire-key", Custom_abc_Model: "m", Provider: "custom:abc" },
+		{ RelayURL: "https://example.org/v1", RelayKey: "retire-key", RelayModel: "m", Provider: "relay" },
+	]) {
+		const panel = await openPanel({ seed: () => saveSettings({ set: { ...settings, VisionProvider: settings.Provider } }) });
+		panel.go("模型");
+		deleteButton(panel, settings.Provider).click();
+		assert.match(panel.dialog().textContent, /对话需重新配置/);
+		panel.answer("删除");
+		await panel.settle();
+		panel.button("保存").click();
+		await panel.settle();
+		assert.equal(panel.toast().textContent, "已保存");
+		assert.deepEqual(configNames(panel), []);
+		assert.doesNotMatch(JSON.stringify(readSettings()), /retire-key|custom:abc|example.org/);
+		assert.equal(panel.heroValue("对话"), "未配置");
+		assert.deepEqual(surge.calls, []);
+	}
 });

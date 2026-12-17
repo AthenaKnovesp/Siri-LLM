@@ -9,17 +9,28 @@ function family(id, created) {
 	for (let i = 0; i < parts.length; i += 2) {
 		let word = parts[i];
 		if (!word || word === "latest") continue;
-		if (/^(preview|exp|experimental|alpha|beta)$/.test(word)) {
+		const pre = /^(?:preview|exp|experimental|alpha|beta|rc)(\d*)$/.exec(word);
+		if (pre) {
 			preview = true;
+			if (pre[1]) snapshot += pre[1].padStart(3, "0");
 			continue;
 		}
-		// 日期和修订号单独比较，避免把 2024-08-06 的日或 001 当成主版本。
-		if (/^(\d{4,}|0\d+)$/.test(word) || (/^\d\d$/.test(word) && (i === lastDate + 2 || /^(19|20)\d\d$/.test(parts[i + 2])))) {
+		// Gemini 同时使用 preview-MM-YYYY 与 preview-MM-DD。年月先转成可按时间比较的顺序。
+		const pair = /^\d\d$/.test(word);
+		if (pair && /^(19|20)\d\d$/.test(parts[i + 2])) {
+			snapshot += parts[i + 2] + word;
+			i += 2;
+			continue;
+		}
+		if (/^(\d{4,}|0\d+)$/.test(word) || pair && (i === lastDate + 2 || preview && /^\d\d$/.test(parts[i + 2]))) {
 			snapshot += word;
 			lastDate = i;
 			continue;
 		}
-		if (!/^(?:[a-z]?\d+|\d+x\d+)(?:\.\d+)?[bmkte]$/.test(word)) {
+		// 参数规模、上下文长度、精度与量化后缀（含 q4_0 的下标）属于规格。
+		const size = /^(?:(?:[a-z]?\d+|\d+x\d+)(?:\.\d+)?[bmkte]|\d+bit)$/.test(word);
+		const precision = i > 0 && /^(?:bf|fp|int|i?q)\d+$/.test(word) || parts[i - 1] === "_" && /^i?q\d+$/.test(parts[i - 2]);
+		if (!size && !precision) {
 			const match = /^([a-z.]*)(\d+(?:\.\d+)*)([a-z]*)$/.exec(word);
 			if (match && !(match[1] && match[3])) {
 				version.push(...match[2].split(".").map(Number));
@@ -28,6 +39,7 @@ function family(id, created) {
 		}
 		if (word) name += (name ? parts[i - 1] : "") + word;
 	}
+	while (version.length > 1 && version.at(-1) === 0) version.pop();
 	return { id, key: name ? lower.slice(0, start) + name : lower, version, preview, snapshot, created };
 }
 
@@ -42,7 +54,7 @@ function newer(a, b) {
 	return a.snapshot > b.snapshot;
 }
 
-/** 同系列只保留最新版。Map 保留各系列首次出现的顺序，完全同分时保留先出现的模型。 */
+/** 返回每系最新的标记列表，不改动完整目录。完全同分时保留先出现的模型。 */
 export function latestModels(ids, capabilities = {}) {
 	const best = new Map();
 	for (const id of ids) {

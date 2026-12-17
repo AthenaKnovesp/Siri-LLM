@@ -41,7 +41,7 @@ for (const provider of ["openai", "custom:terra", "claude", "deepseek", "gemini"
 	const { preview } = modeView(cfg, "chat");
 	const mode = { ...preview, accepted: true, reportedEffort: preview.effort, reportedSpeed: cfg.authType ? "standard" : preview.speed };
 	if (cfg.authType) saveVerification(cfg, mode);
-	recordTest({ ok: true, provider, model: cfg.model, connectionId: configId(cfg, { connectionOnly: true }) });
+	recordTest({ ok: true, ms: 1400, provider, model: cfg.model, connectionId: configId(cfg, { connectionOnly: true }) });
 	replies.set(provider, { ok: true, label: cfg.label, model: cfg.model, ms: 1400, reply: "pong", metrics: { calls: 1, modelMs: 1390, mode } });
 }
 

@@ -24,7 +24,7 @@ export function accountId(headers) {
 		const entry = Object.entries(headers ?? {}).find(([name]) => name.toLowerCase() === "authorization");
 		const payload = String(entry?.[1] ?? "").split(" ").pop().split(".")[1];
 		const sub = JSON.parse(String.fromCharCode(...base64ToBytes(payload))).sub;
-		return sub ? String(sub) : FALLBACK_ID;
+		return typeof sub === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(sub) || Number.isSafeInteger(sub) && sub > 0 ? String(sub) : FALLBACK_ID;
 	} catch {
 		return FALLBACK_ID;
 	}
@@ -86,31 +86,31 @@ export function describeAccount(cfg, balance, { args = {}, state = {}, cache } =
 	return renderAccountName(cfg.accountText, values) || values.provider;
 }
 
-/**
- * http-request 脚本入口：拦下 Siri 设置页取账号信息的请求，按账号名模板读取余额和请求记录。
- * 不会请求千问；出任何问题都原样放行。
- * @returns {Promise<void>} `$done` 被调用后结束
- */
-export async function run() {
-	try {
-		const args = loadArgs();
-		setLogLevel(args.LogLevel);
-		if (!isEnabled(args, "account")) {
-			log.info("设置页账号名已在设置里关闭，原样放行");
-			return complete({});
-		}
-		const cfg = resolveConfig(args);
-		const balance = cfg.ok && cfg.accountText.includes("{balance}") ? await getBalance(cfg) : undefined;
-		const state = cfg.ok && (USES_HISTORY.test(cfg.accountText) || cfg.accountText.includes("{count}")) ? readState() : undefined;
-		const name = describeAccount(cfg, balance, { args, state });
-		log.info("已生成账号显示名");
-		// 手动访问 /me?check=1 核对配置时，不覆盖待排查的账号响应。
-		if (!/[?&]check=1(?:&|$)/.test(globalThis.$request?.url)) recordAccount(name, state);
-		// 账号地址固定，保存模型或修改模板后不应复用先前的账号名。
-		const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
-		complete({ response: { status: 200, headers, body: JSON.stringify({ id: accountId(globalThis.$request?.headers), name }) } });
-	} catch (error) {
-		log.error(error?.message ?? error);
-		complete({});
+/** 只有明确关闭账号接管才允许访问原站。账号记录失败不影响本次系统响应。 */
+async function accountResponse() {
+	const args = loadArgs();
+	setLogLevel(args.LogLevel);
+	if (!isEnabled(args, "account")) {
+		log.info("设置页账号名已在设置里关闭，原样放行");
+		return {};
 	}
+	const cache = {};
+	const cfg = resolveConfig(args, "chat", { cache });
+	const balance = cfg.ok && cfg.accountText.includes("{balance}") ? await getBalance(cfg) : undefined;
+	const state = cfg.ok && (USES_HISTORY.test(cfg.accountText) || cfg.accountText.includes("{count}")) ? readState() : undefined;
+	const name = describeAccount(cfg, balance, { args, state, cache });
+	if (!/[?&]check=1(?:&|$)/.test(globalThis.$request?.url) && !recordAccount(name, state)) log.warn("无法保存账号响应记录。");
+	const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
+	return { response: { status: 200, headers, body: JSON.stringify({ id: accountId(globalThis.$request?.headers), name }) } };
+}
+
+export async function run() {
+	let result;
+	try {
+		result = await accountResponse();
+	} catch {
+		log.error("无法读取账号设置。");
+		result = { response: { status: 500, headers: { "Cache-Control": "no-store" }, body: "无法读取账号设置。" } };
+	}
+	return complete(result);
 }

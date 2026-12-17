@@ -90,3 +90,16 @@ test("令牌换新之后，旧令牌立刻失效", () => {
 	assert.equal(checkToken(old, T0 + TOKEN_TTL + 2), false);
 	assert.equal(checkToken(fresh, T0 + TOKEN_TTL + 2), true);
 });
+
+test("损坏令牌不能换取权限，首次写入与顺延写入失败均不放行", t => {
+	surge.reset();
+	for (const token of ["x", "a".repeat(31), "g".repeat(32), "a".repeat(33)]) {
+		surge.store.set("SiriLLMPanelToken", JSON.stringify({ token, t: T0 }));
+		assert.equal(checkToken(token, T0), false);
+	}
+	const token = issueToken(T0);
+	t.mock.method(globalThis.$persistentStore, "write", () => false);
+	assert.equal(checkToken(token, T0 + 1), false);
+	assert.throws(() => issueToken(T0 + TOKEN_TTL), /保存失败/);
+	assert.equal(stored().t, T0);
+});

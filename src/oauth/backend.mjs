@@ -1,7 +1,8 @@
 import { Storage } from "./qx.mjs";
 import { headerOf } from "../core/headers.mjs";
-import { OAUTH_ROOT, QX_ORIGIN, TICKET_KEY, isSecret, validAccountId } from "./shared.mjs";
-import { AuthError, authorize, callback, fresh, logout, refresh, save, summary } from "./accounts.mjs";
+import { AuthError, OAUTH_ROOT, QX_ORIGIN, TICKET_KEY, activeAccount, fresh, isSecret, validAccountId } from "./shared.mjs";
+import { authorize, callback, logout, resume, summary } from "./accounts.mjs";
+import { existing, refresh, save } from "./session.mjs";
 import { headers, page } from "./page.mjs";
 
 const SESSION = "SiriLLMOAuthManagement";
@@ -29,15 +30,22 @@ function post(action, request) {
 	const header = name => headerOf(request.headers, name);
 	if ((request.method && request.method !== "POST") || !/^application\/json(?:;|$)/i.test(header("content-type")) ||
 		typeof request.body !== "string" || request.body.length > 4096) return json({ error: DENIED }, 403);
-	const data = JSON.parse(request.body);
+	let data;
+	try {
+		data = JSON.parse(request.body);
+	} catch {
+		return json({ error: DENIED }, 400);
+	}
 	if (!data || typeof data !== "object" || Array.isArray(data) || (data.id !== undefined && !validAccountId(data.id))) return json({ error: DENIED }, 400);
 	if (action === "refresh") {
 		const secret = header("x-siri-refresh");
 		if (header("origin") || !isSecret(secret) || !data.id) return json({ error: DENIED }, 403);
-		return refresh(data.id, secret).then(() => json({}));
+		const account = existing(data.id);
+		if (!activeAccount(account) || account.secret !== secret) return json({ error: DENIED }, 403);
+		return refresh(account).then(() => json({}));
 	}
 	const session = header("x-siri-management");
-	if (header("origin") !== QX_ORIGIN || !isSecret(session)) return json({ error: DENIED }, 403);
+	if (header("origin") !== QX_ORIGIN || !isSecret(session) || (header("sec-fetch-site") && header("sec-fetch-site") !== "same-origin")) return json({ error: DENIED }, 403);
 	if (action === "open") {
 		const saved = Storage.getItem(TICKET_KEY);
 		if (!fresh(saved, 60_000) || !isSecret(data.ticket) || data.ticket !== saved.ticket || !Storage.removeItem(TICKET_KEY)) return json({ error: DENIED }, 403);
@@ -47,6 +55,10 @@ function post(action, request) {
 	const saved = Storage.getItem(SESSION);
 	if (!fresh(saved) || saved.session !== session) return json({ error: DENIED }, 403);
 	if (action === "authorize") return json({ url: authorize(data) });
+	if (action === "resume" && data.id) {
+		resume(data.id);
+		return json({ accounts: summary() });
+	}
 	if ((action === "logout" || action === "remove") && data.id) {
 		return logout(data.id, action === "remove").then(warning => json({ accounts: summary(), warning }));
 	}
@@ -71,6 +83,7 @@ export function handleOAuth(request) {
 	// 首页、票据和生成授权地址均为本机操作。只有需要访问上游的请求才异步结束。
 	try {
 		if (!suffix && isGet) return page();
+		if (suffix === "status" && isGet) return json({ version: typeof __SIRI_LLM_VERSION__ === "undefined" ? "" : __SIRI_LLM_VERSION__ });
 		const result = returning
 			? callback(queryValues(suffix.slice("callback?".length))).then(() => page("已授权 ChatGPT 账号。请返回 Siri-LLM 设置面板，选择账号和模型并测试连接。"))
 			: post(suffix, request);

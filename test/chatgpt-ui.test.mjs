@@ -195,6 +195,7 @@ test("QX 刷新后仅供应商保留测试状态，概览与任务分配清空�
 	const statuses = page => page.hero().querySelector(".hero").children.map(row => row.querySelector(".badge")?.textContent);
 	const panel = await open();
 	panel.button("测试连接").click();
+	await panel.approveBatch();
 	await panel.settle();
 	assert.deepEqual(statuses(panel), ["测试通过", undefined, "测试通过", "测试通过"]);
 	assert.deepEqual(mock.mock.calls.map(call => JSON.parse(call.arguments[0].body).model), ["gpt-6-luna", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-terra"]);
@@ -213,6 +214,7 @@ test("QX 刷新后仅供应商保留测试状态，概览与任务分配清空�
 	fail = true;
 	fresh.go("概览");
 	fresh.button("测试连接").click();
+	await fresh.approveBatch();
 	await fresh.settle();
 	assert.equal(statuses(fresh)[0], "未通过");
 	const restored = await open();
@@ -432,4 +434,36 @@ test("QX 的 Luna 请求 Fast 收到 Standard 时，响应速度保留 Fast，�
 	assert.doesNotMatch(panel.section(CARD).textContent, /档位未确认|速度 fast 待验证/);
 	assert.deepEqual(buildView().testedProviders, ["openai"]);
 	assert.equal(readSettings().OpenAIAccountSpeed, "fast");
+});
+
+test("QX 诊断默认折叠，仅主动刷新时检查本机后端，保留草稿并标明用量暂停与版本", async t => {
+	qx.reset();
+	saveAccounts({ ...account, paused: true });
+	const calls = [];
+	t.mock.method($task, "fetch", async request => {
+		calls.push(request.url);
+		return { statusCode: 200, body: '{"ok":true,"version":"1.2.3"}' };
+	});
+	const panel = await openPanel({ app: "Quantumult X", seed: () => {
+		saveSettings({ set: settings });
+		qx.store.set("SiriLLM", JSON.stringify({
+			history: [{ ok: false, ms: 750, t: 50, feature: "chat", model: "gpt-z", metrics: { version: "1.2.1", stage: "network", category: "network_timeout", calls: 1 } }],
+			lastAccount: { name: "上次名称", t: 100, version: "1.2.2" },
+		}));
+	} });
+	assert.equal(panel.section("诊断").querySelector(".card-head").getAttribute("aria-expanded"), "false");
+	panel.type(panel.input("通用", "最多等待（秒）"), "97");
+	const section = panel.expand("诊断");
+	assert.deepEqual(calls, []);
+	assert.match(section.textContent, /用量暂停/);
+	assert.match(section.textContent, /上次名称/);
+	assert.match(section.textContent, /宿主网络超时/);
+	assert.match(section.textContent, /1\.2\.1.*1\.2\.2/);
+	panel.cardButton("诊断", "刷新诊断").click();
+	await panel.settle();
+	assert.deepEqual(calls, ["http://127.0.0.1:9999/siri-llm/oauth/status"]);
+	assert.equal(panel.value("诊断", "OAuth 已就绪"), "1.2.3");
+	assert.equal(panel.input("通用", "最多等待（秒）").value, "97");
+	assert.ok(panel.barShown());
+	assert.doesNotMatch(panel.section("诊断").textContent, /mock-access-token|mock-refresh-token|clientId|undefined/);
 });

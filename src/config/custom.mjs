@@ -10,7 +10,10 @@
  * 它们没有对应的模块参数（JSON、多行文字放不进 Surge 的参数框）。
  */
 
-import { DASHSCOPE_ROOT, normalizeAzureURL, normalizeRelayURL, origin } from "./urls.mjs";
+import { TEMPLATE_NAMES } from "./templates.mjs";
+import { normalizeAzureURL, normalizeRelayURL, origin } from "./urls.mjs";
+
+export { FORMATS, TEMPLATES } from "./templates.mjs";
 
 export const CUSTOM_PREFIX = "custom:";
 /** 最多添加多少份 */
@@ -22,66 +25,7 @@ const ID = /^[a-z0-9]{3,12}$/;
 export const CUSTOM_FIELDS = ["Name", "Builtin", "AuthType", "AccountId", "AccountSpeed", "Template", "Format", "URL", "Key", "Model", "Effort", "Speed", "ImageModel", "Profile", "Vision", "UserAgent", "Headers", "Body", "TokensField", "BalanceURL", "BalancePath"];
 const FIELD_NAME = new RegExp(`^Custom_([a-z0-9]{3,12})_(${CUSTOM_FIELDS.join("|")})$`);
 
-/**
- * 接口格式。label 是面板里显示的名字；其余是面板里的填写提示：地址框的示例、模型一栏叫什么、底部的说明。
- * 说明一句一行（面板里按换行显示）。
- */
-export const FORMATS = [
-	{
-		id: "openai",
-		label: "OpenAI 兼容",
-		urlPlaceholder: "https://example.com/v1",
-		modelTitle: "模型",
-		note: "请求发到 /chat/completions。",
-	},
-	{
-		id: "responses",
-		label: "OpenAI Responses",
-		urlPlaceholder: "https://api.openai.com/v1",
-		modelTitle: "模型",
-		note: "请求发到 /responses。",
-	},
-	{
-		id: "anthropic",
-		label: "Claude 格式",
-		urlPlaceholder: "https://example.com/v1",
-		modelTitle: "模型",
-		note: "请求发到 /messages。",
-	},
-	{
-		id: "azure",
-		label: "Azure OpenAI",
-		urlPlaceholder: "https://资源名.openai.azure.com",
-		modelTitle: "部署名",
-		note: "使用 Azure 部署名称。",
-	},
-];
-const FORMAT_IDS = FORMATS.map(item => item.id);
-
-/** 添加服务商时可以套用的模板。地址是各家官方文档里的接口前缀；本机服务的地址要自己换成电脑的局域网地址 */
-export const TEMPLATES = [
-	{ id: "blank-openai", group: "通用", name: "OpenAI 兼容", format: "openai", url: "", note: "自己填地址，大多数服务都能用" },
-	{ id: "blank-claude", group: "通用", name: "Claude 格式", format: "anthropic", url: "", note: "提供 /messages 接口的服务" },
-	{ id: "openai-responses", group: "通用", name: "OpenAI Responses", format: "responses", url: "https://api.openai.com/v1", note: "走 /responses 接口" },
-	{ id: "azure", group: "通用", name: "Azure OpenAI", format: "azure", url: "", note: "地址是 https://资源名.openai.azure.com，模型处填部署名" },
-	{ id: "openrouter", group: "常用服务", name: "OpenRouter", format: "openai", url: "https://openrouter.ai/api/v1", note: "一个密钥用很多家的模型" },
-	{ id: "siliconflow", group: "常用服务", name: "硅基流动", format: "openai", url: "https://api.siliconflow.cn/v1", note: "国内，开源模型多" },
-	{ id: "dashscope", group: "常用服务", name: "通义千问（百炼）", format: "openai", url: DASHSCOPE_ROOT, note: "阿里云百炼的兼容模式" },
-	{ id: "moonshot", group: "常用服务", name: "Kimi（月之暗面）", format: "openai", url: "https://api.moonshot.cn/v1", note: "国内" },
-	{ id: "zhipu", group: "常用服务", name: "智谱 GLM", format: "openai", url: "https://open.bigmodel.cn/api/paas/v4", note: "国内" },
-	{ id: "volcengine", group: "常用服务", name: "火山方舟（豆包）", format: "openai", url: "https://ark.cn-beijing.volces.com/api/v3", note: "模型处填模型名或接入点 ID" },
-	{ id: "minimax", group: "常用服务", name: "MiniMax（Claude 格式）", format: "anthropic", url: "https://api.minimax.cn/anthropic/v1", note: "国内，用 Claude 格式" },
-	{ id: "mistral", group: "常用服务", name: "Mistral", format: "openai", url: "https://api.mistral.ai/v1", note: "" },
-	{ id: "groq", group: "常用服务", name: "Groq", format: "openai", url: "https://api.groq.com/openai/v1", note: "速度很快" },
-	{ id: "together", group: "常用服务", name: "Together AI", format: "openai", url: "https://api.together.xyz/v1", note: "" },
-	{ id: "fireworks", group: "常用服务", name: "Fireworks AI", format: "openai", url: "https://api.fireworks.ai/inference/v1", note: "" },
-	{ id: "cerebras", group: "常用服务", name: "Cerebras", format: "openai", url: "https://api.cerebras.ai/v1", note: "速度很快" },
-	{ id: "nvidia", group: "常用服务", name: "NVIDIA NIM", format: "openai", url: "https://integrate.api.nvidia.com/v1", note: "" },
-	{ id: "huggingface", group: "常用服务", name: "Hugging Face", format: "openai", url: "https://router.huggingface.co/v1", note: "" },
-	{ id: "modelscope", group: "常用服务", name: "魔搭 ModelScope", format: "openai", url: "https://api-inference.modelscope.cn/v1", note: "国内" },
-	{ id: "ollama", group: "本机", name: "Ollama", format: "openai", url: "", note: "地址填 http://电脑的局域网地址:11434/v1，不需要密钥" },
-	{ id: "lmstudio", group: "本机", name: "LM Studio", format: "openai", url: "", note: "地址填 http://电脑的局域网地址:1234/v1，不需要密钥" },
-];
+const FORMAT_IDS = ["openai", "responses", "anthropic", "azure"];
 
 export const customName = (id, field) => `Custom_${id}_${field}`;
 
@@ -163,7 +107,7 @@ export function parseHeaders(raw) {
 		const name = line.slice(0, cut).trim();
 		const content = line.slice(cut + 1).trim();
 		if (!HEADER_NAME.test(name) || name.length > HEADER_LIMIT.name) return { ok: false, error: `额外请求头第 ${number} 行的名称不对，只能用英文字母、数字和 -。` };
-		if (RESERVED_HEADERS.includes(name.toLowerCase())) return { ok: false, error: `额外请求头不能设置 ${name}。` };
+		if (RESERVED_HEADERS.includes(name.toLowerCase()) || UNSAFE_KEYS.includes(name)) return { ok: false, error: `额外请求头不能设置 ${name}。` };
 		if (!/^[\x20-\x7e]*$/.test(content) || content.length > HEADER_LIMIT.value) return { ok: false, error: `额外请求头第 ${number} 行的值只能是英文和符号，最多 ${HEADER_LIMIT.value} 个字。` };
 		value[name] = content;
 	}
@@ -187,7 +131,9 @@ export function parseBody(raw) {
 	}
 	if (!value || typeof value !== "object" || Array.isArray(value)) return { ok: false, error: '额外请求体参数要写成 JSON 对象，例如 {"enable_thinking": false}。' };
 	if (Object.hasOwn(value, "model") && (typeof value.model !== "string" || !/^[^\s\u0000-\u001f\u007f]{1,200}$/.test(value.model))) return { ok: false, error: "额外请求体参数中的 model 要填有效的模型名称。" };
-	if (value.enable_thinking !== undefined && typeof value.enable_thinking !== "boolean") return { ok: false, error: "enable_thinking 必须是布尔值。" };
+	for (const key of ["enable_thinking", "stream"]) {
+		if (value[key] !== undefined && typeof value[key] !== "boolean") return { ok: false, error: key + " 必须是布尔值。" };
+	}
 	for (const field of ["reasoning", "output_config"]) {
 		if (field in value && (!value[field] || typeof value[field] !== "object" || Array.isArray(value[field]))) return { ok: false, error: field + " 必须是 JSON 对象。" };
 	}
@@ -201,7 +147,7 @@ export const VISION_MODES = ["auto", "yes", "no"];
 export const TOKEN_FIELDS = ["max_tokens", "max_completion_tokens"];
 
 /**
- * 读出一份自定义服务商的全部设置，缺的项用默认值；不合规矩的请求头和请求体参数当作没有（保存时已经校验过，这里只是兜底）。
+ * 读出一份自定义服务商的全部设置，缺的项用默认值；保留请求参数的校验结果供正式调用检查。
  * @param {Record<string, string>} args 当前生效的参数
  * @param {string} id 编号
  * @returns {{id:string,exists:boolean,name:string,format:string,url:string,key:string,model:string,vision:string,userAgent:string,headers:Record<string,string>,body:Record<string,unknown>,bodyError?:string,tokensField:string}} 这一份的设置；exists 表示 CustomIds 里有没有它
@@ -214,7 +160,7 @@ export function readCustom(args, id) {
 	return {
 		id,
 		exists: parseIds(args.CustomIds).includes(id),
-		name: text("Name") || TEMPLATES.find(item => item.id === template)?.name || "未命名服务商",
+		name: text("Name") || (typeof template === "string" && Object.hasOwn(TEMPLATE_NAMES, template) ? TEMPLATE_NAMES[template] : "未命名服务商"),
 		format: FORMAT_IDS.includes(text("Format")) ? text("Format") : "openai",
 		url: text("URL"),
 		key: text("Key").replace(/^Bearer\s+/i, ""),
@@ -223,6 +169,7 @@ export function readCustom(args, id) {
 		userAgent: text("UserAgent"),
 		headers: headers.ok ? headers.value : {},
 		body: body.ok ? body.value : {},
+		...(!headers.ok && { headerError: headers.error }),
 		...(!body.ok && { bodyError: body.error }),
 		tokensField: TOKEN_FIELDS.includes(text("TokensField")) ? text("TokensField") : "",
 	};
@@ -239,7 +186,7 @@ export function resolveCustom(args, id) {
 	const provider = customProviderId(id);
 	const failed = (issue, error) => ({ ok: false, issue, error, provider, label: profile.exists ? profile.name : "自定义服务商", model: profile.model });
 	if (!profile.exists) return failed(undefined, "找不到这个自定义服务商，可能已经删掉了。请在设置面板的「模型」页重新选一家。");
-	if (profile.bodyError) return failed("请求参数有误", profile.bodyError);
+	if (profile.headerError || profile.bodyError) return failed("请求参数有误", profile.headerError || profile.bodyError);
 	const azure = profile.format === "azure";
 	const target = azure ? normalizeAzureURL(profile.url) : { baseURL: normalizeRelayURL(profile.url), apiVersion: undefined };
 	if (!target?.baseURL) return failed("地址有误", `${profile.name} 的地址没填，或不是以 http:// 或 https:// 开头。`);
@@ -256,6 +203,7 @@ export function resolveCustom(args, id) {
 		key: profile.key,
 		model: azure ? profile.model : profile.body.model ?? profile.model,
 		vision: profile.vision !== "no",
+		...(profile.vision === "yes" && { forceVision: true }),
 		site: /^https?:\/\/[^/]+/i.exec(target.baseURL)?.[0] ?? "",
 		maxTokensField: profile.tokensField || undefined,
 		userAgent: profile.userAgent || undefined,

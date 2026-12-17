@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { test } from "node:test";
+import { build } from "esbuild";
 import { ARGUMENTS } from "../src/build/arguments.mjs";
 import { bundleOptions } from "../bundle-options.mjs";
 import { BAIDU_HOST, ENTRY_PATH, IMAGE_HOST, OAUTH_HOST, PATTERNS, SIRI_HOST } from "../src/core/constants.mjs";
-import { DEFAULT_SCRIPT_BASE, renderLoon, renderModule, renderQuanX, renderQuanXOAuth, renderStash } from "../src/build/module.mjs";
+import { DEFAULT_SCRIPT_BASE, hashQuanXScripts, renderLoon, renderModule, renderQuanX, renderQuanXOAuth, renderStash } from "../src/build/module.mjs";
 
 /**
  * 四个工具的配置文件：写法对照用户自己的去广告模块（芒果TV、优酷的 .lpx / .quanx.conf / .stoverride），
@@ -40,7 +43,7 @@ function block(text, key) {
 /** Surge 模块里每个脚本的超时、要不要读请求体、要不要二进制：其它工具要和它一致 */
 const surgeHook = name => {
 	const line = lines(files.Surge).find(item => item.startsWith(`SiriLLM.${name} = `));
-	return { timeout: Number(/timeout=(\d+)/.exec(line)[1]), body: line.includes("requires-body=1"), binary: line.includes("binary-body-mode=1") };
+	return { timeout: Number(/timeout=(\d+)/.exec(line)[1]), body: line.includes("requires-body=1"), maxSize: /max-size=(\d+)/.exec(line)?.[1], binary: line.includes("binary-body-mode=1") };
 };
 
 test("四个文件：没有 emoji、制表符、回车、行尾空格，结尾只有一个换行", () => {
@@ -138,16 +141,38 @@ test("Quantumult X：只有 [rewrite_local] 和 [mitm]，没有注释和参数�
 	assert.deepEqual(section(files["Quantumult X"], "[mitm]"), [`hostname = ${HOSTS.join(", ")}`]);
 });
 
-test("Quantumult X：搜图依赖的请求、图片和网页脚本分别按内容更新官方订阅地址", () => {
+test("Quantumult X：请求、账号、图片和网页脚本分别按内容更新官方订阅地址", () => {
 	const official = { scriptBase: DEFAULT_SCRIPT_BASE };
 	const plain = renderQuanX(official);
-	for (const name of ["request", "image", "web"]) {
+	for (const name of HOOKS) {
 		const file = `SiriLLM.${name}.js`;
 		const hashes = { [name]: "14718f94be2a" };
 		assert.equal(renderQuanX({ ...official, hashes }), plain.replace(file, file + "?v=" + hashes[name]));
 		for (const scriptBase of ["", BASE]) {
 			assert.equal(renderQuanX({ scriptBase, hashes }), renderQuanX({ scriptBase }));
 		}
+	}
+});
+
+test("Quantumult X：官方四条重写逐一核对内存脚本内容的 SHA-256，仅变更账号时只更新账号地址", async () => {
+	const { outputFiles } = await build({ ...bundleOptions, write: false });
+	const scripts = Object.fromEntries(outputFiles.map(file => [basename(file.path), file.contents]));
+	const hashes = hashQuanXScripts(file => scripts[file]);
+	assert.deepEqual(Object.keys(hashes), HOOKS);
+	const official = { scriptBase: DEFAULT_SCRIPT_BASE, hashes };
+	const text = renderQuanX(official);
+	assert.equal(renderQuanX({ ...official, scriptBase: DEFAULT_SCRIPT_BASE + "/" }), text);
+	const rules = section(text, "[rewrite_local]");
+	for (const [index, name] of HOOKS.entries()) {
+		const file = `SiriLLM.${name}.js`;
+		const expected = createHash("sha256").update(scripts[file]).digest("hex").slice(0, 12);
+		assert.equal(rules[index].split(" ").at(-1), `${DEFAULT_SCRIPT_BASE}/${file}?v=${expected}`);
+	}
+	const next = hashQuanXScripts(file => file === "SiriLLM.account.js" ? Buffer.concat([scripts[file], Buffer.from("\n")]) : scripts[file]);
+	assert.notEqual(next.account, hashes.account);
+	assert.equal(renderQuanX({ ...official, hashes: next }), text.replace(hashes.account, next.account));
+	for (const hash of ["123", 123456789012, "abc123\ninvalid", null]) {
+		assert.throws(() => renderQuanX({ ...official, hashes: { account: hash } }), /摘要无效/);
 	}
 });
 
@@ -198,6 +223,7 @@ test("Stash http：mitm 主机和 Surge 一致；script 每项的键和顺序同
 		assert.equal(item.type, "request");
 		assert.equal(item["require-body"], hook.body ? "true" : undefined);
 		assert.equal(item["max-size"] !== undefined, hook.body, "读请求体的才限制大小");
+		assert.equal(item["max-size"], hook.maxSize, "请求体上限与 Surge 共用同一字节数");
 		assert.equal(item["binary-mode"], hook.binary ? "true" : undefined);
 		assert.equal(Number(item.timeout), hook.timeout);
 		assert.deepEqual(
@@ -303,6 +329,21 @@ test("QX 主配置片段单独安装 OAuth，不扩展远程重写的 MITM 域�
 	const fragment = renderQuanXOAuth({ scriptBase: BASE + "/" });
 	assert.equal(fragment, `[http_backend]\n${BASE}/SiriLLM.oauth.js, tag=Siri-LLM OAuth, path=^/siri-llm/oauth/, enabled=true\n`);
 	assert.ok(bundleOptions.entryPoints["SiriLLM.oauth"]);
-	assert.equal(renderQuanXOAuth({ scriptBase: DEFAULT_SCRIPT_BASE }), readFileSync(new URL("../Siri.LLM.oauth.quanx.conf", import.meta.url), "utf8"));
+	const published = readFileSync(new URL("../Siri.LLM.oauth.quanx.conf", import.meta.url), "utf8");
+	const version = /tag=Siri-LLM OAuth v([\d.]+),/.exec(published)?.[1];
+	assert.equal(renderQuanXOAuth({ scriptBase: DEFAULT_SCRIPT_BASE, version }), published);
 	for (const file of Object.values(files)) assert.doesNotMatch(file, /SiriLLM\.oauth|auth\.openai\.com/);
+});
+
+test("QX 后端地址和标签识别项目版本，自托管地址和本地文件名不带查询参数", () => {
+	const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+	const line = `, tag=Siri-LLM OAuth v${version}, path=^/siri-llm/oauth/, enabled=true\n`;
+	for (const scriptBase of [DEFAULT_SCRIPT_BASE, DEFAULT_SCRIPT_BASE + "/"]) {
+		assert.equal(renderQuanXOAuth({ scriptBase, version }), `[http_backend]\n${DEFAULT_SCRIPT_BASE}/SiriLLM.oauth.js?v=${version}${line}`);
+	}
+	assert.equal(renderQuanXOAuth({ scriptBase: BASE, version }), `[http_backend]\n${BASE}/SiriLLM.oauth.js${line}`);
+	assert.equal(renderQuanXOAuth({ scriptBase: "", version }), `[http_backend]\nSiriLLM.oauth.js${line}`);
+	for (const value of ["1.0.0\n[mitm]", "1,2", "1.2.3?redirect", 123, false, null]) {
+		assert.throws(() => renderQuanXOAuth({ scriptBase: DEFAULT_SCRIPT_BASE, version: value }), /版本无效/);
+	}
 });

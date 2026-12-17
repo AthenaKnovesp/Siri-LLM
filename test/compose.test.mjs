@@ -95,3 +95,13 @@ test("splitCompose：每次返回的是新数组，改它不会影响默认建�
 	assert.deepEqual(splitCompose("没有分隔行").refinements, ["改成更简短的版本", "换成更正式的语气", "换成更口语化的语气"]);
 	assert.deepEqual(DEFAULT_REFINEMENTS, ["改成更简短的版本", "换成更正式的语气", "换成更口语化的语气"]);
 });
+
+test("splitCompose：JSON 正文和建议中的思考不显示，异常信封不能作为正文或通过检测", () => {
+	const json = (body, refinements) => JSON.stringify({ body, refinements });
+	const lines = ["甲", "乙", "丙"];
+	assert.deepEqual(splitCompose(json("<think>草稿</think>公开文稿", ["<thinking>过程</thinking>甲", "乙", "丙"]), true), { body: "公开文稿", refinements: lines });
+	for (const text of [json("<think>只有思考</think>", lines), json("正文", ["甲", "<thought>推导</thought>", "丙"]), '{"bad":7,"body":"半句"', '{"body":54,"refinements":[]}']) {
+		assert.equal(splitCompose(text, true), null);
+		assert.doesNotMatch(JSON.stringify(splitCompose(text)), /只有思考|推导|半句|<think/);
+	}
+});

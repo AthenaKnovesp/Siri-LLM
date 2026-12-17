@@ -1,8 +1,8 @@
-import { accountScope, isQX } from "../security/chatgpt.mjs";
+import { accountScope, accountNeedsConsent, isQX } from "../security/chatgpt.mjs";
 import { BLOCKED, ORIGIN_ERROR } from "../security/credentials.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "../features/compose.mjs";
 import { customName, customProviderId, parseIds, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
-import { TASKS, modelProfile, EFFORTS, SPEEDS } from "../models/modes.mjs";
+import { TASKS, modelProfile, PROFILES, EFFORTS, SPEEDS } from "../models/modes.mjs";
 import { isImageOnlyModel } from "../models/image-only.mjs";
 import { DEFAULT_VISION_PROMPT } from "../features/vision.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "./providers.mjs";
@@ -11,10 +11,10 @@ import { isGeminiURL, normalizeRelayURL } from "./urls.mjs";
 export { normalizeRelayURL };
 
 /** 内置系统提示词的几个片段（Siri 请求本身不带提示词，人设在千问服务端） */
-const PROMPT_BASE = ["你是 iPhone 上 Siri 背后的智能助手。用户用什么语言提问就用什么语言回答，直接给出结果，不要寒暄和自我介绍。", "回答排版简洁，不要使用 emoji。", "写作类请求（小说、文章、文案等）直接写出完整内容，不要先反问需求。"];
+const PROMPT_BASE = ["你是 iPhone 上 Siri 背后的智能助手。用户用什么语言提问就用什么语言回答，直接给出结果，不要寒暄和自我介绍。", "先说结论，短句便于朗读。复杂分析、代码和长文保留必要结构。不要使用 emoji。", "写作类请求（小说、文章、文案等）直接写出完整内容，不要先反问需求。"];
 const PROMPT_TRIGGER = "用户是对 Siri 说「问千问」「让千问……」「帮我问千问……」这类话来唤起你的。这只是唤起方式，请忽略这些说法，直接回答问题本身，不要说你没法向千问提问。";
 const PROMPT_TIME = "回答日期、星期、时间、节日、农历之类的问题时，以系统提示最后给出的「当前时间」为准，那是用户手机上的时间。";
-const PROMPT_DRAW = "用户要求画图、生成图片、换一张图时，调用 generate_image 工具。";
+const PROMPT_DRAW = "仅在用户明确要求画图、生成图片、换一张图时，调用 generate_image 工具。修改时保留上次主题，在完整描述中合并新要求。只能据描述重新生成，不能直接编辑原图。";
 const PROMPT_NO_DRAW = "你不能直接画图。用户要求画图时，如实说明，并给一段可以交给绘图工具的提示词。";
 const PROMPT_VIDEO = "用户要求生成视频时，说明目前无法生成视频，并给一段可以交给视频工具的提示词。";
 const PROMPT_IMAGE_NOTICE = "如果用户消息里出现「[图片：…]」这样的占位说明，说明你看不到图片，请如实告诉用户，不要编造图片内容。";
@@ -128,6 +128,9 @@ function resolveImage(args) {
 
 	const { prefix, preset, key, identity } = account;
 	if (text(prefix + "AuthType") === "chatgpt") return { ok: false, error: "ChatGPT 账号不支持直接绘图，请单独选择绘图配置。" };
+	if (name === "relay" && !["", "openai"].includes(text("RelayFormat").toLowerCase())) {
+		return { ok: false, ...identity, error: "此中转接口格式不能画图，请选择 OpenAI 兼容的绘图配置。" };
+	}
 	const selected = text(prefix + "Model");
 	const model = isImageOnlyModel(selected) ? selected : text(prefix + "ImageModel") || text("ImageModel") || preset.image.model;
 	const baseURL = name === "relay" ? normalizeRelayURL(text("RelayURL")) : preset.baseURL;
@@ -150,6 +153,7 @@ function resolveCustomImage(args, id) {
 	const profile = readCustom(args, id);
 	const failed = error => ({ ok: false, error, label: profile.exists ? profile.name : "自定义服务商" });
 	if (!profile.exists) return failed("画图用的自定义服务商找不到了，可能已经删掉了。请在设置面板的「模型」页重新选。");
+	if (profile.headerError) return failed(profile.headerError);
 	if (!["openai", "responses"].includes(profile.format)) return failed(`${profile.name} 的接口格式不能画图，画图要选 OpenAI 兼容或 OpenAI Responses 格式的服务商。`);
 	const baseURL = normalizeRelayURL(profile.url);
 	if (!baseURL) return failed(`${profile.name} 的地址没填，或不是以 http:// 或 https:// 开头。`);
@@ -193,6 +197,7 @@ function resolveBuiltin({ prefix, preset, key, identity }, text, catalog, cache)
 	if (chatgpt) {
 		const accountId = text(prefix + "AccountId");
 		const scope = accountScope(accountId, cache);
+		if (!scope && accountNeedsConsent(accountId, cache)) return failed("需授权", "未获得 ChatGPT 套餐使用权限，请重新授权。");
 		if (!scope) return failed("未登录", "请选择已登录的 ChatGPT 账号。");
 		if (!model && !catalog) return failed("缺少模型", "请先选择 ChatGPT 模型。");
 		return {
@@ -260,9 +265,11 @@ export function resolveConfig(args, feature = "chat", { catalog = false, cache }
 
 	const image = resolveImage(args);
 	const maxTokens = Number.parseInt(text("MaxTokens"), 10);
+	const selectedProfile = text(account.prefix + "Profile");
 	return {
 		...base,
-		profile: modelProfile(base, text(account.prefix + "Profile")),
+		profile: modelProfile(base, selectedProfile),
+		...(base.thirdParty && PROFILES.includes(selectedProfile) && { selectedProfile }),
 		effort: EFFORTS.find(value => value === text(account.prefix + "Effort")),
 		speed: base.authType ? (text(account.prefix + "AccountSpeed") === "fast" ? "fast" : undefined)
 			: SPEEDS.find(value => value === text(account.prefix + "Speed")),

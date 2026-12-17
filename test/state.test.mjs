@@ -10,7 +10,7 @@ test("更新请求、放行、测试和图片记录时只读取一次状态", t 
 	const read = t.mock.method(globalThis.$persistentStore, "read");
 	recordRequest({ ok: true, kind: "text", ms: 10, chars: 5 });
 	recordPass("chat");
-	recordTest({ ok: true, ms: 20, provider: "grok", connectionId: "123" });
+	recordTest({ ok: true, ms: 20, provider: "grok", connectionId: "1".repeat(64) });
 	saveImage({ id: ID, mime: "image/png", b64: "QUJD" });
 	assert.equal(read.mock.callCount(), 4);
 	const state = readState();
@@ -55,15 +55,84 @@ test("recordTest：只存结果的几项，多余的字段（比如模型的回�
 	assert.equal(state.test.error.length, 200);
 });
 
-test("通过记录只保留每个供应商的最近连接指纹，最多 26 份", () => {
+test("同一供应商保留不同草稿的连接指纹，最多 26 份，优先保留已保存配置", () => {
 	surge.reset();
-	for (let n = 100; n < 130; n++) recordTest({ ok: true, provider: "custom:" + n, connectionId: n.toString(16), ms: 1 });
-	recordTest({ ok: true, provider: "custom:117", connectionId: "abcd", ms: 1 });
+	for (let n = 100; n < 130; n++) recordTest({ ok: true, provider: "custom:" + n, connectionId: n.toString(16).padStart(64, "0"), ms: 1 });
+	const id = "abcd".repeat(16);
+	recordTest({ ok: true, provider: "custom:117", connectionId: id, ms: 1 }, () => new Set(["68".padStart(64, "0")]));
 	const { connections } = readState();
 	assert.equal(connections.length, 26);
-	assert.deepEqual(connections[0], { provider: "custom:117", id: "abcd" });
+	assert.deepEqual(connections[0], { provider: "custom:117", id });
 	assert.equal(connections.at(-1).provider, "custom:104");
-	assert.equal(connections.filter(entry => entry.provider === "custom:117").length, 1);
+	assert.equal(connections.filter(entry => entry.provider === "custom:117").length, 2);
+	assert.equal(connections.some(entry => entry.provider === "custom:105"), false);
+	recordTest({ ok: false, provider: "custom:117", connectionId: id, ms: 2 });
+	assert.deepEqual(readState().connections.filter(entry => entry.provider === "custom:117"), [{ provider: "custom:117", id: "75".padStart(64, "0") }]);
+});
+
+test("相同连接换提示词或穿插其他草稿检测，迟到的通过和失败都不能覆盖新结果", () => {
+	const first = { provider: "grok", model: "m", ms: 1, connectionId: "a".repeat(64), configId: "1".repeat(64) };
+	const other = { ...first, connectionId: "b".repeat(64), configId: "2".repeat(64) };
+	for (const ok of [false, true]) {
+		surge.reset();
+		recordTest({ ...first, ok, configId: "3".repeat(64) }, undefined, 200);
+		recordTest({ ...first, ok: !ok }, undefined, 100);
+		assert.equal(readState().connections.length, Number(ok));
+		recordTest({ ...other, ok: true }, undefined, 300);
+		recordPass("chat");
+		const state = readState();
+		recordTest({ ...first, ok: !ok }, undefined, 150);
+		assert.deepEqual(readState(), state);
+		recordTest({ ...first, ok: !ok }, undefined, 250);
+		assert.equal(readState().connections.some(item => item.id === first.connectionId), !ok);
+		assert.deepEqual(readState().test, state.test, "允许更新自己的资格，保留全局最近测试");
+	}
+});
+
+test("一键清除后拒绝迟到的普通和绘图检测，后续测试仍能生效，清除统计不影响测试", t => {
+	surge.reset();
+	let now = 500;
+	t.mock.method(Date, "now", () => now);
+	const entry = { ok: true, ms: 1, provider: "relay", connectionId: "a".repeat(64) };
+	const record = started => {
+		recordTest(entry, undefined, started);
+		recordImageTest("b".repeat(64), true, "relay", undefined, started);
+	};
+	resetStats();
+	record(400);
+	assert.equal(readState().connections.length, 1);
+	assert.equal(readState().imageTests.length, 1);
+	resetStats({ all: true });
+	record(450);
+	record(500);
+	const state = readState();
+	assert.deepEqual([state.test, state.connections, state.imageTests], [undefined, undefined, undefined]);
+	now = 600;
+	record(550);
+	assert.equal(readState().connections.length, 1);
+	assert.equal(readState().imageTests.length, 1);
+});
+
+test("保留旧版连接资格，满 26 份后已保存连接的时间和资格一起保留", () => {
+	surge.reset();
+	const provider = "relay", id = "a".repeat(64);
+	surge.store.set("SiriLLM", JSON.stringify({ connections: [{ provider, id }], connectionStarts: [null, { id, t: "300" }, { id: "bad", t: 200 }] }));
+	assert.deepEqual(readState().connections, [{ provider, id }]);
+	assert.deepEqual(readState().connectionStarts, []);
+	let reads = 0;
+	const saved = () => {
+		reads++;
+		return new Set([id]);
+	};
+	const entry = { provider, ok: true, ms: 1, connectionId: id };
+	recordTest(entry, saved, 200);
+	for (let n = 1; n <= 26; n++) recordTest({ ...entry, connectionId: String(n).padStart(64, "0") }, saved, 200 + n);
+	const state = readState();
+	assert.equal(reads, 1);
+	assert.equal(state.connectionStarts.length, 26);
+	assert.deepEqual(state.connections.at(-1), { provider, id });
+	recordTest({ ...entry, ok: false }, saved, 100);
+	assert.deepEqual(readState(), state);
 });
 
 test("绘图测试按请求保留最近 26 条，忽略损坏记录，清除统计后保留", () => {
@@ -84,7 +153,7 @@ test("绘图测试按请求保留最近 26 条，忽略损坏记录，清除统�
 test("resetStats：只清请求次数和记录，保留测试结果、连接资格、余额和已生成的图片", () => {
 	surge.reset();
 	recordRequest({ ok: true, kind: "text", ms: 10, chars: 5 });
-	recordTest({ ok: true, ms: 800, provider: "grok", model: "grok-4", connectionId: "tested" });
+	recordTest({ ok: true, ms: 800, provider: "grok", model: "grok-4", connectionId: "a".repeat(64) });
 	const before = readState();
 	saveBalance({ id: "deepseek:abc", text: "¥1.00" });
 	saveImage({ id: "a".repeat(32), mime: "image/png", b64: "QUJD" });
@@ -155,7 +224,7 @@ test("saveImage / loadImage：大图拆成几块存（每块不超过 Surge 的 
 	const b64 = fakeB64(3);
 	saveImage({ id: ID, mime: "image/jpeg", b64 });
 	assert.deepEqual(imageKeys(), [`SiriLLMImage_${ID}`, `SiriLLMImage_${ID}_1`, `SiriLLMImage_${ID}_2`]);
-	assert.deepEqual(JSON.parse(surge.store.get(`SiriLLMImage_${ID}`)), { mime: "image/jpeg", b64: b64.slice(0, CHUNK_CHARS), parts: 3 });
+	assert.deepEqual(JSON.parse(surge.store.get(`SiriLLMImage_${ID}`)), { mime: "image/jpeg", b64: b64.slice(0, CHUNK_CHARS), parts: 3, crc32: 2947807561 });
 	assert.deepEqual(loadImage(ID), { mime: "image/jpeg", b64 });
 	assert.deepEqual(readState().images, [{ id: ID, n: 1 + 2 }]);
 });
@@ -173,10 +242,10 @@ test("saveImage：刚好一块不多拆，多一点才拆成两块，最大的�
 	}
 });
 
-test("loadImage：一块的图片和旧版本存的格式一样（没有 parts），照样读得出来", () => {
+test("loadImage：一块的图仍省略 parts，旧版本没有校验值的图照样读得出来", () => {
 	surge.reset();
 	saveImage({ id: ID, mime: "image/png", b64: "QUJD" });
-	assert.deepEqual(JSON.parse(surge.store.get(`SiriLLMImage_${ID}`)), { mime: "image/png", b64: "QUJD" });
+	assert.deepEqual(JSON.parse(surge.store.get(`SiriLLMImage_${ID}`)), { mime: "image/png", b64: "QUJD", crc32: 1134918022 });
 	surge.store.set(`SiriLLMImage_${"b".repeat(32)}`, JSON.stringify({ mime: "image/webp", b64: "REVG" }));
 	assert.deepEqual(loadImage("b".repeat(32)), { mime: "image/webp", b64: "REVG" });
 });
@@ -189,10 +258,79 @@ test("loadImage：缺了一块、块的内容坏了、parts 不合理，都当�
 	assert.equal(loadImage(ID), null);
 	surge.store.set(`SiriLLMImage_${ID}_1`, "不是 JSON");
 	assert.equal(loadImage(ID), null);
-	for (const parts of [0, -1, 1.5, "2", MAX_CHUNKS + 1]) {
+	for (const parts of [null, 0, -1, 1.5, "2", MAX_CHUNKS + 1]) {
 		surge.store.set(`SiriLLMImage_${ID}`, JSON.stringify({ mime: "image/png", b64: "QUJD", parts }));
 		assert.equal(loadImage(ID), null, String(parts));
 	}
+});
+
+test("图片存储：拒绝非法 ID、MIME、Base64、超限图片和长度错误的分块", () => {
+	surge.reset();
+	const image = { id: ID, mime: "image/jpeg", b64: "QUJD" };
+	for (const extra of [{ id: "bad" }, { mime: "text/html" }, { b64: "" }, { b64: "K???" }, { b64: "AB==" }, { b64: "A".repeat(CHUNK_CHARS * MAX_CHUNKS + 4) }]) {
+		assert.throws(() => saveImage({ ...image, ...extra }), /图片数据无效/);
+	}
+	assert.equal(surge.store.size, 0);
+	const key = `SiriLLMImage_${ID}`;
+	surge.store.set(key + "_1", JSON.stringify({ b64: "QUJD" }));
+	for (const extra of [
+		{ mime: "text/html" }, { b64: "AB==" }, { b64: "QUJD\n" }, { b64: "A".repeat(CHUNK_CHARS + 4) }, { parts: 2 },
+		{ parts: 2, b64: "A".repeat(CHUNK_CHARS - 2) + "==" },
+	]) {
+		surge.store.set(key, JSON.stringify({ ...image, ...extra }));
+		assert.equal(loadImage(ID), null);
+	}
+	surge.store.set(key, JSON.stringify({ mime: "image/jpeg", parts: 2, b64: "Q".repeat(CHUNK_CHARS) }));
+	assert.equal(loadImage(ID).b64, "Q".repeat(CHUNK_CHARS) + "QUJD", "旧版有效分块可读取");
+});
+
+test("loadImage：同长度替换、缺少索引、索引块数不符和校验值损坏都会拒绝", () => {
+	surge.reset();
+	const image = { id: ID, mime: "image/webp", b64: fakeB64(2) };
+	saveImage(image);
+	const key = `SiriLLMImage_${ID}`;
+	const head = JSON.parse(surge.store.get(key));
+	const tail = surge.store.get(key + "_1");
+	surge.store.set(key + "_1", JSON.stringify({ b64: "QUJD".repeat(5) }));
+	assert.equal(loadImage(ID), null);
+	surge.store.set(key + "_1", tail);
+	assert.equal(loadImage(ID).b64, image.b64);
+	surge.store.set(key, JSON.stringify({ ...head, crc32: "wrong" }));
+	assert.equal(loadImage(ID), null);
+	surge.store.set(key, JSON.stringify(head));
+	for (const images of [[], [{ id: ID, n: 1 }], [{ id: "b".repeat(32), n: 2 }]]) {
+		surge.store.set("SiriLLM", JSON.stringify({ images }));
+		assert.equal(loadImage(ID), null);
+	}
+});
+
+test("saveImage：写入抛错时撤回可清除的各块，拒绝访问未入索引的残块", t => {
+	surge.reset();
+	const { write } = $persistentStore;
+	t.mock.method($persistentStore, "write", (value, key) => {
+		if (key === "SiriLLM" || (value === null && !key.endsWith("_1"))) throw new Error("private value");
+		return write(value, key);
+	});
+	assert.throws(() => saveImage({ id: ID, mime: "image/png", b64: fakeB64(2) }), { message: "图片没能写进 Surge 本地存储。" });
+	assert.deepEqual(imageKeys(), [`SiriLLMImage_${ID}`]);
+	assert.equal(loadImage(ID), null);
+});
+
+test("saveImage：淘汰旧图拒写或抛错，不影响新图和其他块的清理", t => {
+	surge.reset();
+	saveImage({ id: ID, mime: "image/png", b64: fakeB64(3) });
+	saveImage({ id: "b".repeat(32), mime: "image/png", b64: fakeB64(3) });
+	const { write } = $persistentStore;
+	t.mock.method($persistentStore, "write", (value, key) => {
+		if (value === null && key.endsWith("_1")) throw new Error("private value");
+		if (value === null && key.endsWith(ID)) return false;
+		return write(value, key);
+	});
+	const id = "c".repeat(32);
+	assert.equal(saveImage({ id, mime: "image/png", b64: "REVG" }), false);
+	assert.equal(loadImage(id).b64, "REVG");
+	assert.equal(loadImage(ID), null);
+	assert.ok(!surge.store.has(`SiriLLMImage_${ID}_2`));
 });
 
 test("saveImage：有一块写不进去时撤回已经写的，不留残块、不进图片列表，并说明原因", () => {

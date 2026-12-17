@@ -93,21 +93,24 @@ test("Quantumult X：放行 = 自己把原请求发给原服务器，响应原�
 	assert.equal(qx.done.length, 1);
 });
 
-test("Quantumult X：放行时连不上原服务器，给 502，不会没有响应；看不懂的请求放行时弹通知走 $notify", async () => {
+test("Quantumult X：放行时连不上原服务器，给 502，不会没有响应；看不懂的请求即使关闭接管也不放行，通知走 $notify", async () => {
 	const qx = createQuantumultX();
 	qx.route = () => "http://127.0.0.1:1/v1/sessions/responses";
-	saveSettings(qx, { Provider: "grok", GrokKey: "k" });
-	const out = await run(qx, "SiriLLM.request.js", { body: JSON.stringify({ hello: 1 }) });
+	saveSettings(qx, { Provider: "grok", GrokKey: "k", EnableChat: "0" });
+	const unknown = await run(qx, "SiriLLM.request.js", { body: JSON.stringify({ hello: 1 }) });
+	assert.match(joinDeltas(parseFrames(unknown.body)).json.content, /本机停止/);
+	assert.equal(qx.calls.length, 0);
+	const out = await run(qx, "SiriLLM.request.js", { body: ask });
+	assert.equal(qx.calls.length, 1);
 	assert.equal(out.status, "HTTP/1.1 502 Bad Gateway");
 	assert.equal(out.body, "Bad Gateway");
 	assert.equal(qx.notifications.length, 1);
 	assert.equal(qx.notifications[0].title, "Siri 大模型");
-	assert.equal(qx.notifications[0].subtitle, "请求格式看不懂，已交给千问");
+	assert.equal(qx.notifications[0].subtitle, "请求格式无法识别，已在本机停止。");
 });
 
 test("Quantumult X：大图通过 bodyBytes 下载，分块保存、按原样拼回，缺块时返回 404", async t => {
 	const png = fakePng(1600, 1200, 2_300_000);
-	for (let i = 33; i < png.length; i++) png[i] = (i * 31 + 7) & 255;
 	const holder = {};
 	const up = await startFakeProvider({
 		chat: () => ({ body: toolCall({ prompt: "a penguin", caption: "一只企鹅" }) }),
@@ -166,7 +169,8 @@ test("Quantumult X：设置面板——「反馈与申诉」跳到面板，页�
 	assert.equal(JSON.parse(qx.store.get("SiriLLMSettings")).Timeout, "45");
 });
 
-const photo = { type: "image_url", image_url: { url: "data:image/jpeg;base64,QUJDRA==" } };
+const jpegData = Buffer.from(fakeJpeg(64, 48)).toString("base64");
+const photo = { type: "image_url", image_url: { url: "data:image/jpeg;base64," + jpegData } };
 
 test("Quantumult X：目录跨脚本保留，任务共用供应商档位，实际降档时保留 Siri 回答并记录回执", async t => {
 	const up = await startUpstream((req, res) => {
@@ -276,7 +280,7 @@ test("Quantumult X：同一账号带图追问，切换服务商后不再附带�
 	const standalone = [{ role: "user", content: "什么颜色" }];
 	assert.deepEqual(await follow(url), standalone, "相同地址、密钥和模型，不同服务商");
 	const next = await start();
-	assert.ok(qx.store.get("SiriLLMPhotos").includes("QUJDRA=="));
+	assert.ok(qx.store.get("SiriLLMPhotos").includes(jpegData));
 	assert.equal((await post("clear-conversations")).ok, true);
 	for (const key of ["SiriLLMSessions", "SiriLLMPhotos"]) assert.deepEqual(JSON.parse(qx.store.get(key) || "{}"), {});
 	assert.equal(JSON.parse(qx.store.get("SiriLLM")).ok, 4, "保留统计");
@@ -307,7 +311,7 @@ test("Quantumult X：自定义余额拒绝改为跨源地址，查询时关闭�
 	assert.equal(qx.calls.length, 2);
 });
 
-test("Loon：$argument 是对象（值可以是数字），请求走通；本地响应还是 { response }，放行是 {}，通知走 $notification", async t => {
+test("Loon：$argument 是对象（值可以是数字），请求走通；本地响应还是 { response }，格式错误本机处理，通知走 $notification", async t => {
 	const up = await startUpstream((_, res) => reply(res, openaiReply("来自 Loon 的回答")));
 	t.after(() => up.close());
 	const loon = createLoon();
@@ -317,9 +321,10 @@ test("Loon：$argument 是对象（值可以是数字），请求走通；本地
 	assert.equal(joinDeltas(parseFrames(out.response.body)).json.content, "来自 Loon 的回答");
 
 	const passThrough = await run(loon, "SiriLLM.request.js", { body: JSON.stringify({ hello: 1 }), argument });
-	assert.equal(JSON.stringify(passThrough), "{}");
+	assert.match(joinDeltas(parseFrames(passThrough.response.body)).json.content, /本机停止/);
+	assert.equal(loon.calls.length, 1);
 	assert.equal(loon.notifications.length, 1);
-	assert.equal(loon.notifications[0].subtitle, "请求格式看不懂，已交给千问");
+	assert.equal(loon.notifications[0].subtitle, "请求格式无法识别，已在本机停止。");
 });
 
 test("Loon：配置没填好时，提示设置面板入口和插件参数优先级", async () => {
@@ -584,10 +589,10 @@ test("Quantumult X：模型服务忙时退出账号，不能用旧令牌重发�
 	};
 	const out = await run(qx, "SiriLLM.request.js", { body: ask });
 	assert.equal(requests, 1);
-	assert.match(joinDeltas(parseFrames(out.body)).json.content, /登录/);
+	assert.match(joinDeltas(parseFrames(out.body)).json.content, /503/);
 });
 
-test("Quantumult X：断线重发时重新读取同一登录轮换后的令牌", async () => {
+test("Quantumult X：断线后不重发，下一次手动请求读取同一登录轮换后的令牌", async () => {
 	const qx = createQuantumultX();
 	login(qx);
 	saveSettings(qx, { ...chatSettings, Timeout: "30" });
@@ -598,12 +603,16 @@ test("Quantumult X：断线重发时重新读取同一登录轮换后的令牌",
 			login(qx, { accessToken: "renewed" });
 			throw { error: "connection reset" };
 		}
-		const output = [{ type: "message", content: [{ type: "output_text", text: "重发成功" }] }];
+		const output = [{ type: "message", content: [{ type: "output_text", text: "再次提问成功" }] }];
 		return { statusCode: 200, headers: {}, body: "data: " + JSON.stringify({ type: "response.completed", response: { status: "completed", output } }) + "\n\n" };
 	};
 	const out = await run(qx, "SiriLLM.request.js", { body: ask });
+	assert.deepEqual(sent, ["Bearer mock-access"]);
+	assert.match(joinDeltas(parseFrames(out.body)).json.content, /网络连接中断/);
+	assert.equal(qx.done.length, 1);
+	const next = await run(qx, "SiriLLM.request.js", { body: ask });
 	assert.deepEqual(sent, ["Bearer mock-access", "Bearer renewed"]);
-	assert.equal(joinDeltas(parseFrames(out.body)).json.content, "重发成功");
+	assert.equal(joinDeltas(parseFrames(next.body)).json.content, "再次提问成功");
 });
 
 test("Quantumult X：管理入口只接受面板票据，账号绑定限定 GPT，不能兼作绘图", async () => {
@@ -762,9 +771,8 @@ test("Quantumult X：从选模型到 Siri 追问，账号续期保留测试记�
 	qx.globals.$task.fetch = async request => {
 		calls.push(request);
 		const respond = data => ({ statusCode: 200, headers: {}, body: JSON.stringify(data) });
-		if (request.url.endsWith("/refresh")) {
-			login(qx, { accessToken: "rotated-access" });
-			return respond({ ok: true });
+		if (request.url.endsWith("/token")) {
+			return respond({ access_token: "rotated-access", refresh_token: "rotated-refresh", token_type: "Bearer", expires_in: 3600 });
 		}
 		if (request.method === "GET") return respond({ models: [{ slug: "gpt-example", display_name: "GPT Example", visibility: "list" }] });
 		const output = [{ type: "message", content: [{ type: "output_text", text: "测试成功" }] }];
@@ -785,8 +793,8 @@ test("Quantumult X：从选模型到 Siri 追问，账号续期保留测试记�
 	login(qx, { expiresAt: Date.now() - 1000 });
 	const reply = await run(qx, "SiriLLM.request.js", { body: ask, url });
 	assert.equal(joinDeltas(parseFrames(reply.body)).json.content, "测试成功");
-	assert.deepEqual(calls.map(r => r.url), ["https://api.openai.com/v1/models", "https://api.openai.com/v1/responses", "https://api.openai.com/v1/responses", "http://127.0.0.1:9999/siri-llm/oauth/refresh", "https://api.openai.com/v1/responses"]);
-	assert.equal(calls[3].headers["X-Siri-Refresh"], chatAccount.secret);
+	assert.deepEqual(calls.map(r => r.url), ["https://api.openai.com/v1/models", "https://api.openai.com/v1/responses", "https://api.openai.com/v1/responses", "https://auth.openai.com/api/accounts/oauth/token", "https://api.openai.com/v1/responses"]);
+	assert.equal(new URLSearchParams(calls[3].body).get("refresh_token"), chatAccount.refreshToken);
 	assert.equal(calls[3].opts.redirection, false);
 	assert.equal(calls[4].headers.Authorization, "Bearer rotated-access");
 	assert.equal(JSON.parse(calls[4].body).input.length, 3);
@@ -922,6 +930,10 @@ test("Quantumult X：百度搜图表单异常、模型拒绝、卡片写入失�
 	const up = await startFakeProvider({ chat: () => ({ status: 401, body: { error: { message: "无效凭据" } } }) });
 	t.after(() => up.close());
 	saveSettings(qx, relaySettings(up));
+	for (const agent of ["", AGENTS.chat, AGENTS.compose, AGENTS.vision, "SearchPartnerInferenceProvider/"]) {
+		const out = await run(qx, "SiriLLM.request.js", { ...search, headers: { "User-Agent": agent }, body: "image=%ZZ" });
+		assert.equal(out.status, "HTTP/1.1 400 Bad Request", agent);
+	}
 	for (const body of [undefined, "image=%ZZ", "image=AAAA", search.body + "&image=x", search.body + "!", "image=" + searchPhoto.slice(0, -4), "image=" + "A".repeat(2_400_004)]) {
 		const out = await run(qx, "SiriLLM.request.js", { ...search, body });
 		assert.equal(out.status, "HTTP/1.1 400 Bad Request");

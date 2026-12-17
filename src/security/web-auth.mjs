@@ -42,7 +42,7 @@ function sameText(a, b) {
  * @param {number} now 当前时间（毫秒时间戳）
  * @returns {boolean} 有效返回 true
  */
-const isLive = (saved, now) => Boolean(saved && typeof saved === "object" && typeof saved.token === "string" && saved.token && typeof saved.t === "number" && now - saved.t >= 0 && now - saved.t < TOKEN_TTL);
+const isLive = (saved, now) => Boolean(saved && typeof saved === "object" && typeof saved.token === "string" && /^[0-9a-f]{32}$/.test(saved.token) && Number.isSafeInteger(saved.t) && saved.t > 0 && now - saved.t >= 0 && now - saved.t < TOKEN_TTL);
 
 /**
  * 取得面板令牌：现有的还有效就沿用（反复点「反馈与申诉」不会让之前的链接作废），否则新生成一个。
@@ -50,13 +50,9 @@ const isLive = (saved, now) => Boolean(saved && typeof saved === "object" && typ
  * @returns {string} 令牌
  */
 export function issueToken(now = Date.now()) {
-	const saved = Storage.getItem(KEY, null);
-	if (isLive(saved, now)) {
-		Storage.setItem(KEY, { token: saved.token, t: now });
-		return saved.token;
-	}
-	const token = randomToken();
-	Storage.setItem(KEY, { token, t: now });
+	const saved = Storage.getItem(KEY);
+	const token = isLive(saved, now) ? saved.token : randomToken();
+	if (Storage.setItem(KEY, { token, t: now }) === false) throw new Error("面板令牌保存失败。");
 	return token;
 }
 
@@ -69,6 +65,5 @@ export function issueToken(now = Date.now()) {
 export function checkToken(candidate, now = Date.now()) {
 	const saved = Storage.getItem(KEY, null);
 	if (typeof candidate !== "string" || !isLive(saved, now) || !sameText(candidate, saved.token)) return false;
-	Storage.setItem(KEY, { token: saved.token, t: now });
-	return true;
+	return Storage.setItem(KEY, { token: saved.token, t: now }) !== false;
 }

@@ -22,3 +22,26 @@ test("每系最新：版本优先，同版本优先正式版、无日期别名�
 		["gpt-5.2-beta", "gemini-3-pro-001", "grok-4", "r1-0528", "chat-2025-05-20"]);
 	assert.deepEqual(latestModels(["x-2-latest", "x-2", "x-2-alpha", "x-2-2025-12-25"]), ["x-2-latest"]);
 });
+
+test("每系最新：预览日期不参与版本号比较，跨年快照按年月顺序，等价版本优先正式别名", () => {
+	const ids = Object.freeze([
+		"gemini-2.5-pro-preview-11-20", "gemini-2.5-pro", "gemini-2.5-pro-preview-03-25",
+		"gemini-2.5-flash-preview-12-2025", "gemini-2.5-flash-preview-01-2026",
+		"vendor/chat-5.0-preview", "vendor/chat-5.0-2026-01-02", "vendor/chat-5",
+		"example-2-beta1", "example-2-rc1", "example-2",
+	]);
+	assert.deepEqual(latestModels(ids), ["gemini-2.5-pro", "gemini-2.5-flash-preview-01-2026", "vendor/chat-5", "example-2"]);
+	assert.deepEqual(latestModels(["x-2-preview-09-23", "x-2-preview-11-15", "x-2-preview-10-30"]), ["x-2-preview-11-15"]);
+	assert.deepEqual(latestModels(["x-2-preview-2025-12-20", "x-2-preview-01-2026"]), ["x-2-preview-01-2026"]);
+	assert.deepEqual(latestModels(["x-2-beta2", "x-2-beta10", "x-2-beta1"]), ["x-2-beta10"]);
+});
+
+test("每系最新：同型号不同精度、量化规格和参数规模独立，保留每个规格的最高版本", () => {
+	const sizes = ["int4", "int8", "bf16", "fp8", "fp16", "q4_0", "q4_1", "q8_0", "q4_k_m", "q5_k_m", "4bit", "8bit"];
+	const old = sizes.map(size => "vendor/qwen2.5-7b-" + size);
+	const current = sizes.map(size => "vendor/qwen3-7b-" + size);
+	const large = ["vendor/qwen3-32b-int4", "vendor/qwen3-32b-int8"];
+	const all = [...old, ...large, ...current];
+	assert.deepEqual(latestModels(all), [...current, ...large]);
+	assert.deepEqual(all, [...old, ...large, ...current], "旧型号仍在原始列表中，顺序和实际 ID 都不改变");
+});

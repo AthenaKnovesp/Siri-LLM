@@ -1,5 +1,8 @@
 import { $app } from "./deps.mjs";
 
+// esbuild 注入发布版本，直接跑源码时不伪造版本号。
+export const VERSION = typeof __SIRI_LLM_VERSION__ === "undefined" ? "" : __SIRI_LLM_VERSION__;
+
 /** 当前运行的代理工具；认不出来（Node 里跑测试、本地预览）时按 Surge */
 export const APP = ["Loon", "Stash", "Quantumult X"].includes($app) ? $app : "Surge";
 

@@ -30,7 +30,7 @@ test("Chat：空 choices 用量帧、零思考 Token 和 Priority 速度回执",
 	const usage = { completion_tokens_details: { reasoning_tokens: 0 } };
 	compare(
 		{ ...answer, service_tier: "priority", usage },
-		stream({ choices: [{ delta: { content: "pong" } }], service_tier: "priority" }, { choices: [], usage }),
+		stream({ choices: [{ delta: { content: "pong" }, finish_reason: "stop" }], service_tier: "priority" }, { choices: [], usage }),
 		{ reportedSpeed: "fast", reasoningTokens: 0 },
 	);
 });
@@ -52,11 +52,11 @@ test("Responses：未完成的回答保留文字和回执，不能当作档位�
 	const incomplete = { type: "response.incomplete", response: partial };
 	for (const data of [
 		JSON.stringify(partial), stream(delta, incomplete), stream(incomplete),
-		...["in_progress", "cancelled", "queued", "failed"].map(status => JSON.stringify({ ...response, status })),
+		...["in_progress", "cancelled", "queued"].map(status => JSON.stringify({ ...response, status })),
 	]) {
 		const mode = {};
 		assert.equal(parseResponse(200, data, "", [], mode).text, "半句");
-		assert.deepEqual(mode, { reportedSpeed: "standard", reportedEffort: "high", reasoningTokens: 13 });
+		assert.deepEqual(mode, { reportedSpeed: "standard", reportedEffort: "high", reasoningTokens: 13, finishReason: data.includes("incomplete") ? "truncated" : "interrupted" });
 	}
 });
 
@@ -67,18 +67,19 @@ test("Responses：未完成或已取消时屏蔽工具，包含已收齐的 SSE 
 		const end = { type: status === "incomplete" ? "response.incomplete" : "response.completed", response };
 		for (const body of [JSON.stringify(response), stream(done, end)]) {
 			const mode = {};
-			assert.deepEqual(parseResponse(200, body, "", [], mode), { text: "半句", toolCalls: [] });
+			if (status === "failed") assert.throws(() => parseResponse(200, body, "", [], mode), /上游报错/);
+			else assert.deepEqual(parseResponse(200, body, "", [], mode), { text: "半句", toolCalls: [] });
 			assert.equal(mode.accepted, undefined);
 		}
 	}
 	const pending = { ...draw, status: "in_progress" };
 	const end = { type: "response.completed", response: { output: [pending] } };
 	for (const body of [JSON.stringify(end.response), stream(done, end), stream({ ...done, item: pending }), stream(done, { type: "response.cancelled" })]) {
-		assert.deepEqual(parseResponse(200, body).toolCalls, []);
+		assert.throws(() => parseResponse(200, body), { category: "interrupted" });
 	}
 	for (const status of ["queued", "in_progress"]) {
 		const start = { type: "response." + status, response: { status } };
-		assert.deepEqual(parseResponse(200, stream(start, done)).toolCalls, []);
+		assert.throws(() => parseResponse(200, stream(start, done)), { category: "interrupted" });
 		assert.equal(parseResponse(200, stream(start, done, { type: "response.completed" })).toolCalls.length, 1);
 	}
 });
@@ -135,6 +136,29 @@ test("测试连接断线重发时保留面板设置，降档按实际回执记�
 	assert.deepEqual(readVerifications(cfg).map(record => [record.tools, record.reportedSpeed]), [[true, "standard"], [false, "standard"]]);
 });
 
+test("临时工具和追问测试收到有效档位或参数拒绝，均不改变已有验证记录", async t => {
+	surge.reset();
+	const cfg = declaredRelay();
+	const success = { service_tier: "priority", reasoning_effort: "high" };
+	const error = { error: { code: "unsupported_value", param: "service_tier" } };
+	const replies = [
+		{ ...success, output: [draw] }, error,
+		{ ...success, choices: [{ message: { content: "7319" } }] }, error,
+		{ ...success, output: [draw] },
+	];
+	stubHttp(t, "post", (_, done, n) => done(null, { status: replies[n - 1].error ? 400 : 200 }, JSON.stringify(replies[n - 1])));
+	for (const capability of ["tools", "context"]) {
+		for (const ok of [true, false]) {
+			const result = await testCapability(cfg, capability, 20, false);
+			assert.equal(result.ok, ok, result.error);
+			assert.equal(result.metrics.mode.accepted, ok);
+			assert.deepEqual(readVerifications(cfg), []);
+		}
+	}
+	assert.equal((await testCapability(cfg, "tools", 20)).ok, true);
+	assert.equal(readVerifications(cfg).length, 1);
+});
+
 test("拒绝档位时不可去掉工具重试，普通限流、拒答及密钥回显不更新验证结果", async t => {
 	surge.reset();
 	assert.equal(toolsRejected(new UpstreamError("This reasoning model does not support tools", 400)), true);
@@ -177,7 +201,8 @@ test("未提供 param 时仍可识别 Unsupported service_tier: fast，并区分
 	const cfg = resolveConfig({ Provider: "openai", OpenAIModel: "gpt-6.1-terra", OpenAIKey: "test-key", OpenAISpeed: "fast" });
 	stubHttp(t, "post", (_, done) => done(null, { status: 400 }, "Unsupported service_tier: fast"));
 	const first = await testModel(cfg);
-	assert.match(first.error, /400.*Unsupported service_tier: fast/);
+	assert.match(first.error, /400.*不支持.*service_tier/);
+	assert.doesNotMatch(first.error, /Unsupported|: fast/);
 	assert.equal(first.metrics.calls, 1);
 	assert.equal(first.metrics.mode.accepted, false);
 	const next = await testModel(cfg);
@@ -218,7 +243,8 @@ test("HTTP 200 的 SSE 失败事件中仅明确的参数拒绝会写入缓存", 
 		{ type: "response.failed", response: { error: errors[n - 1] } },
 	)));
 	for (const [i, error] of errors.entries()) {
-		await assert.rejects(callModel(cfg, []), cause => cause.message.includes(error.message));
+		await assert.rejects(callModel(cfg, []), cause =>
+			!cause.message.includes(error.message) && [/请求频率受限/, /参数 temperature/, /参数 reasoning_effort/][i].test(cause.message));
 		assert.equal(readVerifications(cfg).length, i === 2 ? 1 : 0);
 	}
 	assert.equal(readVerifications(cfg)[0].accepted, false);

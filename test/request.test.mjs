@@ -13,7 +13,8 @@ import { IMAGE_GONE, IMAGE_NOTICE, SIRI_VISION_MODEL_ID } from "../src/siri/siri
 import { DEFAULT_VISION_PROMPT, noVisionText } from "../src/features/vision.mjs";
 import { AGENTS, argString, composeBody, fakeJpeg, fakePng, joinDeltas, parseFrames, reply, siriBody, startFakeProvider, startUpstream, visionBody } from "./helpers.mjs";
 
-const IMG = { type: "image_url", image_url: { url: "data:image/jpeg;base64,QUJDRA==" } };
+const jpegData = Buffer.from(fakeJpeg(64, 48)).toString("base64");
+const IMG = { type: "image_url", image_url: { url: "data:image/jpeg;base64," + jpegData } };
 const ask = (text = "嘿Siri你好") => siriBody([{ type: "text", text }]);
 const openaiReply = content => ({ choices: [{ message: { role: "assistant", content } }] });
 const toolCall = args => ({ choices: [{ finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: [{ id: "call_1", type: "function", function: { name: "generate_image", arguments: JSON.stringify(args) } }] } }] });
@@ -106,7 +107,7 @@ test("看图：deepseek-flash 和 Gemini 收到图片，deepseek-v4-pro 收到�
 	t.after(() => up.close());
 	surge.reset();
 	const body = siriBody([IMG, { type: "text", text: "这是什么" }]);
-	const image = { type: "image_url", image_url: { url: "data:image/jpeg;base64,QUJDRA==" } };
+	const image = { type: "image_url", image_url: { url: "data:image/jpeg;base64," + jpegData } };
 
 	surge.route = url => url.replace("https://api.deepseek.com", up.url);
 	await trigger({ body, args: { Provider: "deepseek", DeepSeekKey: "sk-d" } });
@@ -116,7 +117,7 @@ test("看图：deepseek-flash 和 Gemini 收到图片，deepseek-v4-pro 收到�
 
 	await trigger({ body, args: { Provider: "deepseek", DeepSeekKey: "sk-d", DeepSeekModel: "deepseek-v4-pro" } });
 	assert.equal(up.requests[1].body.messages[1].content, `${IMAGE_NOTICE}\n这是什么`);
-	assert.ok(!JSON.stringify(up.requests[1].body).includes("QUJDRA"), "图片数据不能发给不识图的模型");
+	assert.ok(!JSON.stringify(up.requests[1].body).includes(jpegData), "图片数据不能发给不识图的模型");
 
 	surge.route = url => url.replace("https://generativelanguage.googleapis.com", up.url);
 	await trigger({ body, args: { Provider: "gemini", GeminiKey: "AIza-g" } });
@@ -163,7 +164,7 @@ test("上游报错 / 连不上：错误分行显示在 Siri 里，累计失败�
 	t.after(() => up.close());
 	surge.reset();
 	const bad = await trigger({ args: relayArgs(up) });
-	assert.equal(bad.json.content, "请求失败\n服务商：中转 · m-1\n原因：上游返回 401：Incorrect API key");
+	assert.equal(bad.json.content, "请求失败\n服务商：中转 · m-1\n原因：上游返回 401：密钥无效");
 
 	const down = await trigger({ args: { Provider: "relay", RelayURL: "http://127.0.0.1:1/v1", RelayModel: "m" } });
 	assert.match(down.json.content, /^请求失败\n服务商：中转 · m\n原因：连不上模型服务/);
@@ -190,7 +191,7 @@ test("上游忙（503）：隔 1 秒自动重发一次，第二次成功就照�
 		console.log = original;
 	}
 	assert.equal(ok.json.content, "好的");
-	assert.equal(failed.json.content, "请求失败\n服务商：中转 · m-1\n原因：上游返回 503：high demand");
+	assert.equal(failed.json.content, "请求失败\n服务商：中转 · m-1\n原因：上游返回 503：服务繁忙，请稍后再试。");
 	assert.equal(up.requests.length, 4, "每次提问最多重发一次");
 	assert.deepEqual(state().history.map(record => record.metrics.calls), [2, 2]);
 	assert.deepEqual([state().ok, state().fail], [1, 1]);
@@ -206,24 +207,24 @@ test("模型返回空内容：显示提示并记为失败", async t => {
 	assert.equal(state().last.ok, false);
 });
 
-test("看不懂的请求（不是 JSON / 没有消息 / 没有请求体）原样放行，不调用模型，并弹一条通知", async () => {
+test("看不懂的请求（不是 JSON / 没有消息 / 没有请求体）只在本机提示，不调用模型", async () => {
 	surge.reset();
 	const bodies = ["不是 JSON", JSON.stringify({ input: [] }), JSON.stringify({ hello: 1 }), undefined];
 	for (const [index, body] of bodies.entries()) {
-		const { out } = await trigger({ body, args: { Provider: "grok", GrokKey: "k" } });
-		assert.deepEqual(out, {});
-		assert.equal(surge.notifications.length, index + 1, "每放行一条请求，弹一条通知");
+		const { json } = await trigger({ body, args: { Provider: "grok", GrokKey: "k" } });
+		assert.equal(json.content, "请求格式无法识别，已在本机停止。");
+		assert.equal(surge.notifications.length, index + 1, "每拦下一条格式异常的请求，弹一条通知");
 	}
 	assert.equal(surge.calls.length, 0);
 	for (const note of surge.notifications) {
-		assert.deepEqual([note.title, note.subtitle], ["Siri 大模型", "请求格式看不懂，已交给千问"]);
-		assert.equal(note.body, "这条请求不是预期的 Siri 对话，没有用你的模型。\n把日志等级调到 DEBUG 再问一次，日志里会有请求的结构。");
+		assert.deepEqual([note.title, note.subtitle], ["Siri 大模型", "请求格式无法识别，已在本机停止。"]);
+		assert.equal(note.body, "请检查脚本版本和请求格式。");
 		assert.equal(note.options, undefined, "没有点击动作");
 	}
 	assert.ok(!JSON.stringify(surge.notifications).includes("不是 JSON"), "通知里不写请求的内容");
 });
 
-test("通知只用在「请求交给了千问」的时候：正常回答、模型报错、没配好都显示在 Siri 里，不弹通知", async t => {
+test("正常回答、模型报错、没配好都显示在 Siri 里，不弹通知", async t => {
 	const up = await startUpstream((req, res) => (req.body.messages.at(-1).content === "出错" ? reply(res, { error: { message: "密钥无效" } }, 401) : reply(res, openaiReply("好的"))));
 	t.after(() => up.close());
 	surge.reset();
@@ -247,18 +248,16 @@ function breakStoreWrite(key, error) {
 	};
 }
 
-test("脚本自己出了意外：请求原样放行，弹通知说明原因（截短），详细情况在日志里", async t => {
+test("统计写入抛错不影响回答，不发送原问题或含原文的通知", async t => {
 	const up = await startUpstream((_, res) => reply(res, openaiReply("好的")));
 	t.after(() => up.close());
 	surge.reset();
 	const restore = breakStoreWrite("SiriLLM", new Error(`存储写不进去${"。".repeat(200)}`));
 	try {
-		const { out } = await trigger({ args: relayArgs(up) });
-		assert.deepEqual(out, {}, "放行");
-		assert.equal(surge.notifications.length, 1);
-		const note = surge.notifications[0];
-		assert.deepEqual([note.title, note.subtitle], ["Siri 大模型", "脚本出错，请求已交给千问"]);
-		assert.equal(note.body, `原因：存储写不进去${"。".repeat(80 - "存储写不进去".length)}\n详细情况看 Surge 的日志。`);
+		const { json } = await trigger({ args: relayArgs(up) });
+		assert.equal(json.content, "好的");
+		assert.equal(up.requests.length, 1);
+		assert.deepEqual(surge.notifications, []);
 	} finally {
 		restore();
 	}
@@ -270,9 +269,9 @@ test("意外是 JSON 解析错误时，通知里不写原文（V8 的说明里�
 	surge.reset();
 	const restore = breakStoreWrite("SiriLLM", new SyntaxError(`Unexpected token '你', "你好，我的银行卡号" is not valid JSON`));
 	try {
-		const { out } = await trigger({ args: relayArgs(up) });
-		assert.deepEqual(out, {});
-		assert.equal(surge.notifications[0].body, "原因：数据格式有误\n详细情况看 Surge 的日志。");
+		const { json } = await trigger({ args: relayArgs(up) });
+		assert.equal(json.content, "好的");
+		assert.deepEqual(surge.notifications, []);
 		assert.ok(!JSON.stringify(surge.notifications).includes("银行卡"));
 	} finally {
 		restore();
@@ -299,18 +298,18 @@ test("已经交出响应之后才出的错：请求并没有放行，不弹通�
 	assert.deepEqual(surge.notifications, []);
 });
 
-test("通知发不出去（没有 $notification 或者它抛错）不影响放行", async () => {
+test("通知发不出去（没有 $notification 或者它抛错）不影响本地拦截", async () => {
 	surge.reset();
 	const original = globalThis.$notification;
 	try {
 		globalThis.$notification = undefined;
-		assert.deepEqual((await trigger({ body: "不是 JSON", args: { Provider: "grok", GrokKey: "k" } })).out, {});
+		assert.match((await trigger({ body: "不是 JSON", args: { Provider: "grok", GrokKey: "k" } })).json.content, /本机停止/);
 		globalThis.$notification = {
 			post() {
 				throw new Error("通知坏了");
 			},
 		};
-		assert.deepEqual((await trigger({ body: "不是 JSON", args: { Provider: "grok", GrokKey: "k" } })).out, {});
+		assert.match((await trigger({ body: "不是 JSON", args: { Provider: "grok", GrokKey: "k" } })).json.content, /本机停止/);
 	} finally {
 		globalThis.$notification = original;
 	}
@@ -405,11 +404,13 @@ test("Siri：工具分片后明确报错或连接中断均不执行绘图，中�
 	surge.reset();
 	const args = drawArgs(up);
 	const failed = await trigger({ args });
-	assert.match(failed.json.content, /上游报错：服务限流/);
+	assert.match(failed.json.content, /上游报错：请求频率受限/);
 	assert.doesNotMatch(failed.json.content, /已收到文字/);
 	body = partial;
 	const interrupted = await trigger({ args });
-	assert.equal(interrupted.json.content, "已收到文字");
+	assert.equal(interrupted.json.content, "已收到文字\n\n响应中断，仅显示已收到的部分。");
+	assert.equal(state().last.ok, false);
+	assert.equal(surge.store.has("SiriLLMSessions"), false);
 	assert.deepEqual(up.requests.map(req => req.url), ["/v1/chat/completions", "/v1/chat/completions"]);
 });
 
@@ -441,7 +442,8 @@ test("Responses 仍在排队时只显示文字，不执行返回的绘图指令"
 	surge.reset();
 	const { json } = await trigger({ args: drawArgs(up, { Provider: "custom:ask", CustomIds: "ask", Custom_ask_Format: "responses", Custom_ask_URL: up.url, Custom_ask_Model: "ask" }) });
 	assert.deepEqual(up.requests.map(req => req.url), ["/v1/responses"]);
-	assert.equal(json.content, "排队中");
+	assert.equal(json.content, "排队中\n\n响应中断，仅显示已收到的部分。");
+	assert.equal(state().last.ok, false);
 });
 
 test("关闭对话接管后，即使已分配绘图也原样放行 Siri 画图请求", async t => {
@@ -461,7 +463,7 @@ test("画图：模型调用工具 → 请求画图接口 → 图片存本地 →
 	});
 	t.after(() => up.close());
 	surge.reset();
-	const { json, frames } = await trigger({ body: ask("嘿Siri让千问换一个小企鹅"), args: drawArgs(up) });
+	const { json, frames } = await trigger({ body: ask("嘿Siri让千问画一个小企鹅"), args: drawArgs(up) });
 
 	// 对话请求：带了画图工具，系统提示要求调用它
 	const chat = up.requests.find(r => r.url.endsWith("/chat/completions"));
@@ -482,13 +484,14 @@ test("画图：模型调用工具 → 请求画图接口 → 图片存本地 →
 	assert.match(url, new RegExp(`^https://${IMAGE_HOST.replaceAll(".", "\\.")}${IMAGE_PATH}[0-9a-f]{32}\\.png$`));
 	const image = frames.find(f => f.event.endsWith("message.content[].added")).data["session.response.choices[].items[].message.content[].added"].content.image_generator_image;
 	assert.deepEqual([image.width, image.height, image.prompt], [800, 600, PENGUIN.prompt]);
-	assert.deepEqual(json, { content: PENGUIN.caption, suggestions: ["", "", ""], summary: "换一个小企鹅" });
+	assert.deepEqual(json, { content: PENGUIN.caption, suggestions: ["", "", ""], summary: "画一个小企鹅" });
 	assert.equal(frames.at(-1).data["session.response.done"].model, "zaodian");
 
 	// 状态：记为绘图成功
 	assert.deepEqual([state().last.ok, state().last.kind, state().ok], [true, "image", 1]);
 	assert.equal(state().last.model, "img-1");
-	assert.equal(state().last.metrics.calls, 2);
+	assert.equal(state().last.metrics.calls, 1);
+	assert.equal(state().last.metrics.imageCalls, 1);
 	assert.equal(state().last.metrics.downloadMs, undefined);
 
 	// 之后 Siri 来取图：图片脚本直接返回存好的字节
@@ -534,15 +537,15 @@ test("画图：Gemini 走原生 :generateContent（不再发 /images/generations
 	assert.deepEqual([state().last.ok, state().last.kind, state().ok], [true, "image", 1]);
 });
 
-test("画图失败：Gemini 只回了文字（没出图）时，原因里带着模型说的话", async t => {
+test("画图失败：Gemini 没出图时不回显上游正文", async t => {
 	const up = await startFakeProvider({
 		chat: () => ({ body: toolCall(PENGUIN) }),
 		other: () => ({ body: { candidates: [{ content: { role: "model", parts: [{ text: "这个内容我不能画" }] }, finishReason: "STOP" }] } }),
 	});
 	t.after(toGoogle(up));
 	surge.reset();
-	const { json } = await trigger({ args: geminiDrawArgs(up) });
-	assert.equal(json.content, "画图失败\n绘图：Gemini · gemini-nano-banana-3\n原因：上游只回了文字，没有出图：这个内容我不能画");
+	const { json } = await trigger({ body: ask("画一只企鹅"), args: geminiDrawArgs(up) });
+	assert.equal(json.content, "画图失败\n绘图：Gemini · gemini-nano-banana-3\n原因：上游只回了文字，没有出图。");
 	assert.deepEqual([state().last.ok, state().last.kind, state().fail], [false, "image", 1]);
 });
 
@@ -563,7 +566,7 @@ test("画图：上游给的是图片网址时，会下载下来再存本地（Si
 	assert.ok(!url.includes("127.0.0.1"));
 	assert.equal(surge.calls.filter(call => call["binary-mode"]).length, 1);
 	const { ms, metrics } = state().last;
-	assert.equal(metrics.calls, 3);
+	assert.deepEqual([metrics.calls, metrics.imageCalls, metrics.downloadCalls], [1, 1, 1]);
 	assert.equal(metrics.modelMs + metrics.imageMs + metrics.downloadMs + metrics.localMs, ms);
 });
 
@@ -600,8 +603,8 @@ test("画图失败：画图接口报错，Siri 里分行显示原因，记为绘
 	});
 	t.after(() => up.close());
 	surge.reset();
-	const { json, frames } = await trigger({ args: drawArgs(up) });
-	assert.equal(json.content, "画图失败\n绘图：中转 · img-1\n原因：上游返回 403：Your organization must be verified");
+	const { json, frames } = await trigger({ body: ask("画一只企鹅"), args: drawArgs(up) });
+	assert.equal(json.content, "画图失败\n绘图：中转 · img-1\n原因：上游返回 403：请先完成组织验证。");
 	assert.ok(!frames.some(f => f.event.includes("image_generator")), "失败时按普通文字回答");
 	assert.deepEqual([state().last.ok, state().last.kind, state().fail], [false, "image", 1]);
 });
@@ -613,7 +616,7 @@ test("画图失败：图片太大放不进 Surge 的本地存储", async t => {
 	});
 	t.after(() => up.close());
 	surge.reset();
-	const { json } = await trigger({ args: drawArgs(up) });
+	const { json } = await trigger({ body: ask("画一只企鹅"), args: drawArgs(up) });
 	assert.match(json.content, /^画图失败\n绘图：中转 · img-1\n原因：图片太大（9\.1 MB）/);
 	assert.deepEqual(
 		[...surge.store.keys()].filter(key => key.startsWith("SiriLLMImage_")),
@@ -632,16 +635,17 @@ test("画图没配好（缺密钥）：对话照常，不带工具，系统提�
 	expectSystem(up.requests[0].body.messages[0].content, defaultSystemPrompt(false));
 });
 
-test("画图：模型调用了工具但没给描述时，用用户说的话当描述；没有说明文字时用描述当说明", async t => {
+test("画图：缺失描述不能用原话补足，也不能执行绘图", async t => {
 	const up = await startFakeProvider({
 		chat: () => ({ body: toolCall({}) }),
 		image: () => ({ body: { data: [{ b64_json: bytesToBase64(fakePng(64, 64)) }] } }),
 	});
 	t.after(() => up.close());
 	surge.reset();
-	const { json } = await trigger({ body: ask("嘿Siri让千问换一个小企鹅"), args: drawArgs(up) });
-	assert.equal(up.requests.find(r => r.url.endsWith("/images/generations")).body.prompt, "换一个小企鹅");
-	assert.equal(json.content, "换一个小企鹅");
+	const { json } = await trigger({ body: ask("嘿Siri让千问画一个小企鹅"), args: drawArgs(up) });
+	assert.deepEqual(up.requests.map(r => r.url), ["/v1/chat/completions"]);
+	assert.match(json.content, /有效的绘图描述/);
+	assert.equal(state().last.ok, false);
 });
 
 test("唤起说法（嘿 Siri、问千问）不会发给模型，系统提示里也说明了这是唤起方式", async t => {
@@ -1025,8 +1029,8 @@ test("追问：之前发过的照片跟着带上，模型接着看图回答；�
 	const first = await trigger({ args: relayArgs(up), body: siriBody([IMG, { type: "text", text: "这是什么" }]) });
 	await trigger({ args: relayArgs(up), url: FOLLOW_UP(created(first.frames)), body: followUp("它几岁了") });
 	assert.deepEqual(talkOf(up.requests[1]), [said("user", [IMG, { type: "text", text: "这是什么" }]), said("assistant", "一只猫"), said("user", "它几岁了")]);
-	assert.ok(surge.store.get("SiriLLMPhotos").includes("QUJDRA=="));
-	assert.ok(!surge.store.get("SiriLLMSessions").includes("QUJDRA=="));
+	assert.ok(surge.store.get("SiriLLMPhotos").includes(jpegData));
+	assert.ok(!surge.store.get("SiriLLMSessions").includes(jpegData));
 });
 
 test("视觉智能的追问：请求里只有新的一句话（抓包如此），照片从存下的前文里带上，识图提示词照用", async t => {
@@ -1080,7 +1084,7 @@ test("追问：模型看不见照片（deepseek-v4-pro）时不存照片，追�
 	const first = await trigger({ args, body: siriBody([IMG, { type: "text", text: "这是什么" }]) });
 	await trigger({ args, url: FOLLOW_UP(created(first.frames)), body: followUp("它几岁了") });
 	assert.deepEqual(talkOf(up.requests[1]), [said("user", `${IMAGE_GONE}\n这是什么`), said("assistant", "看不到图片"), said("user", "它几岁了")]);
-	assert.ok(![...surge.store.values()].some(data => data.includes("QUJDRA")), "存了也用不上的照片不留在本地");
+	assert.ok(![...surge.store.values()].some(data => data.includes(jpegData)), "存了也用不上的照片不留在本地");
 });
 
 test("追问：请求里自己带着之前的回答时，那就是完整的对话，不再重复接前文", async t => {
@@ -1089,9 +1093,9 @@ test("追问：请求里自己带着之前的回答时，那就是完整的对�
 	surge.reset();
 	const first = await trigger({ args: relayArgs(up) });
 	const turn = (role, text) => ({ type: "message", message: { role, content: [{ type: "text", text }] } });
-	const full = { input: [turn("user", "你好"), turn("assistant", "旧回答"), turn("user", "第二问")], previous_choice_id: "choice_x" };
+	const full = { input: [turn("user", "你好"), turn("assistant", first.json.content), turn("user", "第二问")], previous_choice_id: "choice_x" };
 	await trigger({ args: relayArgs(up), url: FOLLOW_UP(created(first.frames)), body: full });
-	assert.deepEqual(talkOf(up.requests[1]), [said("user", "你好"), said("assistant", "旧回答"), said("user", "第二问")]);
+	assert.deepEqual(talkOf(up.requests[1]), [said("user", "你好"), said("assistant", first.json.content), said("user", "第二问")]);
 });
 
 test("追问：这一类功能在设置里关掉时原样放行，不调用模型，已存的对话不受影响", async t => {
@@ -1142,4 +1146,107 @@ test("Siri 在本机拦截中转的同名 GPT 待验证档位，独立识图配�
 	assert.deepEqual(up.requests.map(request => request.body.model), ["eye-model"]);
 	assert.equal(up.requests[0].body.service_tier, undefined);
 	assert.equal(up.requests[0].body.reasoning_effort, undefined);
+});
+
+test("切换身份或清除会话后，手机第二次带回的完整历史不能重新引入旧图文", async t => {
+	const up = await startUpstream(countedReplies(() => up));
+	t.after(() => up.close());
+	const { clearConversations } = await import("../src/siri/session.mjs");
+	const turn = (role, text) => ({ type: "message", message: { role, content: [{ type: "text", text }] } });
+	for (const clear of [false, true]) {
+		surge.reset();
+		const base = up.requests.length;
+		const old = siriBody([IMG, { type: "text", text: "旧身份的照片" }]);
+		const first = await trigger({ args: relayArgs(up), body: old });
+		if (clear) assert.equal(clearConversations(), true);
+		const args = relayArgs(up, clear ? {} : { RelayKey: "new-scope" });
+		const url = FOLLOW_UP(created(first.frames));
+		const input = [...old.input, turn("assistant", "旧答案"), turn("user", "新问题")];
+		const next = await trigger({ args, url, body: { input } });
+		assert.equal(state().last.metrics.context, clear ? "missing" : "identity");
+		const follow = [...input, turn("assistant", next.json.content), turn("user", "新追问")];
+		await trigger({ args, url, body: { input: follow } });
+		assert.deepEqual(talkOf(up.requests[base + 1]), [said("user", "新问题")]);
+		assert.deepEqual(talkOf(up.requests[base + 2]), [said("user", "新问题"), said("assistant", next.json.content), said("user", "新追问")]);
+		assert.ok(!JSON.stringify([...surge.store.values()]).includes(jpegData));
+	}
+});
+
+test("错误的工具调用不能把谈论绘画、否定、请求教程或切换话题当作计费指令", async t => {
+	const up = await startFakeProvider({
+		chat: () => ({ body: toolCall(PENGUIN) }),
+		image: () => ({ body: { data: [{ b64_json: bytesToBase64(fakePng(64, 48)) }] } }),
+	});
+	t.after(() => up.close());
+	surge.reset();
+	const args = drawArgs(up);
+	const count = () => up.requests.filter(req => req.url.endsWith("/generations")).length;
+	for (const text of ["这幅画是谁画的？", "请给我图书馆地址", "简单介绍一下油画", "怎么画一只猫", "画图工具是什么", "不要帮我画企鹅", "please do not draw a cat", "Who can draw a horse?", "画图需要付费吗", "画一只猫需要多少钱", "Can you draw pictures?", "画面怎么了", "生成图片的过程", "画一只猫可以用什么软件", "能画画吗", "可以画图吗？", "画图需要多久", "画图要什么工具", "画图模型有哪些", "生成图片有什么限制", "生成图片要等多久", "能不能生成图片？"]) {
+		await trigger({ body: ask(text), args });
+		assert.equal(count(), 0, text);
+	}
+	const first = await trigger({ body: ask("画一只猫，不要文字"), args });
+	assert.equal(count(), 1);
+	const url = FOLLOW_UP(created(first.frames));
+	for (const text of ["上一张里有什么？", "请换个话题", "改一下你刚才的文字", "如何去掉背景", "这张图是什么风格"]) {
+		await trigger({ body: followUp(text), url, args });
+		assert.equal(count(), 1, text);
+	}
+	const next = await trigger({ body: followUp("把背景换成雪山"), url, args });
+	assert.match(next.json.content, /根据描述重新生成/);
+	assert.equal(count(), 2);
+	assert.match(JSON.stringify(up.requests.at(-2).body.messages), /画一只猫/);
+	for (const text of ["上一张换个背景", "再画一张", "能帮我画一只猫吗", "Please draw a cat, don't add text", "请画一张图书馆的照片", "帮我生成一张猫的图片"]) {
+		const before = count();
+		await trigger({ body: followUp(text), url, args });
+		assert.equal(count(), before + 1, text);
+	}
+});
+
+test("关闭接管仍须校验任务标识和消息，损坏字段不能被当成普通对话放行", async () => {
+	surge.reset();
+	const args = { EnableChat: "0", EnableVision: "0", EnableCompose: "0" };
+	for (const bad of [null, 7, {}, [], true]) {
+		for (const extra of [{ configuration: { response_configuration_group_id: bad } }, { response_format: { json_schema: { content_property: bad } } }]) {
+			const { json } = await trigger({ args, body: { ...ask(), ...extra } });
+			assert.match(json?.content ?? "", /本机停止/);
+		}
+	}
+	for (const extra of [{ configuration: [] }, { response_format: null }, { response_format: { json_schema: 7 } }]) {
+		const { json } = await trigger({ args, body: { ...ask(), ...extra } });
+		assert.match(json?.content ?? "", /本机停止/);
+	}
+});
+
+test("有效问句中夹有未知输入或末尾的用户消息损坏时不会放行旧问句", async () => {
+	surge.reset();
+	for (const extra of [null, {}, { type: "unknown" }, { type: "message", message: { role: "user", content: [] } }]) {
+		for (const args of [{ EnableChat: "0" }, { Provider: "grok", GrokKey: "mock" }]) {
+			const { json } = await trigger({ args, body: { input: [...ask("历史消息").input, extra] } });
+			assert.match(json?.content ?? "", /本机停止/);
+		}
+	}
+	assert.deepEqual(surge.calls, []);
+});
+
+test("图片发布耗尽共用时间时本地只交付一次，记录超时且不保留成功会话", async t => {
+	const up = await startFakeProvider({
+		chat: () => ({ body: toolCall(PENGUIN) }),
+		image: () => ({ body: { data: [{ b64_json: bytesToBase64(fakePng(64, 48)) }] } }),
+	});
+	t.after(() => up.close());
+	surge.reset();
+	let now = Date.now();
+	t.mock.method(Date, "now", () => now);
+	const write = globalThis.$persistentStore.write;
+	t.mock.method(globalThis.$persistentStore, "write", (data, key) => {
+		if (key.startsWith("SiriLLMImage_")) now += 60_000;
+		return write(data, key);
+	});
+	const { json } = await trigger({ args: { ...drawArgs(up), Timeout: "10" }, body: ask("画一只猫") });
+	assert.match(json.content, /超时/);
+	const last = state().last;
+	assert.deepEqual([last.ok, last.metrics.stage, last.metrics.category], [false, "delivery", "script_timeout"]);
+	assert.equal(up.requests.length, 2);
+	assert.equal(surge.store.has("SiriLLMSessions"), false);
 });

@@ -6,7 +6,7 @@ import vm from "node:vm";
 import { build } from "esbuild";
 import { bundleOptions } from "../bundle-options.mjs";
 import { createQuantumultX } from "./platform-env.mjs";
-import { AGENTS, composeBody, joinDeltas, parseFrames, siriBody, visionBody } from "./helpers.mjs";
+import { AGENTS, composeBody, fakeJpeg, joinDeltas, parseFrames, siriBody, visionBody } from "./helpers.mjs";
 import { SIRI_HOST } from "../src/core/constants.mjs";
 import { digest, digestUtf8 } from "../src/security/digest.mjs";
 
@@ -276,7 +276,9 @@ test("QX 动态注册校验 PKCE、JWT 和授权状态，一次性回调不向�
 	assert.equal(store.has("SiriLLMOAuthPending"), false);
 	assert.doesNotMatch((await finish()).body, /已授权/);
 	assert.equal(calls.length, 2);
-	for (const secret of [account.accessToken, account.refreshToken, account.idToken, account.secret, account.sub, "demo-code", "alice@"]) {
+	assert.equal(account.idToken, undefined);
+	assert.ok(!store.get(key).includes(tokens.id_token));
+	for (const secret of [account.accessToken, account.refreshToken, tokens.id_token, account.secret, account.sub, "demo-code", "alice@"]) {
 		assert.ok(!JSON.stringify([logs, result]).includes(secret));
 	}
 });
@@ -471,7 +473,7 @@ test("QX 迟到的续期结果不恢复已退出账号", async () => {
 });
 
 test("QX 授权后的账号由 Siri 调用，跨脚本续期后继续写作和识图，不暴露长期凭据", async () => {
-	const { login, globals, store, run, tokens, accounts, logs } = setup();
+	const { login, globals, store, tokens, accounts, logs, calls } = setup();
 	const account = await login();
 	store.set("SiriLLMSettings", JSON.stringify({
 		Provider: "openai", OpenAIAuthType: "chatgpt", OpenAIAccountId: account.id, OpenAIModel: "gpt-example", LogLevel: "DEBUG",
@@ -479,10 +481,7 @@ test("QX 授权后的账号由 Siri 调用，跨脚本续期后继续写作和�
 	const requests = [];
 	const renew = globals.$task.fetch;
 	globals.$task.fetch = async request => {
-		if (request.url === root + "refresh") {
-			const local = await run("refresh", JSON.parse(request.body), request.headers);
-			return { statusCode: Number(local.status.split(" ")[1]), headers: local.headers, body: local.body };
-		}
+		assert.notEqual(request.url, root + "refresh");
 		if (request.url.startsWith(issuer + "/")) return renew(request);
 		assert.equal(request.url, "https://api.openai.com/v1/responses");
 		const data = JSON.parse(request.body);
@@ -505,11 +504,125 @@ test("QX 授权后的账号由 Siri 调用，跨脚本续期后继续写作和�
 	tokens.access_token = "renewed-access";
 	tokens.refresh_token = "renewed-refresh";
 	assert.equal((await ask(composeBody(text), AGENTS.compose)).body, "周末快乐");
-	assert.equal((await ask(visionBody([{ type: "image_url", image_url: { url: "data:image/jpeg;base64,QUJDRA==" } }]), AGENTS.vision)).content, "红色");
+	assert.equal((await ask(visionBody([{ type: "image_url", image_url: { url: "data:image/jpeg;base64," + Buffer.from(fakeJpeg(64, 64)).toString("base64") } }]), AGENTS.vision)).content, "红色");
 	assert.equal(requests[2].data.input[0].content[0].type, "input_image");
 	assert.deepEqual(requests.map(item => item.token), ["Bearer access-test", "Bearer renewed-access", "Bearer renewed-access"]);
 	assert.equal(accounts()[0].refreshToken, tokens.refresh_token);
-	for (const value of [account.accessToken, account.refreshToken, account.idToken, account.secret, tokens.access_token, tokens.refresh_token]) {
+	assert.equal(calls.filter(call => new URLSearchParams(call.body).get("grant_type") === "refresh_token").length, 1);
+	for (const value of [account.accessToken, account.refreshToken, tokens.id_token, account.secret, tokens.access_token, tokens.refresh_token]) {
 		assert.ok(!JSON.stringify([logs, [...store.entries()].filter(([name]) => name !== key)]).includes(value));
 	}
+});
+
+test("QX 用量暂停只允许从同源管理页恢复，保留登录且没有隐式模型调用", async () => {
+	const { login, store, accounts, post, calls, run } = setup();
+	const account = await login();
+	const before = calls.length;
+	const { id } = account;
+	store.set(key, JSON.stringify([{ ...account, paused: true }]));
+	const home = await run("");
+	assert.match(home.body, /https:\/\/chatgpt\.com\/settings\/usage/);
+	for (const headers of [
+		{ ...management, Origin: "https://example.org" },
+		{ ...management, "Sec-Fetch-Site": "cross-site" },
+		{ ...management, "X-Siri-Management": ticket },
+	]) assert.equal((await post("resume", { id }, headers)).ok, false);
+	assert.equal((await post("resume", { id: "bad" })).ok, false);
+	assert.equal((await post("resume", { id: "9".repeat(32) })).ok, false);
+	assert.equal(accounts()[0].paused, true);
+	const content = home.body.match(/<script>(.*?)<\/script>/s)[1];
+	const elements = [], status = {};
+	const main = { append() {}, replaceChildren: () => elements.splice(0) };
+	let result;
+	store.set("SiriLLMOAuthTicket", JSON.stringify({ ticket, t: Date.now() }));
+	vm.runInNewContext(content, {
+		crypto, history: { replaceState() {} }, location: { hash: "#" + ticket, pathname: "/siri-llm/oauth/" },
+		document: {
+			querySelector: name => name === "main" ? main : status,
+			createElement() {
+				const element = { append() {} };
+				elements.push(element);
+				return element;
+			},
+		},
+		async fetch(action, options) {
+			result = await post(action, JSON.parse(options.body), { ...options.headers, Origin: origin });
+			return { json: async () => result };
+		},
+	});
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(status.textContent, "");
+	assert.equal(result.accounts[0].paused, true);
+	assert.equal(elements.find(el => el.textContent === "查看用量").href, "https://chatgpt.com/settings/usage");
+	await elements.find(el => el.textContent === "恢复使用").onclick();
+	assert.equal(elements.some(el => el.textContent === "恢复使用"), false);
+	assert.equal(result.ok, true);
+	assert.equal(result.accounts[0].signedIn, true);
+	assert.equal(result.accounts[0].paused, false);
+	assert.deepEqual(accounts(), [account]);
+	assert.equal((await post("resume", { id })).ok, false);
+	assert.equal(calls.length, before);
+	assert.doesNotMatch(JSON.stringify(result), /Token|secret|sub|clientId/);
+});
+
+test("QX OAuth 后端就绪检查只返回版本，不读账号、票据或访问网络", async () => {
+	const { run, globals } = setup();
+	globals.$task.fetch = () => assert.fail("不应发网络请求");
+	globals.$prefs.valueForKey = () => assert.fail("不应读账号");
+	const status = await run("status");
+	const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+	assert.deepEqual(JSON.parse(status.body), { ok: true, version });
+	assert.equal(status.headers["Cache-Control"], "no-store");
+	assert.equal(status.headers["Access-Control-Allow-Origin"], undefined);
+});
+
+test("QX 管理会话必须成功保存，过期或拒写时不发起登录且不回显宿主异常", async () => {
+	for (const throwing of [false, true]) {
+		const { open, post, globals, calls, store } = setup();
+		const write = globals.$prefs.setValueForKey;
+		globals.$prefs.setValueForKey = (value, name) => {
+			if (name !== "SiriLLMOAuthManagement") return write(value, name);
+			if (throwing) throw new Error("sensitive " + value);
+			return false;
+		};
+		const result = await open();
+		assert.equal(result.ok, false);
+		assert.match(result.error, /写入失败/);
+		assert.doesNotMatch(result.error, /sensitive/);
+		assert.ok(!result.error.includes(session));
+		assert.equal(store.has("SiriLLMOAuthTicket"), false);
+		assert.equal((await post("authorize", params)).ok, false);
+		store.set("SiriLLMOAuthManagement", JSON.stringify({ session, t: Date.now() - 601000 }));
+		assert.equal((await post("authorize", params)).ok, false);
+		assert.equal(store.has("SiriLLMOAuthPending"), false);
+		assert.equal(calls.length, 0);
+	}
+});
+
+test("QX 旧版未授权记录仍能重新请求同意，授权后和退出均不保留完整身份令牌", async () => {
+	const { accounts, login, post, store, finish, tokens } = setup();
+	const { id, label, clientId, sub } = await login();
+	store.set(key, JSON.stringify([{ id, label, clientId, sub, idToken: tokens.id_token }]));
+	const url = new URL((await post("authorize", { ...params, id })).url);
+	assert.equal(url.searchParams.get("prompt"), "consent");
+	assert.equal(url.searchParams.get("client_id"), clientId);
+	assert.equal(url.searchParams.has("id_token_hint"), false);
+	assert.match((await finish()).body, /已授权/);
+	assert.equal(accounts()[0].idToken, undefined);
+	assert.equal(accounts()[0].accessToken, tokens.access_token);
+	await post("logout", { id });
+	assert.deepEqual(accounts(), [{ id, sub, clientId, label }]);
+	assert.equal(new URL((await post("authorize", { ...params, id })).url).searchParams.has("prompt"), false);
+});
+
+test("QX 换码后辅助标记清理失败不改变登录结果，残留记录没有验证码或重放能力", async () => {
+	const { accounts, calls, finish, globals, open, post, store } = setup();
+	await open();
+	await post("authorize", params);
+	globals.$prefs.removeValueForKey = () => { throw new Error("storage unavailable"); };
+	assert.match((await finish()).body, /已授权/);
+	assert.ok(accounts()[0].accessToken);
+	assert.deepEqual(Object.keys(JSON.parse(store.get("SiriLLMOAuthPending"))).sort(), ["state", "t"]);
+	assert.doesNotMatch((await finish()).body, /已授权/);
+	assert.equal(calls.length, 2);
 });

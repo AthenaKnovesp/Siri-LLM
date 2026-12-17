@@ -1,0 +1,78 @@
+import { deflateRawSync } from "node:zlib";
+import { parse } from "acorn";
+import { build, transformSync } from "esbuild";
+import inflate from "tiny-inflate";
+import { client } from "../web/web-client.mjs";
+import { ICONS } from "../web/web-icons.mjs";
+import { STYLE } from "../web/web-style.mjs";
+
+// 宿主不一定提供 TextDecoder 或 atob。只解压本地构建时校验过的常量，不执行动态代码。
+function unpack(data, size) {
+	const bytes = inflate(base64ToBytes(data), new Uint8Array(size));
+	let text = "";
+	for (let i = 0; i < size; i += 4096) text += String.fromCharCode(...bytes.subarray(i, i + 4096));
+	return decodeURIComponent(text.replace(/[%\x80-\xff]/g, c => "%" + c.charCodeAt(0).toString(16)));
+}
+
+function packed(text) {
+	const bytes = Buffer.from(text);
+	const data = deflateRawSync(bytes, { level: 9 });
+	if (Buffer.compare(inflate(data, new Uint8Array(bytes.length)), bytes)) throw new Error("面板资源压缩校验失败");
+	return `unpack("${data.toString("base64")}",${bytes.length})`;
+}
+
+// 面板 API 无需解压页面资源。保留原有字符串插值和 client.toString() 接口。
+const script = transformSync(client.toString(), { minify: true, charset: "ascii", target: "es2022" }).code.trim();
+if (/<\/script|<!--/i.test(script)) throw new Error("面板脚本包含不安全的 HTML 结束标记");
+const assets = { client: script, icons: ICONS, style: STYLE };
+const page = {
+	name: "page",
+	setup(builder) {
+		builder.onLoad({ filter: /\/web-(client|icons|style)\.mjs$/ }, ({ path }) => {
+			const key = /web-(\w+)\.mjs$/.exec(path)[1];
+			const name = key === "client" ? key : key.toUpperCase();
+			return { contents: `export const ${name} = { toString: () => ${packed(assets[key])} };` };
+		});
+	},
+};
+
+// ASCII 产物中的每个汉字占 6 字节。只抽取已经过 esbuild 消除死代码的长文案，
+// 用语法树区分字符串、对象属性、正则和模板，保留插值及原来的运行顺序。
+function pool(source) {
+	const texts = new Map(), edits = [];
+	function visit(node, parent) {
+		if (!node?.type || node.type === "TaggedTemplateExpression") return;
+		const template = node.type === "TemplateElement";
+		const text = template ? node.value.cooked : node.type === "Literal" && parent.key !== node && !parent.directive ? node.value : null;
+		if (typeof text === "string" && /[^\x00-\x7f]/.test(text) && JSON.stringify(text).length >= (template ? 7 : 5)) {
+			if (!texts.has(text)) texts.set(text, texts.size);
+			const lookup = `panelText[${texts.get(text)}]`;
+			edits.push({ start: node.start, end: node.end, value: template ? "${" + lookup + "}" : " " + lookup });
+		}
+		for (const child of Object.values(node)) {
+			if (Array.isArray(child)) for (const item of child) visit(item, node);
+			else visit(child, node);
+		}
+	}
+	visit(parse(source, { ecmaVersion: "latest", sourceType: "module" }));
+	let code = `const panelText = JSON.parse(${packed(JSON.stringify([...texts.keys()]))});\n`, offset = 0;
+	for (const { start, end, value } of edits.sort((a, b) => a.start - b.start)) {
+		code += source.slice(offset, start) + value;
+		offset = end;
+	}
+	return code + source.slice(offset);
+}
+
+export const panelAssets = {
+	name: "panel-assets",
+	setup(builder) {
+		builder.onLoad({ filter: /\/web\.entry\.mjs$/ }, async ({ path }) => {
+			const { outputFiles } = await build({
+				...builder.initialOptions, entryPoints: [path], plugins: [page], write: false,
+				format: "esm", charset: "utf8", lineLimit: 0, logLevel: "silent", metafile: false,
+			});
+			const imports = 'import inflate from "tiny-inflate"; import { base64ToBytes } from "../core/bytes.mjs";';
+			return { contents: `${imports}\n${unpack}\n${pool(outputFiles[0].text)}` };
+		});
+	},
+};

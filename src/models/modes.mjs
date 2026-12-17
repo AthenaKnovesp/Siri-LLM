@@ -1,3 +1,6 @@
+import { DASHSCOPE_ROOT, splitServiceURL } from "../config/urls.mjs";
+import { PROVIDERS } from "../config/providers.mjs";
+
 // 协议能表达的候选值。服务商是否支持由元数据、工具约束和实测结果决定。
 export const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 export const SPEEDS = ["standard", "fast", "ultrafast"];
@@ -21,17 +24,54 @@ export function modelProfile(cfg, manual) {
 	if (PROFILES.includes(brand)) return brand;
 	if (PROFILES.includes(manual)) return manual;
 	const name = modelFamily(cfg);
-	if (name.startsWith("deepseek")) return "deepseek";
+	if (/^deepseek-(?:flash|v4-(?:flash|pro))$/.test(name)) return "deepseek";
 	if (name.startsWith("grok")) return "grok";
 	if (name.startsWith("gemini")) return "gemini";
 	return "openai";
 }
 
+// 旧版把 deepseek 开头的中转都归入同一规格。未选档位时请求未变，仅沿用连接摘要中的旧名称。
+export function connectionProfile(cfg) {
+	if (cfg.thirdParty && cfg.format === "openai" && cfg.profile === "openai" && !cfg.selectedProfile &&
+		!cfg.effort && !cfg.speed && modelFamily(cfg).startsWith("deepseek")) return "deepseek";
+	return cfg.profile;
+}
+
+export function isDashScopeChat(cfg) {
+	if (cfg.format !== "openai") return false;
+	const [base] = splitServiceURL(cfg.baseURL);
+	return base === DASHSCOPE_ROOT || base === DASHSCOPE_ROOT + "/chat/completions";
+}
+
+export const requiresStream = cfg => ["qwen3.5-122b-a10b", "qwen3.5-27b"].includes(cfg.model) && isDashScopeChat(cfg);
+
 /** 只合并所选字段，保留 reasoning.summary、output_config.format 等独立设置。 */
 const fields = value => value && typeof value === "object" && !Array.isArray(value) ? value : {};
 
-export function applyModes(cfg, body) {
+// 高级参数只可保留任务已授权的绘图工具。校验声明后沿用内置参数结构，避免替换成本机未授权的工具。
+function drawingTool(format, tool) {
+	const claude = format === "anthropic";
+	if (!claude && tool?.type !== "function") return false;
+	const fn = claude || format === "responses" ? tool : tool.function;
+	const schema = claude ? fn?.input_schema : fn?.parameters;
+	return fn?.name === "generate_image" && schema?.type === "object" &&
+		schema.properties?.prompt?.type === "string" && schema.properties?.caption?.type === "string" &&
+		Array.isArray(schema.required) && schema.required.includes("prompt");
+}
+
+export function applyModes(cfg, initial) {
 	const { effort, speed, format, profile } = cfg;
+	const body = { ...initial, ...cfg.body };
+	delete body.functions;
+	delete body.function_call;
+	const tools = cfg.body?.tools;
+	if (initial.tools && (tools === undefined || Array.isArray(tools) && tools.some(tool => drawingTool(format, tool))) &&
+		body.tool_choice !== "none" && body.tool_choice?.type !== "none") body.tools = initial.tools;
+	else {
+		delete body.tools;
+		delete body.tool_choice;
+		delete body.parallel_tool_calls;
+	}
 	if (format === "responses") body.store = false;
 	if (effort) {
 		// 部分中转已在高级 JSON 里配置这个布尔开关。只同步已存在的开关，不给其他接口新增字段。
@@ -62,7 +102,8 @@ export function applyModes(cfg, body) {
 	}
 	if (speed) {
 		if (format === "anthropic") body.speed = speed;
-		else if (cfg.authType === "chatgpt" && speed === "fast") body.service_tier = "priority";
+		else if (speed === "fast" && (cfg.authType === "chatgpt" || !cfg.thirdParty && ["gemini", "grok"].includes(profile))) body.service_tier = "priority";
+		else if (!cfg.thirdParty && profile === "gemini" && speed === "standard") body.service_tier = "standard";
 		else body.service_tier = cfg.wireSpeed ?? (speed === "standard" ? "default" : speed);
 	}
 	return body;
@@ -76,8 +117,10 @@ export function describeMode(cfg, body) {
 	const effort = disabled ? "none" : selected;
 	const tier = claude ? body.speed : body.service_tier;
 	const speed = claude && !SPEEDS.includes(tier) ? undefined : normalizeSpeed(tier);
+	const gemini = cfg.profile === "gemini" && body.extra_body?.google?.thinking_config;
 	// 错误协议或互相矛盾的额外字段不能绕过档位检查，也不能靠另一个字段的回执解锁。
 	const invalid = (effort !== undefined && !EFFORTS.includes(effort)) || (tier !== undefined && !speed) ||
+		(effort && (gemini?.thinking_level !== undefined || gemini?.thinking_budget !== undefined)) ||
 		(disabled && selected !== undefined && selected !== "none") ||
 		(effort && typeof body.enable_thinking === "boolean" && body.enable_thinking !== (effort !== "none")) ||
 		((claude || cfg.format === "responses") && body.reasoning_effort !== undefined) ||
@@ -91,13 +134,20 @@ export function describeMode(cfg, body) {
 		...(cfg.speed && { selectedSpeed: cfg.speed }),
 		...(EFFORTS.includes(effort) && { effort }),
 		...(speed && { speed }),
-		...(cfg.thirdParty && !claude && ["priority", "standard"].includes(body.service_tier) && { wireSpeed: body.service_tier }),
+		...(!cfg.authType && !claude && ["priority", "standard"].includes(body.service_tier) && { wireSpeed: body.service_tier }),
 		...(invalid && { invalid: true }),
 	};
 }
 
 export function modeRestriction(cfg, { effort, speed, tools, invalid }) {
 	if (invalid) return "额外请求参数的思考强度或速度无效，请检查配置。";
+	if (cfg.body?.stream === false && requiresStream(cfg)) return "此百炼模型仅支持流式输出，请开启 stream。";
+	const choice = cfg.body?.tool_choice;
+	if (tools && choice && (choice === "required" || typeof choice === "object") && cfg.body.enable_thinking !== undefined &&
+		(effort ? effort !== "none" : cfg.body.enable_thinking) && isDashScopeChat(cfg)) return "百炼开启思考时不能强制指定工具，请检查 tool_choice。";
+	if (tools && cfg.format === "anthropic" && ["any", "tool"].includes(choice?.type) &&
+		(!cfg.effort && cfg.body.thinking?.type === "enabled" || cfg.baseURL === PROVIDERS.claude.baseURL &&
+		/^claude-(?:(?:opus|sonnet)-5-5|(?:fable|mythos)-5-[12])$/.test(cfg.model))) return "当前 Claude 设置不支持强制指定工具，请检查 tool_choice。";
 	if (cfg.format === "anthropic" && effort === "minimal") return "Claude Messages 不支持 Minimal 思考强度。";
 	if (cfg.profile === "deepseek" && tools && effort !== "none") return "DeepSeek 带绘图工具时需关闭思考，或先关闭绘图。";
 	if ((cfg.builtin || cfg.provider) === "openai" && cfg.format === "openai" && tools &&

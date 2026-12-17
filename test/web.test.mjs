@@ -109,7 +109,7 @@ test("搜图详情：名称和特征各显示一次，正文支持标题、段�
 		"周边物品", "- **水瓶**", "- 鼠标", "### 其他",
 		"1. **<script>**", "2. <img src=x>", "不能确认**未闭合",
 	].join("\r\n");
-	saveSearchCard({ id, t: Date.now(), text, photo: "photo-secret" });
+	saveSearchCard({ id, preview: "8".repeat(32), t: Date.now(), text, photo: "photo-secret" });
 	const page = await call(`${PANEL_PATH}vision/${id}`);
 	assert.equal(page.status, 200);
 	assert.equal(page.headers["Cache-Control"], "no-store");
@@ -126,7 +126,7 @@ test("搜图详情：普通回答保留全文和换行，失效后只显示原�
 	const id = "b".repeat(32);
 	const path = `${PANEL_PATH}vision/${id}`;
 	const text = "这双鞋与 **Campus 系列**相似。\n无法确认型号。\n\n请查看鞋舌。";
-	saveSearchCard({ id, t: Date.now(), text, photo: "photo" });
+	saveSearchCard({ id, preview: "8".repeat(32), t: Date.now(), text, photo: "photo" });
 	const page = await call(path);
 	assert.match(page.body, /识图结果<\/h1>/);
 	assert.ok(page.body.includes("<p>这双鞋与 <strong>Campus 系列</strong>相似。\n无法确认型号。</p><p>请查看鞋舌。</p>"));
@@ -296,7 +296,7 @@ test("出错时也一定有响应：入口里存储失败 → 500 提示页；�
 		breakWrite("SiriLLMPanelToken");
 		const entry = await call(ENTRY_PATH);
 		assert.equal(entry.status, 500);
-		assert.match(entry.body, /面板出错了：写不进去/);
+		assert.match(entry.body, /面板出错了：请检查本地存储和脚本设置。/);
 		assert.equal(entry.headers["Content-Type"], "text/html; charset=utf-8");
 		assert.equal(entry.headers.Location, undefined, "令牌都没发成，不会跳转");
 	} finally {
@@ -323,4 +323,33 @@ test("没有 $request 时（手动在脚本编辑器里试跑）也不会抛出"
 	await run();
 	assert.equal(surge.done.length, 1);
 	assert.equal(surge.done[0].response.status, 404);
+});
+
+test("面板入口拒绝跨站签发，凭据写入失败不能返回带令牌的链接或执行保存", async t => {
+	surge.reset();
+	for (const headers of [{ Origin: "https://other.example" }, { "Sec-Fetch-Site": "cross-site" }]) {
+		const denied = await call(ENTRY_PATH, { headers });
+		assert.equal(denied.status, 403);
+		assert.equal(denied.headers.Location, undefined);
+		assert.equal(surge.store.has("SiriLLMPanelToken"), false);
+	}
+	await call(ENTRY_PATH);
+	const token = tokenOf();
+	assert.match(token, /^[a-f0-9]{32}$/);
+	const write = globalThis.$persistentStore.write;
+	let throwing;
+	t.mock.method(globalThis.$persistentStore, "write", (value, key) => {
+		if (key !== "SiriLLMPanelToken") return write(value, key);
+		if (throwing) throw new Error("private-token-write");
+		return false;
+	});
+	for (throwing of [false, true]) {
+		const failed = await call(ENTRY_PATH);
+		assert.equal(failed.status, 500);
+		assert.equal(failed.headers.Location, undefined);
+		assert.doesNotMatch(failed.body, /private-token-write/);
+		const save = await post(token, "save", { set: { Timeout: "77" } });
+		assert.equal(save.status, throwing ? 500 : 401);
+		assert.equal(readSettings().Timeout, undefined);
+	}
 });

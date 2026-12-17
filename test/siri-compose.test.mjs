@@ -52,6 +52,11 @@ test("parseSiriRequest：客户端带回来的「之前的回答」是我们返�
 			["assistant", "老板：\n我想请假。"],
 		],
 	);
+	for (const key of ["content", "article"]) {
+		const previous = history(JSON.stringify({ [key]: "文稿", refinements: ["甲", "乙", "丙"] }));
+		previous.response_format = { json_schema: { content_property: key } };
+		assert.equal(parseSiriRequest(previous, { clean: false })[1].parts[0].text, "文稿");
+	}
 	const chat = history('{"content":"你好呀","suggestions":["","",""],"summary":"问候"}');
 	assert.equal(parseSiriRequest(chat)[1].parts[0].text, "你好呀");
 	const padded = history(`  \n${JSON.stringify({ body: "正文", refinements: [] })}\n  `);

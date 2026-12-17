@@ -1,40 +1,33 @@
 import { secondsLeft } from "../core/budget.mjs";
-import { base64ToBytes, bytesToBase64, describeImage, randomHex } from "../core/bytes.mjs";
+import { MAX_IMAGE_BYTES, bytesToBase64, describeImage, imageBytes } from "../core/bytes.mjs";
 import { IMAGE_HOST, IMAGE_PATH, USER_AGENT } from "../core/constants.mjs";
+import { fetch } from "../core/deps.mjs";
 import { headerOf } from "../core/headers.mjs";
-import { UpstreamError, apiRoot, endpoint, errorMessage, failureText, fetchWithRetry, mergeHeaders, notJsonError, responseError } from "../llm/index.mjs";
-import { requestSecrets, safeError } from "../security/redact.mjs";
-import { CHUNK_CHARS, MAX_CHUNKS, saveImage } from "../core/state.mjs";
-import { GEMINI_ROOT, isGeminiURL, splitServiceURL } from "../config/urls.mjs";
+import { saveImage } from "../core/state.mjs";
+import { apiRoot, endpoint, fetchWithRetry, mergeHeaders } from "../llm/index.mjs";
+import { UpstreamError, networkError, notJsonError, replyError, responseError } from "../llm/errors.mjs";
+import { readReport } from "../llm/response.mjs";
+import { echoesCredentials } from "../security/redact.mjs";
+import { randomToken } from "../security/web-auth.mjs";
+import { GEMINI_ROOT, isGeminiURL, origin, splitServiceURL } from "../config/urls.mjs";
 
-/** 图片原文件的大小上限：最多 MAX_CHUNKS 块，每块 CHUNK_CHARS 个 base64 字符（3 字节变 4 个字符） */
-export const MAX_IMAGE_BYTES = (MAX_CHUNKS * CHUNK_CHARS * 3) / 4;
+export { MAX_IMAGE_BYTES };
 
-/** 字节数 → 一位小数的 MB（向上取，免得「9.0 MB 超过了 9.0 MB」） */
-const megabytes = size => (Math.ceil(size / 1e5) / 10).toFixed(1);
-
-/** 让对话模型决定「要不要画图、画什么」的工具。模型调用它，脚本再去请求画图接口 */
 export const IMAGE_TOOL = {
 	name: "generate_image",
-	description: "根据用户的要求画一张图片。只在用户明确要求画图、生成图片、换一张图（包括换头像、壁纸）时调用。",
+	description: "只在用户明确要求画图、制作头像或壁纸、重新出图时调用。追问时把原主题和改动写进描述。根据描述重新生成一张图，不能直接修改原图。",
 	parameters: {
 		type: "object",
 		properties: {
-			prompt: { type: "string", description: "给绘图模型的详细描述，用英文写：主体、风格、构图、光线、色调。" },
+			prompt: { type: "string", description: "给绘图模型的完整英文描述，写明主体、风格、构图、光线和色调。" },
 			caption: { type: "string", description: "用用户的语言写一两句话，向用户说明画了什么。" },
 		},
 		required: ["prompt", "caption"],
+		additionalProperties: false,
 	},
 };
 
-/**
- * 构造画图请求。地址是 Google 的，走 Gemini 原生的 :generateContent
- * （Nano Banana 只有这一条路；Google 的 OpenAI 兼容层会把 /images/generations 转成已经下线的 Imagen :predict，直接 404）；
- * 其余都是 OpenAI 风格的 /images/generations。
- * @param {{baseURL:string,key:string,model:string,extra:object,userAgent?:string,headers?:object}} image resolveConfig 里的 image 配置（自定义服务商的 User-Agent 和额外请求头也会带上）
- * @param {string} prompt 画图用的描述
- * @returns {{url:string,headers:Record<string,string>,body:string}} 请求
- */
+/** Gemini 使用原生 generateContent。其余按各自预设调用 images/generations，不代改用户选择的型号或画质。 */
 export function buildImageRequest(image, prompt) {
 	const headers = { "Content-Type": "application/json", Accept: "application/json", "User-Agent": image.userAgent || USER_AGENT };
 	if (isGeminiURL(image.baseURL)) {
@@ -45,6 +38,7 @@ export function buildImageRequest(image, prompt) {
 			body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseModalities: ["IMAGE"] } }),
 		};
 	}
+	if (image.extra?.n !== undefined && image.extra.n !== 1) throw new UpstreamError("每次只能生成一张图片。");
 	return {
 		url: endpoint(apiRoot(image.baseURL), "/images/generations"),
 		headers: mergeHeaders({ ...headers, ...(image.key && { Authorization: `Bearer ${image.key}` }) }, image.headers),
@@ -52,132 +46,159 @@ export function buildImageRequest(image, prompt) {
 	};
 }
 
-/**
- * 读 Gemini 原生接口的返回：取第一张图（跳过 thought 草图）；没有图时，把拦截原因、结束原因、模型回的文字说清楚。
- * @param {object} json 响应体
- * @returns {{b64:string}} 图片的 base64 内容
- * @throws {UpstreamError} 返回里没有图片时
- */
-function geminiImage(json, secrets) {
-	const candidate = json.candidates?.[0];
-	const parts = candidate?.content?.parts ?? [];
-	for (const part of parts) {
-		const blob = part.inlineData ?? part.inline_data;
-		if (!part.thought && blob?.data) return { b64: blob.data };
-	}
+// 只显示已知的结束原因，不回显上游文字、思考草图或不明错误码。
+const imageReason = reason => ["PROHIBITED_CONTENT", "SAFETY", "IMAGE_SAFETY", "NO_IMAGE", "IMAGE_OTHER", "MAX_TOKENS", "RECITATION"].includes(reason) ? `（${reason}）` : "";
+const missing = () => new UpstreamError("上游没有返回图片。");
+
+function geminiImage(json) {
 	const blocked = json.promptFeedback?.blockReason;
-	if (blocked) throw new UpstreamError(`上游拦截了这个描述（${safeError(blocked, ...secrets)}），换个说法再试。`);
-	const said = parts
-		.filter(part => !part.thought && typeof part.text === "string")
-		.map(part => safeError(part.text, ...secrets))
-		.join(" ")
-		.replace(/\s+/g, " ")
-		.trim()
-		.slice(0, 120);
+	if (blocked) throw new UpstreamError(`上游拦截了这个描述${imageReason(blocked)}，换个说法再试。`);
+	const candidate = json.candidates?.[0];
 	const reason = candidate?.finishReason;
-	if (reason && reason !== "STOP") throw new UpstreamError(`上游没有出图（${safeError(reason, ...secrets)}）${said ? `：${said}` : "。"}`);
-	throw new UpstreamError(said ? `上游只回了文字，没有出图：${said}` : "上游没有返回图片。");
+	if (reason !== undefined && reason !== "STOP") throw new UpstreamError(`上游没有出图${imageReason(reason)}。`);
+	const parts = candidate?.content?.parts;
+	if (!Array.isArray(parts)) throw missing();
+	let said = false;
+	for (const part of parts) {
+		if (!part || part.thought) continue;
+		const blob = part.inlineData ?? part.inline_data;
+		if (typeof blob?.data === "string" && blob.data) return { b64: blob.data, mime: blob.mimeType ?? blob.mime_type };
+		if (typeof part.text === "string" && part.text.trim()) said = true;
+	}
+	if (said) throw new UpstreamError("上游只回了文字，没有出图。");
+	throw missing();
 }
 
-/**
- * 解析画图接口的返回：可能是 base64（gpt-image、Gemini），也可能是图片网址（Grok、部分中转）。
- * @param {number} status HTTP 状态码
- * @param {string} body 响应体文本
- * @param {string} [contentType] 响应的 Content-Type（只用在「内容是空的」的报错里）
- * @returns {{b64?:string,url?:string}} 图片的 base64 内容或网址
- * @throws {UpstreamError} 状态码不是 2xx、返回里没有图片时
- */
-export function parseImageResponse(status, body, contentType, ...secrets) {
-	if (status < 200 || status >= 300) throw responseError(status, body, secrets);
+/** 支持普通图片响应及 Gemini 原生响应，绘图用量与首次对话的用量分别记录。 */
+export function parseImageResponse(status, body, contentType, metrics) {
+	if (!Number.isInteger(status)) throw missing();
+	if (status < 200 || status >= 300) throw responseError(status, body);
 	let json;
 	try {
 		json = JSON.parse(body);
 	} catch {
-		throw notJsonError(status, body, contentType, ...secrets);
+		throw notJsonError(status, typeof body === "string" ? body : "", contentType);
 	}
-	if (json.error) throw new UpstreamError(`上游报错：${errorMessage(JSON.stringify(json), ...secrets)}`);
-	if (Array.isArray(json.candidates) || json.promptFeedback) return geminiImage(json, secrets);
-	// OpenAI 风格是 data[]；硅基流动等是 images[]
-	const item = json.data?.[0] ?? json.images?.[0];
-	if (item?.b64_json || item?.b64) return { b64: item.b64_json ?? item.b64 };
-	if (typeof item?.url === "string") return { url: item.url };
-	throw new UpstreamError("上游没有返回图片。");
+	if (json?.error || json?.status === "failed") throw replyError(json);
+	if (!json || json.status === "incomplete") throw missing();
+	if (metrics && (json.usage || json.usageMetadata)) {
+		const counts = json.usageMetadata;
+		const report = {};
+		readReport(report, { usage: json.usage ?? {
+			input_tokens: counts.promptTokenCount, output_tokens: counts.candidatesTokenCount,
+			reasoning_tokens: counts.thoughtsTokenCount, input_tokens_details: { cached_tokens: counts.cachedContentTokenCount },
+		} });
+		if (Object.keys(report).length) metrics.imageUsage = report;
+	}
+	if (Array.isArray(json.candidates) || json.promptFeedback) return geminiImage(json);
+	// OpenAI 风格是 data[]，硅基流动等是 images[]。
+	const items = json.data ?? json.images;
+	if (!Array.isArray(items)) throw missing();
+	const item = items[0];
+	const b64 = item?.b64_json ?? item?.b64;
+	if (typeof b64 === "string" && b64) return { b64 };
+	if (item?.url !== undefined) {
+		if (!origin(item.url)) throw new UpstreamError("图片下载地址无效。");
+		return { url: item.url };
+	}
+	throw missing();
 }
 
-/**
- * 下载一张图片。
- * @param {string} url 图片网址
- * @param {{timeout:number,policy?:string,metrics?:object}} options 超时（秒）和请求用的策略
- * @returns {Promise<Uint8Array>} 图片字节
- * @throws {UpstreamError} 下载失败时
- */
-async function downloadImage(url, { timeout, policy, metrics, secrets }) {
+/** 下载只带公共请求头，GET 沿用已验证的下载重试规则，次数和耗时与生成分开。 */
+async function downloadImage(url, timeout, policy, metrics) {
 	const started = Date.now();
+	const count = { calls: 0 };
 	let response;
 	try {
-		response = await fetchWithRetry({ url, method: "GET", headers: { Accept: "image/*", "User-Agent": USER_AGENT }, timeout, "binary-mode": true, ...(policy && { policy }) }, undefined, undefined, metrics);
+		response = await fetchWithRetry({ url, method: "GET", headers: { Accept: "image/*", "User-Agent": USER_AGENT }, timeout, "binary-mode": true, ...(policy && { policy }) }, Date.now, undefined, count);
 	} catch (error) {
-		throw new UpstreamError(`下载图片失败：${failureText(error, ...secrets)}`);
+		throw networkError("下载图片失败：", error);
 	} finally {
-		if (metrics) metrics.downloadMs = Date.now() - started;
+		metrics.downloadCalls = count.calls;
+		metrics.downloadMs = Date.now() - started;
 	}
+	if (!Number.isInteger(response.status)) throw missing();
 	if (response.status < 200 || response.status >= 300) throw new UpstreamError(`下载图片失败：HTTP ${response.status}`, response.status);
 	const data = response.bodyBytes ?? response.body;
 	if (!ArrayBuffer.isView(data)) throw new UpstreamError("下载图片失败：拿到的不是图片数据。");
-	return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+	const mime = headerOf(response.headers, "content-type").split(";", 1)[0].trim().toLowerCase();
+	return { bytes: new Uint8Array(data.buffer, data.byteOffset, data.byteLength), mime: mime.startsWith("image/") ? mime : undefined };
 }
 
-/**
- * 调用画图接口，拿到图片字节。
- * @param {object} image resolveConfig 里的 image 配置（ok 为 true 的那种）
- * @param {string} prompt 画图用的描述
- * @param {{timeout:number,policy?:string,metrics?:object}} options 生成加下载一共能用多少秒，和请求用的策略
- * @returns {Promise<Uint8Array>} 图片字节
- * @throws {UpstreamError} 请求失败、返回里没有图片时
- */
-export async function generateImage(image, prompt, { timeout, policy, metrics }) {
-	const secrets = [...requestSecrets(image), prompt];
-	const started = Date.now();
-	const request = buildImageRequest(image, prompt);
-	let response;
-	try {
-		response = await fetchWithRetry({ ...request, method: "POST", timeout, ...(policy && { policy }) }, undefined, undefined, metrics);
-	} catch (error) {
-		throw new UpstreamError(`连不上画图服务：${failureText(error, ...secrets)}`);
-	} finally {
-		if (metrics) metrics.imageMs = Date.now() - started;
-	}
-	const result = parseImageResponse(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"), ...secrets);
-	// 下载只能用生成剩下的时间，两段加起来不能超过总时限
-	const left = Math.max(1, secondsLeft(started, timeout));
-	const bytes = result.b64 ? base64ToBytes(result.b64) : await downloadImage(result.url, { timeout: left, policy, metrics, secrets });
-	if (bytes.length === 0) throw new UpstreamError("上游返回的图片是空的。");
-	return bytes;
+const megabytes = size => (Math.ceil(size / 1e5) / 10).toFixed(1);
+function limit(size) {
+	if (size > MAX_IMAGE_BYTES) throw new UpstreamError(`图片太大（${megabytes(size)} MB），超过了本地能存的 ${megabytes(MAX_IMAGE_BYTES)} MB。请换更小的尺寸，或让绘图服务返回 JPEG。`);
 }
 
-/**
- * 检查图片能不能真正用上：大小要放得进 Surge 的本地存储，格式要是 Siri 认的三种。
- * @param {Uint8Array} bytes 图片字节
- * @returns {{mime:string,ext:string,width:number,height:number,known:boolean}} 图片格式和尺寸
- * @throws {UpstreamError} 图片太大或格式不支持时
- */
+// 同一次调用只读地使用生成结果，面板和 Siri 直接复用已验证的标准编码及格式。
+const generated = new WeakMap();
+export const imageBase64 = bytes => generated.get(bytes)?.b64 ?? bytesToBase64(bytes);
+
 export function inspectImage(bytes) {
-	if (bytes.length > MAX_IMAGE_BYTES) throw new UpstreamError(`图片太大（${megabytes(bytes.length)} MB），超过了本地能存的 ${megabytes(MAX_IMAGE_BYTES)} MB。请换更小的尺寸，或让绘图服务返回 JPEG。`);
-	const info = describeImage(bytes);
-	if (!info.known) throw new UpstreamError("上游返回的图片格式不支持（只支持 PNG、JPEG、WebP）。");
+	limit(bytes.length);
+	const info = generated.get(bytes)?.info ?? describeImage(bytes);
+	if (!info.known) throw new UpstreamError("上游返回的图片格式不支持或数据不完整（只支持 PNG、JPEG、WebP）。");
 	return info;
 }
 
-/**
- * 把图片存进 Surge 本地存储，并给出让 Siri 来取的地址。
- * 这个地址在千问图片所在的主机名下，会被模块里的图片脚本拦下并直接返回存好的图片，不会真的访问外网。
- * @param {Uint8Array} bytes 图片字节
- * @returns {{url:string,width:number,height:number}} 本地图片地址和图片尺寸
- * @throws {UpstreamError} 图片太大或格式不支持时
- */
-export function publishImage(bytes) {
+function checkTime(remaining) {
+	if (!Number.isFinite(remaining) || remaining <= 0) throw Object.assign(new UpstreamError("脚本等待超时。"), { category: "script_timeout" });
+}
+
+/** 每个任务最多发一次计费 POST。生成、解析、下载和图片校验共用本次剩余时间。 */
+export async function generateImage(image, prompt, { timeout, policy, metrics = {} }) {
+	const started = Date.now();
+	metrics.stage = "image";
+	try {
+		if (typeof prompt !== "string" || !prompt.trim()) throw new UpstreamError("缺少有效的绘图描述。");
+		if (echoesCredentials(image, { text: prompt, toolCalls: [] })) throw new UpstreamError("绘图描述包含认证信息，已拦截。");
+		const request = buildImageRequest(image, prompt);
+		checkTime(timeout);
+		let response;
+		try {
+			metrics.imageCalls = (metrics.imageCalls ?? 0) + 1;
+			response = await fetch({ ...request, method: "POST", timeout, ...(policy && { policy }) });
+		} catch (error) {
+			throw networkError("连不上画图服务：", error);
+		}
+		const result = parseImageResponse(response.status, response.body, headerOf(response.headers, "content-type"), metrics);
+		let bytes, mime;
+		if (result.b64) {
+			limit(result.b64.length * 3 / 4);
+			bytes = imageBytes(result.b64);
+			if (!bytes) throw new UpstreamError("上游图片的 Base64 格式无效。");
+			mime = result.mime;
+		} else {
+			metrics.stage = "download";
+			let url;
+			try {
+				url = decodeURIComponent(result.url);
+			} catch {
+				throw new UpstreamError("图片下载地址无效。");
+			}
+			if (echoesCredentials(image, { text: url, toolCalls: [] })) throw new UpstreamError("图片下载地址包含认证信息，已拦截。");
+			const left = secondsLeft(started, timeout);
+			checkTime(left);
+			({ bytes, mime } = await downloadImage(result.url, left, policy, metrics));
+		}
+		const info = inspectImage(bytes);
+		if (mime !== undefined && mime !== info.mime) throw new UpstreamError("图片格式与声明的类型不符。");
+		checkTime(started + timeout * 1000 - Date.now());
+		generated.set(bytes, { info, b64: result.b64 });
+		delete metrics.stage;
+		return bytes;
+	} catch (error) {
+		metrics.category = error.category || (error.status ? "http" : metrics.stage);
+		if (error.status) metrics.status = error.status;
+		throw error;
+	} finally {
+		metrics.imageMs = Math.max(0, Date.now() - started - (metrics.downloadMs ?? 0));
+	}
+}
+
+export function publishImage(bytes, metrics) {
 	const info = inspectImage(bytes);
-	const id = randomHex(32);
-	saveImage({ id, mime: info.mime, b64: bytesToBase64(bytes) });
+	const id = randomToken();
+	if (saveImage({ id, mime: info.mime, b64: imageBase64(bytes) }) === false && metrics) metrics.storage = "image";
 	return { url: `https://${IMAGE_HOST}${IMAGE_PATH}${id}.${info.ext}`, width: info.width, height: info.height };
 }

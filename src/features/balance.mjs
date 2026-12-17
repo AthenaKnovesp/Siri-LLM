@@ -1,6 +1,6 @@
 import { fetch } from "../core/deps.mjs";
 import { digest } from "../security/digest.mjs";
-import { requestHeaders } from "../llm/index.mjs";
+import { credentialIdentity, requestHeaders } from "../llm/request.mjs";
 import { log } from "../core/log.mjs";
 import { requestSecrets, safeError } from "../security/redact.mjs";
 import { readState, saveBalance } from "../core/state.mjs";
@@ -56,7 +56,12 @@ const SOURCES = {
 };
 
 /** 按账号隔离余额，自定义服务商的认证头、接口和余额字段也要匹配。 */
-const balanceId = cfg => `${cfg.provider}:${digest(cfg.balance ? JSON.stringify([cfg.balance, requestHeaders(cfg)]) : cfg.key)}`;
+function balanceId(cfg) {
+	const identity = credentialIdentity(cfg);
+	const parts = [cfg.balance, requestHeaders(cfg)];
+	if (Array.isArray(identity)) parts.push(identity);
+	return `${cfg.provider}:${digest(cfg.balance ? JSON.stringify(parts) : cfg.key)}`;
+}
 
 /**
  * 这家服务商能不能查余额。
@@ -65,11 +70,18 @@ const balanceId = cfg => `${cfg.provider}:${digest(cfg.balance ? JSON.stringify(
  */
 export const supportsBalance = cfg => Object.hasOwn(SOURCES, cfg.builtin ?? cfg.provider) || !!cfg.balance;
 
+const AMOUNT = /^(?:[\u00a5$]-?\d+\.\d{2}|-?\d+\.\d{2} [A-Z]{3})$/;
+function validBalance(cfg, text) {
+	if (typeof text !== "string" || !text || safeError(text, ...requestSecrets(cfg, true)) !== text) return false;
+	if (cfg.balance) return decimal(text) === text;
+	return text.replace(/\uff08\u4f59\u989d\u4e0d\u8db3\uff09$/, "").split(" / ").every(amount => AMOUNT.test(amount));
+}
+
 /** 只读本账号的余额。过期仍能显示上次结果，面板同时标明读取时间。 */
 export function cachedBalanceInfo(cfg, state) {
 	if (!supportsBalance(cfg) || (!cfg.balance && !cfg.key)) return { status: "unsupported" };
 	const saved = (state ?? readState()).balance;
-	if (saved?.id !== balanceId(cfg)) return { status: "empty" };
+	if (saved?.id !== balanceId(cfg) || !validBalance(cfg, saved.text)) return { status: "empty" };
 	return { text: saved.text, t: saved.t, status: Date.now() - saved.t < TTL ? "cached" : "stale" };
 }
 
@@ -91,11 +103,11 @@ export async function getBalanceInfo(cfg, { force = false, timeout = 5 } = {}) {
 			timeout,
 			...(cfg.policy && { policy: cfg.policy }),
 		});
-		if (response.status < 200 || response.status >= 300) throw new Error(`HTTP ${response.status}`);
+		if (!Number.isInteger(response.status) || response.status < 200 || response.status >= 300) throw new Error(`HTTP ${response.status}`);
 		const json = JSON.parse(response.body);
 		const text = cfg.balance ? customAmount(json, source.path) : source.read(json);
 		// 密钥也可能是纯数字，检查后才能缓存或拼进账号名称。
-		if (!text || safeError(text, ...requestSecrets(cfg, true)) !== text) throw new Error("没有有效余额");
+		if (!validBalance(cfg, text)) throw new Error("没有有效余额");
 		const t = saveBalance({ id: balanceId(cfg), text });
 		return { text, t, status: "fresh" };
 	} catch {

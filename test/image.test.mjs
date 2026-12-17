@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
 import { bytesToBase64 } from "../src/core/bytes.mjs";
 import { IMAGE_HOST, IMAGE_PATH } from "../src/core/constants.mjs";
-import { MAX_IMAGE_BYTES, buildImageRequest, generateImage, inspectImage, parseImageResponse, publishImage } from "../src/features/image.mjs";
+import { MAX_IMAGE_BYTES, buildImageRequest, generateImage, imageBase64, inspectImage, parseImageResponse, publishImage } from "../src/features/image.mjs";
 import { loadImage } from "../src/core/state.mjs";
 import { fakeJpeg, fakePng, reply, startFakeProvider, startUpstream, stubHttp } from "./helpers.mjs";
 
@@ -59,22 +59,24 @@ test("buildImageRequest：只认 https 的 Google 官方域名；相似的域名
 });
 
 test("parseImageResponse：Gemini 原生返回取第一张正式的图，跳过 thought 草图，兼容 inline_data", () => {
-	assert.deepEqual(parseImageResponse(200, geminiReply([{ text: "好的" }, inline("QUJD")])), { b64: "QUJD" });
-	assert.deepEqual(parseImageResponse(200, geminiReply([{ thought: true, ...inline("REVG", "image/png") }, inline("QUJD"), inline("R0hJ")])), { b64: "QUJD" });
-	assert.deepEqual(parseImageResponse(200, geminiReply([{ inline_data: { mime_type: "image/png", data: "QUJD" } }])), { b64: "QUJD" });
+	assert.deepEqual(parseImageResponse(200, geminiReply([{ text: "好的" }, inline("QUJD")])), { b64: "QUJD", mime: "image/jpeg" });
+	assert.deepEqual(parseImageResponse(200, geminiReply([{ thought: true, ...inline("REVG", "image/png") }, inline("QUJD"), inline("R0hJ")])), { b64: "QUJD", mime: "image/jpeg" });
+	assert.deepEqual(parseImageResponse(200, geminiReply([{ inline_data: { mime_type: "image/png", data: "QUJD" } }])), { b64: "QUJD", mime: "image/png" });
 });
 
-test("parseImageResponse：Gemini 没出图时说清原因（被拦截、结束原因、只回了文字）；错误状态码照常带上原文", () => {
+test("parseImageResponse：Gemini 只展示已知拦截原因和状态，不回显上游文字或未知错误码", () => {
 	assert.throws(() => parseImageResponse(200, JSON.stringify({ promptFeedback: { blockReason: "PROHIBITED_CONTENT" }, usageMetadata: { promptTokenCount: 9 } })), /上游拦截了这个描述（PROHIBITED_CONTENT），换个说法再试。/, "提示词被拦时 Google 不返回 candidates");
 	assert.throws(() => parseImageResponse(200, JSON.stringify({ promptFeedback: { blockReason: "SAFETY" }, candidates: [] })), /上游拦截了这个描述（SAFETY）/);
 	assert.throws(() => parseImageResponse(200, geminiReply([], "IMAGE_SAFETY")), /上游没有出图（IMAGE_SAFETY）。/);
-	assert.throws(() => parseImageResponse(200, geminiReply([{ text: "抱歉，\n这个我画不了" }], "NO_IMAGE")), /上游没有出图（NO_IMAGE）：抱歉， 这个我画不了/);
-	assert.throws(() => parseImageResponse(200, geminiReply([{ text: "我来描述一下这张图" }])), /上游只回了文字，没有出图：我来描述一下这张图/);
+	assert.throws(() => parseImageResponse(200, geminiReply([{ text: "抱歉，\n这个我画不了" }], "NO_IMAGE")), { message: "上游没有出图（NO_IMAGE）。" });
+	assert.throws(() => parseImageResponse(200, geminiReply([{ text: "我来描述一下这张图" }])), { message: "上游只回了文字，没有出图。" });
+	assert.throws(() => parseImageResponse(200, geminiReply([inline("QUJD")], "private response")), { message: "上游没有出图。" });
+	assert.throws(() => parseImageResponse(200, JSON.stringify({ promptFeedback: { blockReason: "secret" }, candidates: [{ content: { parts: [inline("QUJD")] } }] })), { message: "上游拦截了这个描述，换个说法再试。" });
 	assert.throws(() => parseImageResponse(200, geminiReply([{ thought: true, text: "草稿" }])), /上游没有返回图片。/);
 	assert.throws(() => parseImageResponse(200, JSON.stringify({ candidates: [] })), /上游没有返回图片。/);
 	assert.throws(() => parseImageResponse(200, geminiReply([{ text: "长".repeat(500) }])), error => error.message.length < 160);
 	const notFound = { error: { code: 404, message: "models/gemini-nano-banana-3 is not found for API version v1beta, or is not supported for predict.", status: "NOT_FOUND" } };
-	assert.throws(() => parseImageResponse(404, JSON.stringify(notFound)), /上游返回 404：models\/gemini-nano-banana-3 is not found/);
+	assert.throws(() => parseImageResponse(404, JSON.stringify(notFound)), { status: 404, message: "上游返回 404：模型不可用，请重新选择模型。" });
 });
 
 test("parseImageResponse：base64、网址、硅基流动的 images[]、另一种 b64 字段", () => {
@@ -85,7 +87,7 @@ test("parseImageResponse：base64、网址、硅基流动的 images[]、另一�
 });
 
 test("parseImageResponse：各种出错情形都给出中文原因", () => {
-	assert.throws(() => parseImageResponse(401, JSON.stringify({ error: { message: "invalid key" } })), /上游返回 401：invalid key/);
+	assert.throws(() => parseImageResponse(401, JSON.stringify({ error: { message: "invalid key" } })), { status: 401, message: "上游返回 401：密钥无效" });
 	assert.throws(() => parseImageResponse(200, JSON.stringify({ error: { message: "内容被拦截" } })), /上游报错：内容被拦截/);
 	assert.throws(() => parseImageResponse(200, JSON.stringify({ data: [] })), /上游没有返回图片/);
 	assert.throws(() => parseImageResponse(200, JSON.stringify({ data: [{ b64_json: "" }] })), /上游没有返回图片/);
@@ -103,9 +105,9 @@ test("绘图 429：明确余额耗尽才提示充值，限流和未知错误保�
 			status: 429, message: "上游返回 429：API 账户余额不足，请充值后重试。",
 		});
 	}
-	assert.throws(() => parseImageResponse(429, "Too many requests"), /429：Too many requests.*频率受限/);
-	assert.throws(() => parseImageResponse(429, '{"error":{"code":"insufficient_quota","message":"Quota exceeded"}}'), /429：Quota exceeded.*检查可用额度/);
-	assert.throws(() => parseImageResponse(429, "Unexpected private-value", "", "private-value"), { status: 429, message: "上游返回 429：Unexpected [已隐藏]" });
+	assert.throws(() => parseImageResponse(429, "Too many requests"), /429：.*请求频率受限，请稍后再试/);
+	assert.throws(() => parseImageResponse(429, '{"error":{"code":"insufficient_quota","message":"Quota exceeded"}}'), { status: 429, message: "上游返回 429：额度不足，请检查可用额度。" });
+	assert.throws(() => parseImageResponse(429, "Unexpected private-value"), { status: 429, message: "上游返回 429：请求未通过，请检查服务商设置。" });
 });
 
 test("generateImage：上游返回 200 但内容是空的（被防护拦了），报错里带状态码和 Content-Type", async t => {
@@ -155,8 +157,8 @@ test("generateImage：Google 拒绝或只回文字时，报出能看懂的原因
 	});
 	surge.reset();
 	surge.route = url => url.replace(GOOGLE, up.url);
-	await assert.rejects(generateImage(geminiCfg("nope"), "p", { timeout: 5 }), /上游返回 404：models\/nope is not found/);
-	await assert.rejects(generateImage(geminiCfg("chat-only"), "p", { timeout: 5 }), /上游只回了文字，没有出图：我只会聊天/);
+	await assert.rejects(generateImage(geminiCfg("nope"), "p", { timeout: 5 }), { status: 404, message: "上游返回 404：模型不可用，请重新选择模型。" });
+	await assert.rejects(generateImage(geminiCfg("chat-only"), "p", { timeout: 5 }), { message: "上游只回了文字，没有出图。" });
 });
 
 test("generateImage：上游给的是网址，就再下载一次（二进制模式）", async t => {
@@ -185,7 +187,7 @@ test("generateImage：下载失败、上游报错、连不上、返回空图片�
 	surge.reset();
 	await assert.rejects(generateImage(imageCfg(`${up.url}/v1`), "p", { timeout: 5 }), /下载图片失败：HTTP 404/);
 	await assert.rejects(generateImage(imageCfg(`${bad.url}/v1`), "p", { timeout: 5 }), /上游返回 401：密钥无效/);
-	await assert.rejects(generateImage(imageCfg(`${empty.url}/v1`), "p", { timeout: 5 }), /返回的图片是空的/);
+	await assert.rejects(generateImage(imageCfg(`${empty.url}/v1`), "p", { timeout: 5 }), /上游图片的 Base64 格式无效/);
 	await assert.rejects(generateImage(imageCfg("http://127.0.0.1:1/v1"), "p", { timeout: 5 }), /连不上画图服务/);
 });
 
@@ -227,7 +229,8 @@ test("publishImage：超过一块的大图分块存，上限那么大的图也�
 	assert.equal(loadImage(id).b64, bytesToBase64(big));
 
 	surge.reset();
-	const max = fakePng(8000, 8000, MAX_IMAGE_BYTES - 33);
+	const overhead = fakePng(8000, 8000, 1).length - 1;
+	const max = fakePng(8000, 8000, MAX_IMAGE_BYTES - overhead);
 	assert.equal(max.length, MAX_IMAGE_BYTES);
 	const maxId = /([0-9a-f]{32})\.png$/.exec(publishImage(max).url)[1];
 	assert.equal(storedKeys().length, 4);
@@ -235,7 +238,7 @@ test("publishImage：超过一块的大图分块存，上限那么大的图也�
 });
 
 test("设置面板里写的图片大小上限，和代码里的一致", () => {
-	assert.ok(readFileSync(new URL("../src/web/web-client.mjs", import.meta.url), "utf8").includes(`图片要小于 ${MAX_IMAGE_BYTES / 1e6} MB`));
+	assert.ok(readFileSync(new URL("../src/web/client/app.mjs", import.meta.url), "utf8").includes(`图片要小于 ${MAX_IMAGE_BYTES / 1e6} MB`));
 });
 
 test("inspectImage：给出格式和尺寸；太大、认不出格式时抛出和发布图片时一样的说明，而且不存任何东西", () => {
@@ -248,28 +251,141 @@ test("inspectImage：给出格式和尺寸；太大、认不出格式时抛出�
 	assert.equal(surge.store.has("SiriLLM"), false);
 });
 
-test("generateImage：生成和下载被断开都会重发一次；下载只能用生成剩下的时间", async t => {
+test("generateImage：生成断线、503、网络超时都只 POST 一次，统计独立于对话请求", async t => {
+	let failure;
+	const posted = stubHttp(t, "post", (_, callback) => failure === 503 ? callback(null, { status: 503 }, "private rejection") : callback(failure));
+	for (const [reason, message, category] of [["Read stream EOF", /网络连接中断/, "network"], [503, /上游返回 503：服务繁忙/, "http"], ["timeout", /宿主网络超时/, "network_timeout"]]) {
+		failure = reason;
+		posted.length = 0;
+		const metrics = { calls: 1 };
+		await assert.rejects(generateImage(imageCfg("https://example.com/v1"), "p", { timeout: 30, metrics }), message);
+		assert.equal(posted.length, 1);
+		assert.deepEqual([metrics.calls, metrics.imageCalls, metrics.downloadCalls], [1, 1, undefined]);
+		assert.deepEqual([metrics.stage, metrics.category], ["image", category]);
+		assert.equal(metrics.status, reason === 503 ? 503 : undefined);
+		assert.ok(metrics.imageMs >= 0);
+		assert.doesNotMatch(JSON.stringify(metrics), /private rejection/);
+	}
+});
+
+test("generateImage：下载断线只重发 GET，不重发生成；下载只能用生成剩下的时间", async t => {
 	const png = fakePng(64, 64);
-	const posted = stubHttp(t, "post", (_, callback, count) => {
-		if (count === 1) return callback("Read stream EOF");
-		setTimeout(() => callback(null, { status: 200, headers: { "content-type": "application/json" } }, JSON.stringify({ data: [{ url: `https://${IMAGE_HOST}/a.png` }] })), 1100);
+	let now = Date.now();
+	t.mock.method(Date, "now", () => now);
+	const posted = stubHttp(t, "post", (_, callback) => {
+		now += 1100;
+		callback(null, { status: 200, headers: { "content-type": "application/json" } }, JSON.stringify({ data: [{ url: `https://${IMAGE_HOST}/a.png` }] }));
 	});
 	const got = stubHttp(t, "get", (_, callback, count) => (count === 1 ? callback("Read stream EOF") : callback(null, { status: 200, headers: { "content-type": "image/png" } }, png)));
-	const bytes = await generateImage(imageCfg("https://example.com/v1"), "p", { timeout: 30 });
+	const metrics = { calls: 1 };
+	const bytes = await generateImage(imageCfg("https://example.com/v1"), "p", { timeout: 30, metrics });
 	assert.deepEqual([...bytes], [...png]);
-	assert.equal(posted.length, 2);
+	assert.equal(posted.length, 1);
 	assert.equal(got.length, 2);
-	assert.ok(got[0].timeout >= 25 && got[0].timeout <= 28, `下载的时间要扣掉生成用掉的 1.1 秒：${got[0].timeout}`);
+	assert.deepEqual(metrics, { calls: 1, imageCalls: 1, imageMs: 1100, downloadCalls: 2, downloadMs: 0 });
+	assert.equal(got[0].timeout, 28);
 	assert.ok(got[1].timeout <= got[0].timeout, "重发下载用的是下载剩下的时间");
 });
 
-test("generateImage：生成已经用完了时间，下载也至少给 1 秒", async t => {
+test("generateImage：预算耗尽后不启动生成或下载", async t => {
 	const png = fakePng(64, 64);
-	stubHttp(t, "post", (_, callback) => setTimeout(() => callback(null, { status: 200, headers: { "content-type": "application/json" } }, JSON.stringify({ data: [{ url: `https://${IMAGE_HOST}/a.png` }] })), 1100));
+	let now = Date.now();
+	t.mock.method(Date, "now", () => now);
+	const posted = stubHttp(t, "post", (_, callback) => {
+		now += 1100;
+		callback(null, { status: 200, headers: { "content-type": "application/json" } }, JSON.stringify({ data: [{ url: `https://${IMAGE_HOST}/a.png` }] }));
+	});
 	const got = stubHttp(t, "get", (_, callback) => callback(null, { status: 200, headers: { "content-type": "image/png" } }, png));
-	await generateImage(imageCfg("https://example.com/v1"), "p", { timeout: 1 });
-	assert.deepEqual(
-		got.map(options => options.timeout),
-		[1],
-	);
+	const image = imageCfg("https://example.com/v1");
+	await assert.rejects(generateImage(image, "p", { timeout: 0 }), { category: "script_timeout" });
+	assert.equal(posted.length, 0);
+	const metrics = {};
+	await assert.rejects(generateImage(image, "p", { timeout: 1, metrics }), { category: "script_timeout" });
+	assert.deepEqual([posted.length, got.length], [1, 0]);
+	assert.deepEqual([metrics.stage, metrics.category, metrics.imageMs], ["download", "script_timeout", 1100]);
+});
+
+test("generateImage：拒绝缺描述、多张图片和认证信息回显，非法输入不产生费用", async t => {
+	const posted = stubHttp(t, "post", (_, callback) => callback("unexpected"));
+	const image = { ...imageCfg("https://example.test/v1"), headers: { "X-Custom": "sensitive-value", Cookie: "session=test-cookie" } };
+	for (const prompt of ["", " ", null, 42, {}]) await assert.rejects(generateImage(image, prompt, { timeout: 5 }), /绘图描述/);
+	for (const secret of ["k-img", "sensitive-value", "test-cookie"]) {
+		await assert.rejects(generateImage(image, "包含 " + secret, { timeout: 5 }), { message: "绘图描述包含认证信息，已拦截。" });
+	}
+	await assert.rejects(generateImage({ ...image, extra: { n: 2 } }, "狐狸", { timeout: 5 }), /每次只能生成一张/);
+	assert.equal(posted.length, 0);
+});
+
+test("generateImage：下载请求只带公共头和用户策略，拦截非 HTTP(S)、含认证或畸形地址", async t => {
+	let url;
+	const image = { ...imageCfg("https://example.test/v1"), headers: { "X-Api-Key": "custom-key-value", Cookie: "session=test-cookie" }, userAgent: "private-agent" };
+	const png = fakePng(11, 17);
+	stubHttp(t, "post", (_, callback) => callback(null, { status: 200 }, JSON.stringify({ data: [{ url }] })));
+	const gets = stubHttp(t, "get", (_, callback) => callback(null, { status: 200, headers: { "content-type": "image/png; charset=binary" } }, png));
+	for (url of ["file:///tmp/picture", "javascript:secret", "https://user:pass@x.test/x", "https://x.test/a\nsecret", "https://x.test/%zz", "https://x.test/custom-key-value", "https://x.test/a?q=k%2Dimg", "https://x.test/?q=test-cookie"]) {
+		await assert.rejects(generateImage(image, "企鹅", { timeout: 5 }), /图片下载地址/);
+	}
+	assert.equal(gets.length, 0);
+	url = "https://cdn.test/output.png?Expires=42&Signature=xxx";
+	const bytes = await generateImage(image, "企鹅", { timeout: 5, policy: "测试策略" });
+	assert.equal(imageBase64(bytes), Buffer.from(png).toString("base64"));
+	assert.equal(gets.length, 1);
+	assert.deepEqual([gets[0].url, gets[0].policy, Object.keys(gets[0].headers).sort()], [url, "测试策略", ["Accept", "User-Agent"]]);
+	assert.doesNotMatch(JSON.stringify(gets[0]), /custom-key-value|test-cookie|private-agent|k-img/);
+});
+
+test("generateImage：MIME 必须与真实字节一致，超过上限、空图、过期下载均失败", async t => {
+	const image = imageCfg("https://example.test/v1");
+	const png = fakePng(80, 50);
+	const b64 = Buffer.from(png).toString("base64");
+	let body = geminiReply([inline(b64, "image/jpeg")]);
+	let now = Date.now();
+	t.mock.method(Date, "now", () => now);
+	stubHttp(t, "post", (_, callback) => callback(null, { status: 200 }, body));
+	const get = stubHttp(t, "get", (_, callback, count) => {
+		if (count === 2) now += 5000;
+		callback(null, { status: 200, headers: { "Content-Type": count === 1 ? "image/webp" : "image/png" } }, png);
+	});
+	await assert.rejects(generateImage(image, "p", { timeout: 5 }), /图片格式与声明的类型不符/);
+	body = JSON.stringify({ data: [{ b64_json: b64.slice(0, -4) }] });
+	await assert.rejects(generateImage(image, "p", { timeout: 5 }), /数据不完整/);
+	body = JSON.stringify({ data: [{ b64_json: "A".repeat(MAX_IMAGE_BYTES * 4 / 3 + 4) }] });
+	await assert.rejects(generateImage(image, "p", { timeout: 5 }), /图片太大/);
+	assert.equal(get.length, 0);
+	body = JSON.stringify({ data: [{ url: "https://cdn.test/img" }] });
+	await assert.rejects(generateImage(image, "p", { timeout: 5 }), /图片格式与声明的类型不符/);
+	const metrics = {};
+	await assert.rejects(generateImage(image, "p", { timeout: 5, metrics }), { category: "script_timeout" });
+	assert.deepEqual([metrics.stage, metrics.downloadMs, metrics.downloadCalls, metrics.imageCalls], ["download", 5000, 1, 1]);
+});
+
+test("generateImage：只记录有依据的绘图 Token，保留原 Base64，不覆盖模型用量", async t => {
+	const image = imageCfg("https://example.test/v1");
+	const b64 = Buffer.from(fakeJpeg(24, 20)).toString("base64");
+	let body;
+	stubHttp(t, "post", (_, callback) => callback(null, { status: 200 }, JSON.stringify(body)));
+	for (const native of [false, true]) {
+		body = native
+			? { ...JSON.parse(geminiReply([inline(b64)])), usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 99, thoughtsTokenCount: 3, cachedContentTokenCount: 1 } }
+			: { data: [{ b64_json: b64 }], usage: { input_tokens: 5, output_tokens: 99, output_tokens_details: { reasoning_tokens: 3 }, input_tokens_details: { cached_tokens: 1 } } };
+		const metrics = { calls: 1, inputTokens: 51 };
+		const bytes = await generateImage(image, "企鹅", { timeout: 5, metrics });
+		assert.equal(imageBase64(bytes), b64);
+		assert.deepEqual([metrics.calls, metrics.imageCalls, metrics.inputTokens], [1, 1, 51]);
+		assert.deepEqual(metrics.imageUsage, { inputTokens: 5, outputTokens: 99, reasoningTokens: 3, cachedTokens: 1 });
+		assert.ok(!JSON.stringify(metrics).includes(b64));
+	}
+	body = { data: [{ b64: b64 }], usage: { input_tokens: -10, output_tokens: "90" } };
+	const metrics = {};
+	await generateImage(image, "企鹅", { timeout: 5, metrics });
+	assert.equal(metrics.imageUsage, undefined);
+});
+
+test("parseImageResponse：损坏的返回结构或未完成的响应不可被当成图片", () => {
+	for (const value of [null, {}, [], true, { data: { 0: { b64: "payload" } } }, { data: [{ b64: {} }] },
+		{ candidates: [{ content: { parts: "text" } }] }, { candidates: [{ content: { parts: [null, { inlineData: { data: 54 } }] } }] },
+		{ status: "incomplete", data: [{ b64_json: "QUJD" }] }, { status: "failed", data: [{ b64_json: "QUJD" }] },
+	]) {
+		assert.throws(() => parseImageResponse(200, JSON.stringify(value)), { name: "UpstreamError" });
+	}
 });

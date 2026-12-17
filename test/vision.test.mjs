@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { surge } from "./surge-global.mjs";
+import { bytesToBase64 } from "../src/core/bytes.mjs";
+import { searchAnswer, searchPreview } from "../src/siri/session.mjs";
 import { SIRI_MODEL_ID, SIRI_VISION_MODEL_ID, buildSiriBody } from "../src/siri/siri.mjs";
 import { DEFAULT_VISION_PROMPT, noVisionText, visionSummary } from "../src/features/vision.mjs";
-import { parseSearchAnswer, searchLabels } from "../src/features/baidu.mjs";
-import { joinDeltas, parseFrames } from "./helpers.mjs";
+import { isVisualSearch, parseSearchAnswer, readSearchPhoto, searchBody, searchLabels } from "../src/features/baidu.mjs";
+import { fakeJpeg, fakePng, joinDeltas, parseFrames } from "./helpers.mjs";
 
 test("内置视觉智能提示词：先说图里是什么、读出文字并翻译、简洁不套话不用 emoji、看不清如实说", () => {
 	assert.match(DEFAULT_VISION_PROMPT, /先说明图里主要是什么/);
@@ -21,7 +24,7 @@ test("noVisionText：说明当前模型不能识图、给出两条出路（换�
 	assert.deepEqual(text.split("\n"), [
 		"当前的模型不能识图",
 		"服务商：DeepSeek · deepseek-v4-pro",
-		"视觉智能需要能识图的模型，Grok、Claude、GPT、Gemini 和 DeepSeek 的 deepseek-flash 都可以。",
+		"请在「任务分配」中为识图选择支持图片输入的模型。",
 		"也可以在设置面板的「概览」里关闭「识图」并保存，让千问处理「询问」，百度处理「搜索」。",
 	]);
 });
@@ -38,6 +41,8 @@ test("visionSummary：取回答的第一句话，去掉 Markdown 符号，最多
 	assert.equal(visionSummary("_斜体_的一句话"), "斜体的一句话");
 	assert.equal(visionSummary("~~删除线~~的一句话"), "删除线的一句话");
 	assert.equal(visionSummary("`代码`的一句话"), "代码的一句话");
+	assert.equal(visionSummary("- **X-3.5** 12.5 mm。详细说明"), "X-3.5 12.5 mm");
+	assert.equal(visionSummary("USB-C 3.2 Gen_2. More"), "USB-C 3.2 Gen_2");
 	assert.equal(visionSummary("**"), "视觉智能", "去掉符号后什么都不剩，用默认标题");
 	assert.equal(visionSummary(""), "视觉智能");
 	assert.equal(visionSummary("字".repeat(50)), "字".repeat(20));
@@ -55,6 +60,55 @@ test("百度搜图：识别名称和特征，详情保留分段，过长信息�
 	assert.deepEqual(searchLabels(verbose), { title: "识图结果", feature: "查看完整识别结果" });
 	assert.equal(parseSearchAnswer(verbose).title, long);
 	assert.equal(searchLabels("名称：橘猫\n特征：橘猫\n\n详情").feature, "查看完整识别结果");
+	assert.equal(searchLabels("名称：USB-C\n特征：usb-c 。\n\n详情").feature, "查看完整识别结果");
+	assert.deepEqual(searchLabels("**名称：X-3.5**\n特征：X-3.5，厚 12.5 mm\n\n详情"), { title: "X-3.5", feature: "厚 12.5 mm" });
+});
+
+test("视觉搜索表单只接收单个有效的 JPEG，拒绝非法编码、截断、超限和其他 MIME", () => {
+	const headers = { "Content-Type": "application/x-www-form-urlencoded; charset=utf-8", "User-Agent": "SearchPartnerInferenceProvider/1.0" };
+	assert.ok(isVisualSearch({ method: "POST", headers }));
+	assert.equal(isVisualSearch({ method: "GET", headers }), false);
+	assert.equal(isVisualSearch({ method: "POST", headers: { "User-Agent": "SearchPartnerInferenceProvider/" } }), false);
+	const jpeg = fakeJpeg(39, 51);
+	const data = bytesToBase64(jpeg);
+	const form = "image=" + encodeURIComponent(data);
+	assert.deepEqual(readSearchPhoto({ headers, body: form }), { width: 39, height: 51, part: { type: "image", mime: "image/jpeg", data } });
+	assert.equal(readSearchPhoto({ headers: { "Content-Type": "image/jpeg" }, body: form }), null);
+	for (const body of [
+		null, 1, "", "image=", "image=%", "image=%00", "image=AA==", "image=" + bytesToBase64(fakePng(39, 51)),
+		"image=" + bytesToBase64(jpeg.subarray(0, -2)), form + "&x=1", form + "&" + form,
+		"image=" + "A".repeat(2_400_004), "image=" + "%41".repeat(1_400_000),
+	]) assert.equal(readSearchPhoto({ headers, body }), null);
+});
+
+test("视觉搜索名称、特征、详情和缩略图都来自当次结果，相同尺寸与时间也不串图", t => {
+	surge.reset();
+	t.mock.method(Date, "now", () => 1_800_000_000_000);
+	const ids = new Set();
+	const rows = ["A-1.2", "B-3.4"].map((name, index) => {
+		const bytes = fakeJpeg(39, 51);
+		bytes[7] += index;
+		const data = bytesToBase64(bytes);
+		const text = `名称：${name}\n特征：厚 12.5 mm\n\n${name} 详情`;
+		const { result } = JSON.parse(searchBody({ width: 39, height: 51, part: { data } }, text));
+		const [guess] = result.guessword_res;
+		const [item] = result.res_data.res_items;
+		assert.deepEqual([item.title, guess.word, item.width, item.height], [name, "厚 12.5 mm", 39, 51]);
+		assert.equal(guess.img_url, item.thumburl);
+		assert.equal(guess.word_search_url, item.detail_page);
+		const preview = item.thumburl.split("/").pop().slice(0, -4);
+		const id = item.detail_page.split("/").pop();
+		ids.add(id);
+		ids.add(preview);
+		return { id, preview, text, data };
+	});
+	assert.equal(ids.size, 4);
+	for (const { id, preview, text, data } of rows) {
+		assert.equal(searchAnswer(id), text);
+		assert.equal(searchPreview(preview), data);
+		assert.equal(searchAnswer(preview), undefined);
+		assert.equal(searchPreview(id), undefined);
+	}
 });
 
 test("百度搜图：普通回答保留全文，选择完整短语，不拆型号，不重复标题", () => {

@@ -213,6 +213,13 @@ export async function openPanel({ args = {}, app: tool, seed, runner, transport 
 		},
 		/** 确认框 */
 		dialog: () => layer.querySelector(".dialog"),
+		async approveBatch() {
+			if (!panel.dialog()) await panel.settle();
+			assert.match(panel.dialog()?.textContent ?? "", /确认执行任务测试[\s\S]*可能消耗额度或产生费用/);
+			panel.answer("开始测试");
+			await Promise.resolve();
+			assert.equal(panel.dialog(), null);
+		},
 		/** 点确认框里的按钮（「取消」或确认键的名字） */
 		answer(text) {
 			const found = panel.dialog()?.findAll(isButton(text))[0];

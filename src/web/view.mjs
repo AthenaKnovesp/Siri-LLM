@@ -1,3 +1,4 @@
+import { requestSecrets, safeError } from "../security/redact.mjs";
 import { isQX, accountList } from "../security/chatgpt.mjs";
 import { describeAccount } from "../panel/account.mjs";
 import { ARGUMENT_DEFAULTS } from "../config/argument-defaults.mjs";
@@ -5,23 +6,22 @@ import { cachedBalanceInfo, supportsBalance } from "../features/balance.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "../features/compose.mjs";
 import { TIMEOUT, defaultSystemPrompt, resolveConfig, resolveImageConfig } from "../config/config.mjs";
 import { USER_AGENT } from "../core/constants.mjs";
-import { CUSTOM_FIELDS, FORMATS, MAX_CUSTOM, TEMPLATES, customName, parseIds } from "../config/custom.mjs";
+import { CUSTOM_FIELDS, FORMATS, MAX_CUSTOM, TEMPLATES, customName, parseBody, parseHeaders, parseIds } from "../config/custom.mjs";
 import { origin } from "../config/urls.mjs";
 import { time } from "../core/deps.mjs";
 import { describeFeatures } from "../features/features.mjs";
 import { configId } from "../llm/index.mjs";
-import { checkModes, modeContext, modeView, wireConfig } from "../models/mode-view.mjs";
-import { EFFORTS, SPEEDS, TASKS, modeRestriction } from "../models/modes.mjs";
+import { checkModes, modeContext, modeView, supportsVision, wireConfig } from "../models/mode-view.mjs";
+import { EFFORTS, SPEEDS, TASKS } from "../models/modes.mjs";
 import { IMAGE_ONLY_PATTERN } from "../models/image-only.mjs";
 import { describeEntry } from "../panel/panel.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../config/providers.mjs";
-import { settingsSnapshot } from "../config/settings.mjs";
-import { passedConnections, readImageTests, readState } from "../core/state.mjs";
+import { loadArgs, settingsSnapshot } from "../config/settings.mjs";
+import { lastStorageIssue, readState } from "../core/state.mjs";
 import { DEFAULT_VISION_PROMPT } from "../features/vision.mjs";
-import { plain, balanceDetails, modeTarget, providerConfig, providerIds, imageConnectionId } from "./api-common.mjs";
+import { plain, balanceDetails, modeTarget, providerConfig, providerIds, imageConnectionId, testRevision } from "./api-common.mjs";
 
-/** 版本号：打包时由 esbuild 换成 package.json 里的值（见 bundle-options.mjs）；直接运行源码（测试、本地预览）时没有，面板里显示「开发版」 */
-const VERSION = typeof __SIRI_LLM_VERSION__ === "undefined" ? "" : __SIRI_LLM_VERSION__;
+import { APP, VERSION } from "../core/platform.mjs";
 
 /** 存密钥的那些参数：值不会出现在任何响应里 */
 const SECRET_NAMES = new Set(Object.values(PROVIDERS).map(({ arg }) => `${arg}Key`));
@@ -34,9 +34,9 @@ const describeProviders = () =>
 	Object.entries(PROVIDERS).map(([id, { label, arg, model, format, image }]) => ({ id, label, arg, model, format, relay: id === "relay", balance: supportsBalance({ provider: id }), image: image ? { model: image.model } : null }));
 
 /** 上次账号脚本生成的名称独立于当下的预览，旧版没有这项记录。 */
-function describeLastAccount(record) {
+function describeLastAccount(record, secrets) {
 	if (typeof record?.name !== "string" || !record.name.trim() || !Number.isSafeInteger(record.t) || record.t <= 0 || Number.isNaN(new Date(record.t).getTime())) return null;
-	return { name: record.name, when: time("MM-dd HH:mm:ss", record.t) };
+	return { name: safeError(record.name, ...secrets), when: time("MM-dd HH:mm:ss", record.t) };
 }
 
 /**
@@ -55,17 +55,60 @@ function summarize(cfg, image) {
 	};
 }
 
+// 旧版历史可能含上游原文。只在确有记录时核对各配置的已知凭据，不为此读取其他会话或照片。
+function historySecrets(args, ids, cache) {
+	const secrets = [];
+	for (const name of SECRET_NAMES) if (args[name]) secrets.push(args[name]);
+	for (const id of ids) {
+		const headers = args[customName(id, "Headers")], body = args[customName(id, "Body")];
+		secrets.push(...requestSecrets({
+			key: args[customName(id, "Key")],
+			headers: headers && parseHeaders(headers).value,
+			body: body && parseBody(body).value,
+		}, true));
+	}
+	for (const a of cache.accounts ?? []) {
+		for (const name of ["accessToken", "refreshToken", "idToken", "secret"]) if (typeof a[name] === "string") secrets.push(a[name]);
+	}
+	return secrets.filter(Boolean);
+}
+
+function historyForDisplay(history, secrets) {
+	if (!secrets.length) return history;
+	return history.map(item => {
+		const row = { ...item };
+		for (const field of ["label", "model", "error"]) {
+			if (row[field]) row[field] = safeError(row[field], ...secrets);
+		}
+		if (row.metrics?.chatModel) row.metrics = { ...row.metrics, chatModel: safeError(row.metrics.chatModel, ...secrets) };
+		return row;
+	});
+}
+
 /** 最近请求按功能和实际模型统计。耗时只看成功样本，HTTP 次数包含失败、重发和下载。 */
 function performanceByModel(records) {
 	const groups = new Map();
 	for (const entry of records) {
 		if (entry.pass || !entry.model) continue;
-		const feature = entry.kind === "image" ? "image" : entry.feature ?? "chat";
+		const feature = entry.kind === "image" ? "image" : entry.baidu ? "search" : entry.feature ?? "chat";
 		// 绘图记录的推理设置属于前置对话，不参与图片模型的分组。
 		const { effort, speed } = (feature !== "image" && entry.metrics?.mode) || {};
 		const key = JSON.stringify([feature, entry.provider, entry.model, effort, speed]);
-		if (!groups.has(key)) groups.set(key, { feature, label: entry.label, model: entry.model, ...(effort && { effort }), ...(speed && { speed }), times: [], calls: 0, counted: 0 });
+		if (!groups.has(key)) groups.set(key, { feature, label: entry.label, model: entry.model, ...(effort && { effort }), ...(speed && { speed }), times: [], calls: 0, counted: 0, total: 0, imageCalls: 0, downloadCalls: 0, usage: {}, failures: {} });
 		const group = groups.get(key);
+		group.total++;
+		const { metrics } = entry;
+		if (!entry.ok) {
+			const category = metrics?.category || "unknown";
+			group.failures[category] = (group.failures[category] ?? 0) + 1;
+		}
+		group.imageCalls += metrics?.imageCalls ?? 0;
+		group.downloadCalls += metrics?.downloadCalls ?? 0;
+		const usage = feature === "image" ? metrics?.imageUsage : metrics?.mode;
+		for (const name of ["inputTokens", "outputTokens", "reasoningTokens", "cachedTokens"]) {
+			const value = usage?.[name];
+			if (value !== undefined) group.usage[name] = (group.usage[name] ?? 0) + value;
+		}
 		if (entry.ok && Number.isFinite(entry.ms)) group.times.push(entry.ms);
 		if (Number.isInteger(entry.metrics?.calls)) {
 			group.calls += entry.metrics.calls;
@@ -75,7 +118,7 @@ function performanceByModel(records) {
 	return Array.from(groups.values(), ({ times, ...group }) => {
 		times.sort((a, b) => a - b);
 		const n = times.length;
-		return { ...group, samples: n, medianMs: n ? (times[Math.floor((n - 1) / 2)] + times[Math.floor(n / 2)]) / 2 : null };
+		return { ...group, samples: n, rate: Math.round(n / group.total * 100), medianMs: n ? (times[Math.floor((n - 1) / 2)] + times[Math.floor(n / 2)]) / 2 : null };
 	});
 }
 
@@ -89,41 +132,71 @@ export function taskPreviews(args, chat = resolveConfig(args), cache = {}) {
 		configs.set(id, cfg);
 		const target = modeTarget(args, task);
 		const tools = target === "chat" && cfg.image?.ok;
-		const info = !tools && plainModes.get(id) || modeView(cfg, target, undefined, cache);
+		const info = !tools && plainModes.get(id) || { ...modeView(cfg, target, undefined, cache), provider: cfg.provider, label: cfg.label };
 		if (!tools) plainModes.set(id, info);
-		modes[task] = task === "vision" && cfg.ok && !cfg.vision ? { ...info, warning: "当前模型不支持识图" } : info;
+		modes[task] = task === "vision" && cfg.ok && !supportsVision(cfg, modeContext(cfg, cache).caps) ? { ...info, warning: "当前模型不支持识图" } : info;
 	}
 	return modes;
 }
 
-/** 一次扫描计算普通和带工具的分配资格，指纹留在本机。 */
-export function connectionStatus(args, state, cache = {}) {
-	const connections = passedConnections(state);
-	const draws = readImageTests(state);
-	const testedProviders = [], toolProviders = [];
+/** 只向界面提供当前草稿实际使用的服务商和型号，绝不把完整参数带回网页。 */
+export function taskTargets(args, cache, modes = taskPreviews(args, resolveConfig(args, "chat", { cache }), cache)) {
+	const result = {};
+	for (const [id, mode] of Object.entries({ ...modes, draw: resolveImageConfig(args) })) {
+		if (!mode) continue;
+		const { label, provider, model, error, conflict, pending, warning } = mode;
+		result[id] = { label, provider, model, issue: error || conflict || pending || warning };
+	}
+	return result;
+}
+
+function connectionId(cfg, context) {
+	return configId(wireConfig(cfg, context), { connectionOnly: true });
+}
+
+/** 只有测试记录达到容量时才扫描已保存的配置。 */
+export function savedIds(image) {
+	const args = loadArgs(), cache = {}, ids = new Set();
 	for (const id of providerIds(args)) {
-		const saved = connections.find(entry => entry.provider === id);
-		if (!saved && !draws.some(entry => entry.provider === id)) continue;
+		if (image) {
+			const cfg = resolveImageConfig({ ...args, ImageProvider: id });
+			if (cfg?.ok) ids.add(imageConnectionId(cfg, args.Policy));
+		} else {
+			const cfg = providerConfig(args, id, cache);
+			if (cfg.ok) ids.add(connectionId(cfg, modeContext(cfg, cache)));
+		}
+	}
+	return ids;
+}
+
+/** 同一组资格用于任务分配、草稿和面板提交。只接受对应指纹，不能拿草稿替代已保存配置。 */
+export function connectionStatus(args, state, cache = {}) {
+	const { connections = [], imageTests = [] } = state;
+	const testedProviders = [], toolProviders = [], visionProviders = [], toolIssues = {};
+	for (const id of providerIds(args)) {
+		const saved = connections.filter(entry => entry.provider === id);
+		if (!saved.length && !imageTests.some(entry => entry.provider === id)) continue;
 		const cfg = providerConfig(args, id, cache);
 		if (cfg.imageOnly === "provider") {
 			const image = resolveImageConfig({ ...args, ImageProvider: id });
-			if (!image.ok) continue;
+			if (!image?.ok) continue;
 			const fingerprint = imageConnectionId(image, args.Policy);
-			if (draws.some(entry => entry.id === fingerprint && entry.ok && entry.provider === id)) testedProviders.push(id);
+			if (imageTests.some(entry => entry.id === fingerprint && entry.ok && entry.provider === id)) testedProviders.push(id);
 			continue;
 		}
-		if (!saved || !cfg.ok) continue;
-		const context = cfg.effort || cfg.speed || cfg.body ? modeContext(cfg, cache) : null;
-		if (saved.id !== configId(context ? wireConfig(cfg, context) : cfg, { connectionOnly: true })) continue;
-		if (context) {
-			const check = checkModes(cfg, false, context);
-			if (check.conflict || check.pending) continue;
-		}
+		if (!saved.length || !cfg.ok) continue;
+		const context = modeContext(cfg, cache);
+		const fingerprint = connectionId(cfg, context);
+		if (!saved.some(entry => entry.id === fingerprint)) continue;
+		const plain = checkModes(cfg, false, context);
+		if (plain.conflict || plain.pending) continue;
 		testedProviders.push(id);
-		const check = context ? checkModes(cfg, true, context) : { conflict: modeRestriction(cfg, { tools: true }) };
-		if (!check.conflict && !check.pending) toolProviders.push(id);
+		if (supportsVision(cfg, context.caps)) visionProviders.push(id);
+		const check = checkModes(cfg, true, context);
+		if (check.conflict || check.pending) toolIssues[id] = check.conflict || check.pending;
+		else toolProviders.push(id);
 	}
-	return { testedProviders, toolProviders };
+	return { testedProviders, toolProviders, visionProviders, toolIssues };
 }
 
 /**
@@ -133,7 +206,7 @@ export function connectionStatus(args, state, cache = {}) {
 export function buildView({ saved, args } = settingsSnapshot(), cache = {}) {
 	const cfg = resolveConfig(args, "chat", { cache });
 	const features = describeFeatures(args);
-	const state = readState();
+	const state = cache.state ??= readState();
 	const values = {};
 	const secrets = {};
 	const describeValue = (name, value = "") => {
@@ -174,9 +247,12 @@ export function buildView({ saved, args } = settingsSnapshot(), cache = {}) {
 	values.OpenAIFormat = args.OpenAIFormat || "responses";
 	const balanceInfo = cfg.ok && supportsBalance(cfg) ? cachedBalanceInfo(cfg, state) : null;
 	const balance = balanceInfo?.text;
-	const records = Array.isArray(state.history) ? state.history : [];
+	const accounts = isQX && accountList(cache);
+	const hidden = state.history?.length || state.lastAccount ? historySecrets(args, customIds, cache) : [];
+	const records = historyForDisplay(state.history ?? [], hidden);
 	const finished = records.filter(entry => entry.ok === true && typeof entry.ms === "number");
 	const total = (state.ok ?? 0) + (state.fail ?? 0);
+	const modes = taskPreviews(args, cfg, cache);
 	const stats = {
 		ok: state.ok ?? 0,
 		fail: state.fail ?? 0,
@@ -188,7 +264,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache = {}) {
 	return {
 		ok: true,
 		version: VERSION,
-		...(isQX && { accounts: accountList(cache) }),
+		...(isQX && { accounts }),
 		values,
 		secrets,
 		saved: Object.keys(saved),
@@ -201,7 +277,14 @@ export function buildView({ saved, args } = settingsSnapshot(), cache = {}) {
 		defaults: { userAgent: USER_AGENT, accountText: ARGUMENT_DEFAULTS.AccountText },
 		formats: FORMATS,
 		modeOptions: { effort: EFFORTS, speed: SPEEDS },
-		modes: taskPreviews(args, cfg, cache),
+		modes,
+		targets: taskTargets(args, cache, modes),
+		testRevision: testRevision(args, cache),
+		diagnostics: {
+			platform: APP, requestVersion: records.find(item => item.metrics?.version)?.metrics.version, accountVersion: state.lastAccount?.version,
+			accountReadFailed: !!cache.accountReadFailed, cacheFailed: !!cache.cacheFailed,
+			stateFailed: !!state.readFailed, storageIssue: lastStorageIssue(),
+		},
 		customFields: CUSTOM_FIELDS,
 		templates: TEMPLATES,
 		features,
@@ -214,7 +297,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache = {}) {
 			balanceSupported: Boolean(balanceInfo),
 			...(balanceInfo && { balanceInfo: balanceDetails(balanceInfo) }),
 			accountName: describeAccount(cfg, balance, { args, state, cache }),
-			lastAccount: describeLastAccount(state.lastAccount),
+			lastAccount: describeLastAccount(state.lastAccount, hidden),
 		},
 	};
 }

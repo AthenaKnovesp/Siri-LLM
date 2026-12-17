@@ -1,6 +1,6 @@
 import { safeError } from "../security/redact.mjs";
 
-/** 模型服务返回的错误。message 是可以直接给用户看的中文，status 是 HTTP 状态码（网络层面的失败没有） */
+/** message 只放本机生成的说明。上游内容仅在分类时读取。 */
 export class UpstreamError extends Error {
 	constructor(message, status, param) {
 		super(message);
@@ -14,111 +14,140 @@ const EFFORT_FIELD = /\b(?:reasoning(?!\s+models?\b)(?:[._]effort)?|thinking(?!\
 const SPEED_FIELD = /\b(?:service_tier|speed)\b|\u901f\u5ea6\u6863\u4f4d/i;
 const PARAMETER_CODE = /^(?:unsupported|invalid|unknown|unrecognized)_(?:parameter|value)$/;
 const REJECTED = /unsupported|unknown|unrecognized|invalid|not (?:supported|available|allowed|permitted)|does(?: not|n't) support|must be|incompatible|\u4e0d\u652f\u6301|\u4e0d\u53ef\u7528|\u4e0d\u517c\u5bb9|\u65e0\u6548|\u4e0d\u5141\u8bb8/i;
+const FIELD = /^(?:reasoning_effort|reasoning|reasoning\.effort|thinking|thinking\.type|enable_thinking|output_config\.effort|service_tier|speed|tools|functions|model|stream|temperature|max_tokens|max_output_tokens|max_completion_tokens|input|instructions|tool_choice)$/;
+const STREAM_REQUIRED = /enable_thinking (?:must be set to false for non-streaming calls|only support stream call)|this model only support stream mode|current user api does not support http call/i;
 
-/** 仅把明确的参数拒绝写入检测缓存。限流、鉴权等错误不能说明该档位不受支持。 */
-export function modeRejected(error, mode) {
-	if (!mode || !(error instanceof UpstreamError) || (!error.parameterRejected && ![400, 422].includes(error.status))) return false;
-	const reason = REJECTED.exec(error.message);
-	if (!error.parameterRejected && !reason) return false;
-	// 没有结构化 param 时只匹配相邻的档位和拒绝原因，避免误判 Invalid temperature with reasoning_effort enabled。
-	const applies = pattern => {
-		if (error.param) return pattern.test(error.param);
-		const field = pattern.exec(error.message);
-		if (!field || !reason) return false;
-		if (field.index < reason.index) {
-			const gap = error.message.slice(field.index + field[0].length, reason.index);
-			return /^['"`]?\s*(?:is\s+)?$/i.test(gap);
+// 有些服务只在错误描述里提及档位。仅匹配与拒绝原因相邻的字段。
+function rejectedField(message) {
+	const reason = REJECTED.exec(message);
+	if (!reason) return;
+	for (const pattern of [EFFORT_FIELD, SPEED_FIELD]) {
+		const field = pattern.exec(message);
+		if (!field) continue;
+		const before = field.index < reason.index;
+		const gap = before ? message.slice(field.index + field[0].length, reason.index) : message.slice(reason.index + reason[0].length, field.index);
+		if (before ? /^['"`]?[\s]*(?:is\s+)?$/i.test(gap) : /^\s*(?:(?:parameter|field|value|argument)\s*(?:for)?\s*[:\uff1a]?\s*)?(?:tools? with )?['"`]?$/i.test(gap)) {
+			const name = field[0].toLowerCase();
+			return FIELD.test(name) ? name : pattern === SPEED_FIELD ? "speed" : "reasoning";
 		}
-		const gap = error.message.slice(reason.index + reason[0].length, field.index);
-		return /^\s*(?:(?:parameter|field|value|argument)\s*(?:for)?\s*[:\uff1a]?\s*)?(?:tools? with )?['"`]?$/i.test(gap);
-	};
-	return !!((mode.effort && applies(EFFORT_FIELD)) || (mode.speed && applies(SPEED_FIELD)));
+	}
 }
 
-/**
- * 判断这个错误是不是「模型 / 中转不支持工具调用」。是的话可以去掉工具再试一次。
- * 工具的参数或 JSON Schema 有误时，去掉工具只会掩盖错误。
- * @param {unknown} error 捕获到的错误
- * @returns {boolean} 是否应该改用不带工具的请求重试
- */
-export function toolsRejected(error) {
-	if (!(error instanceof UpstreamError) || ![400, 404, 422].includes(error.status)) return false;
-	if (error.modeRejected || (error.param && !["tools", "functions"].includes(error.param))) return false;
+/** 限流、鉴权、无关字段错误不能作为档位不受支持的依据。 */
+export function modeRejected(error, mode) {
+	if (!mode || !(error instanceof UpstreamError) || !(error.parameterRejected ?? ([400, 422].includes(error.status) && REJECTED.test(error.message)))) return false;
+	const field = error.param ?? rejectedField(error.message);
+	return !!(field && (mode.effort && EFFORT_FIELD.test(field) || mode.speed && SPEED_FIELD.test(field)));
+}
+
+function toolError(message) {
 	const before = /\b(?:unsupported|unknown|unrecognized|(?:does not|doesn't|cannot) support)\s+(?:(?:parameter|field|argument)\s*:\s*)?['"]?(?:tools?|functions?)\b/i;
 	const after = /\b(?:tools?|tool[_ ](?:use|calling|calls)|functions?[_ ]calling)\s+(?:(?:is|are)\s+)?(?:not supported|unsupported|not available)/i;
-	return before.test(error.message) || after.test(error.message) || /\u4e0d\u652f\u6301(?:\u4f7f\u7528)?(?:\u5de5\u5177|\u51fd\u6570)/.test(error.message);
+	return before.test(message) || after.test(message) || /\u4e0d\u652f\u6301(?:\u4f7f\u7528)?(?:\u5de5\u5177|\u51fd\u6570)/.test(message);
 }
 
-/**
- * \u5224\u65ad\u8fd9\u4e2a\u9519\u8bef\u662f\u4e0d\u662f\u300c\u6a21\u578b\u4e0d\u63a5\u53d7\u56fe\u7247\u300d\uff08\u6587\u5b57\u6a21\u578b\u6536\u5230\u56fe\u7247\u65f6\uff0c\u670d\u52a1\u5546\u901a\u5e38\u56de 400 / 415 / 422 \u5e76\u63d0\u5230 image\uff09\u3002
- * \u7528\u6765\u5728\u5931\u8d25\u8bf4\u660e\u91cc\u63d0\u9192\u7528\u6237\uff1a\u8fd9\u4e2a\u6a21\u578b\u53ef\u80fd\u4e0d\u80fd\u8bc6\u56fe\u3002\u6b63\u5219\u91cc\u7684\u300c\u56fe\u300d\u7528 Unicode \u8f6c\u4e49\u5199\uff0c\u4fdd\u8bc1\u6253\u5305\u540e\u7684\u811a\u672c\u5168\u662f ASCII\u3002
- * @param {unknown} error \u6355\u83b7\u5230\u7684\u9519\u8bef
- * @returns {boolean} \u662f\u4e0d\u662f\u56fe\u7247\u88ab\u62d2\u7edd\u4e86
- */
-export const imageRejected = error => error instanceof UpstreamError && [400, 415, 422].includes(error.status) && /image|vision|multimodal|multi-modal|input_image|\u56fe/i.test(error.message);
+/** 仅明确拒绝工具能力时可按原策略重发。工具 Schema 或参数本身有误时禁止重发。 */
+export function toolsRejected(error) {
+	return error instanceof UpstreamError && [400, 404, 422].includes(error.status) && !error.modeRejected &&
+		(!error.param || ["tools", "functions"].includes(error.param)) && toolError(error.message);
+}
 
-/**
- * 网络请求失败时，把错误变成一句话（Surge 的 $httpClient 回调给的错误可能是字符串）。
- * @param {unknown} error 捕获到的错误
- * @param {...string} secrets 请求中需要隐藏的值
- * @returns {string} 错误说明
- */
+const IMAGE = /image|vision|multimodal|multi-modal|\u56fe/i;
+export const imageRejected = error => error instanceof UpstreamError && [400, 415, 422].includes(error.status) && IMAGE.test(error.message);
+
 export const failureText = (error, ...secrets) => safeError(error?.message ?? error, ...secrets);
 
-/** 错误码仅用于分类，错误对象只携带脱敏说明和可识别的参数名。 */
-function errorDetails(body, secrets) {
-	let message = typeof body === "string" ? body.trim() : "";
-	let code, param;
-	try {
-		const json = typeof body === "string" ? JSON.parse(body) : body;
-		const error = json?.error ?? (json?.param !== undefined ? json : json?.message ?? json?.detail ?? json);
-		code = error?.code ?? json?.code;
-		message = typeof error === "string" ? error : error?.message ?? error?.code ?? "";
-		// 有些上游只在 param 里说明被拒绝的字段，message 仅写「Invalid value」。
-		const field = error?.param;
-		if (typeof field === "string" && field) {
-			param = /^(?:reasoning_effort|reasoning|reasoning\.effort|thinking|thinking\.type|enable_thinking|output_config\.effort|service_tier|speed|tools|functions)$/.test(field) ? field : "other";
-			if (param !== "other") {
-				if (typeof code === "string" && PARAMETER_CODE.test(code) && !String(message).includes(code)) message = code + "：" + message;
-				if (!String(message).includes(param)) message = param + "：" + message;
-			}
-		}
-	} catch {
-		// 中转站可能返回纯文本，和 JSON 里的报错一起脱敏。
-	}
-	// ChatGPT 套餐错误也可能在 SSE 最后一个 response.failed 事件里出现。
-	if (code === "subscription_sharing_usage_limit_exceeded") message = "已达使用上限，请查看 ChatGPT 设置中的用量。";
-	if (code === "subscription_sharing_user_not_eligible") message = "此账号或工作空间不支持 ChatGPT 套餐授权。";
-	if (code === "subscription_sharing_unsupported_capability") message = "ChatGPT 不支持所选模型或参数，请调整配置。";
-	if (code === "subscription_sharing_invalid_user") message = "请检查 ChatGPT 账号授权。";
-	if (code === "subscription_sharing_usage_unavailable" || code === "subscription_sharing_user_unavailable") message = "ChatGPT 暂不可用，请稍后再试。";
-	return { code, param, message: safeError(message, ...secrets).replace(/\s+/g, " ").slice(0, 200) || "（没有内容）" };
+/** 宿主异常可能包含请求地址、原始报文或凭据，不直接交给用户。 */
+export function networkFailure(error) {
+	const value = error?.message ?? error?.error ?? error;
+	const text = typeof value === "string" ? value : "";
+	if (error?.kind === "script_timeout") return "脚本等待超时";
+	if (error?.kind === "network_timeout" || /time(?:d\s*)?out|deadline exceeded|\u8d85\u65f6/i.test(text)) return "宿主网络超时";
+	if (/\bEOF\b|connection reset|broken pipe|socket hang up|stream closed|unexpected end/i.test(text)) return "网络连接中断";
+	if (/DNS|ENOTFOUND|EAI_AGAIN/i.test(text)) return "域名解析失败";
+	if (/certificate|\u8bc1\u4e66/i.test(text)) return "证书验证失败";
+	return "网络连接失败";
 }
 
-/** 已经成功建立连接的流仍可能明确拒绝参数。只保留白名单字段和拒绝标记。 */
-export function replyError(json, secrets) {
-	const { code, message, param } = errorDetails(json, secrets);
-	const error = new UpstreamError(`上游报错：${message}`, undefined, param);
-	if (param && param !== "other" && typeof code === "string" && PARAMETER_CODE.test(code)) error.parameterRejected = true;
+export function networkError(prefix, error) {
+	const reason = networkFailure(error);
+	const category = error?.kind === "script_timeout" ? error.kind : reason === "宿主网络超时" ? "network_timeout" : "network";
+	return Object.assign(new UpstreamError(prefix + reason), { category });
+}
+
+const ACCOUNT_ERRORS = {
+	subscription_sharing_usage_limit_exceeded: "已达使用上限，请查看 ChatGPT 设置中的用量。",
+	subscription_sharing_user_not_eligible: "此账号或工作空间不支持 ChatGPT 套餐授权。",
+	subscription_sharing_unsupported_capability: "ChatGPT 不支持所选模型或参数，请调整配置。",
+	subscription_sharing_invalid_user: "请检查 ChatGPT 账号授权。",
+	subscription_sharing_route_not_supported: "请检查 ChatGPT 请求接口。",
+	subscription_sharing_usage_unavailable: "暂时无法检查 ChatGPT 用量，请稍后再试。",
+	subscription_sharing_user_unavailable: "ChatGPT 账号暂不可用，请稍后再试。",
+	chatpass_v2_scope_not_authorized: "请检查 ChatGPT 套餐授权范围。",
+	chatpass_v2_invalid_authorization_context: "请检查 ChatGPT 授权配置。",
+};
+const REVOKED = /^(?:access_token|token|authorization)_revoked$/;
+const MODEL_ERROR = "模型不可用，请重新选择模型。";
+
+function reason(status, code, message, param, rejected) {
+	if (Object.hasOwn(ACCOUNT_ERRORS, code)) {
+		if (code === "subscription_sharing_unsupported_capability" && param === "model") return MODEL_ERROR;
+		return ACCOUNT_ERRORS[code] + (param && param !== "other" ? "（" + param + "）" : "");
+	}
+	if (REVOKED.test(code)) return "授权已撤销，请重新登录。";
+	if (code === "model_not_found" || /models?\b.*(?:not found|does not exist|not available)|\u6a21\u578b\u4e0d\u5b58\u5728/i.test(message)) return MODEL_ERROR;
+	if (code === "invalid_api_key" || /(?:incorrect|bad|invalid) (?:api )?key|\u5bc6\u94a5\u65e0\u6548/i.test(message)) return "密钥无效";
+	if (status === 429 && (code === "credit_balance_exhausted" || /^(?:you have )?no credits remaining\b/i.test(message))) return "API 账户余额不足，请充值后重试。";
+	if ([403, 429].includes(status) && /concurren|\u5e76\u53d1/i.test(message)) return "并发受限，请等待当前请求结束。";
+	if (code === "insufficient_quota" || /quota|balance|credits|\u989d\u5ea6|\u4f59\u989d/i.test(message)) return "额度不足，请检查可用额度。";
+	if (code === "rate_limit_exceeded" || code === "rate_limit_error" || /rate[ _-]limit|too many requests|\u9650\u6d41/i.test(message)) return "请求频率受限，请稍后再试。";
+	if (/organization must be verified/i.test(message)) return "请先完成组织验证。";
+	if (/content_filter|safety|\u5185\u5bb9\u88ab\u62e6\u622a/i.test(message)) return "内容被拦截。";
+	if ((!param || param === "tools" || param === "functions") && toolError(message)) return "模型不支持工具调用。";
+	if (rejected && param && param !== "other") return "不支持或无效的参数 " + param + "。";
+	if ([400, 415, 422].includes(status) && IMAGE.test(message)) return "图片输入不受支持或格式有误。";
+	if (status === 401) return "请检查账号授权或 API 密钥。";
+	if (status === 403) return "没有权限，请检查账号或地区限制。";
+	if (status === 503 || /overloaded|\u8fc7\u8f7d/i.test(message)) return "服务繁忙，请稍后再试。";
+	if (status >= 500 || !status) return "服务异常，请稍后再试。";
+	if (status === 400 || status === 422) return "请检查模型和请求参数。";
+	return "请求未通过，请检查服务商设置。";
+}
+
+/** HTTP 错误与流中的错误事件共用分类。仅允许已知的代码和参数名进入返回对象。 */
+function classify(status, body, brief = false) {
+	let raw = body;
+	if (typeof body === "string") {
+		try {
+			raw = JSON.parse(body);
+		} catch {
+			// 中转有时直接返回文本。
+		}
+	}
+	const detail = raw?.error ?? raw;
+	const text = typeof detail === "string" ? detail : detail?.message ?? detail?.detail;
+	const message = typeof text === "string" ? text.slice(0, 4096) : "";
+	const id = detail?.code ?? raw?.code ?? detail?.type;
+	const code = typeof id === "string" ? id : "";
+	const param = detail?.param == null ? rejectedField(message) : typeof detail.param === "string" && FIELD.test(detail.param) ? detail.param : "other";
+	const rejected = PARAMETER_CODE.test(code) || code === "subscription_sharing_unsupported_capability" ||
+		([400, 422].includes(status) && (!code || code === "invalid_request_error") && REJECTED.test(message) && !STREAM_REQUIRED.test(message));
+	const explanation = reason(status, code, message, param, rejected);
+	if (brief) return explanation;
+	const error = new UpstreamError((status ? "上游返回 " + status : "上游报错") + "：" + explanation, status, param);
+	if (Object.hasOwn(ACCOUNT_ERRORS, code) || REVOKED.test(code) || code === "model_not_found") error.code = code;
+	error.parameterRejected = !!(rejected && param && param !== "other" && (!status || [400, 422].includes(status)));
+	if (STREAM_REQUIRED.test(message)) error.streamRequired = true;
 	return error;
 }
 
-/** 对话、绘图和目录共用。429 也可能是额度或消费上限，不能只凭状态码判断。 */
-export function responseError(status, body, secrets) {
-	let { code, message, param } = errorDetails(body, secrets);
-	if (status === 429 && (code === "credit_balance_exhausted" || /^(?:you have )?no credits remaining\b/i.test(message))) message = "API 账户余额不足，请充值后重试。";
-	else if ([403, 429].includes(status) && /concurren|\u5e76\u53d1/i.test(message)) message += "（并发受限，请等待当前请求结束）";
-	else if ([402, 403, 429].includes(status) && /quota|balance|credits|\u989d\u5ea6|\u4f59\u989d/i.test(message)) message += "（请检查可用额度）";
-	else if (status === 429 && (code === "rate_limit_exceeded" || /rate[ _-]limit|too many requests/i.test(message))) message += "（请求频率受限）";
-	return new UpstreamError(`上游返回 ${status}：${message}`, status, param);
-}
+export const replyError = json => classify(undefined, json);
+export const responseError = (status, body) => classify(status, body);
+export const errorMessage = body => classify(undefined, body, true);
 
-/** 从错误响应体里提取脱敏后的错误信息（最多 200 字）。 */
-export const errorMessage = (body, ...secrets) => errorDetails(body, secrets).message;
-
-/** 「内容不是 JSON」的报错；内容是空的时单独说明，多半是入口没开放这个接口，或被它前面的防护拦了 */
-export function notJsonError(status, body, contentType = "", ...secrets) {
-	if (body.trim()) return new UpstreamError(`上游返回的不是 JSON：${errorMessage(body, ...secrets)}`);
-	contentType = safeError(contentType, ...secrets);
-	return new UpstreamError(`上游返回 ${status}，但内容是空的${contentType ? `（Content-Type: ${contentType}）` : ""}。可能是这个入口没开放这个接口，或被它前面的防护拦了。`);
+export function notJsonError(status, body, contentType = "") {
+	if (body.trim()) return new UpstreamError("上游返回的不是 JSON。");
+	const type = typeof contentType === "string" ? contentType.split(";", 1)[0].trim() : "";
+	const known = /^(?:application\/(?:octet-stream|json)|text\/(?:html|plain|event-stream))$/i.test(type);
+	return new UpstreamError(`上游返回 ${status}，但内容是空的${known ? `（Content-Type: ${type}）` : ""}。可能是这个入口没开放这个接口，或被它前面的防护拦了。`);
 }

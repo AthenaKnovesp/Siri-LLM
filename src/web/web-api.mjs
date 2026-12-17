@@ -1,4 +1,4 @@
-import { TICKET_KEY, accountList, isQX, isSecret } from "../security/chatgpt.mjs";
+import { TICKET_KEY, accountList, isQX, isSecret, oauthStatus } from "../security/chatgpt.mjs";
 import { Storage } from "../core/deps.mjs";
 import { clearModelCache } from "../models/model-cache.mjs";
 import { clearConversations } from "../siri/session.mjs";
@@ -18,13 +18,20 @@ import { test, draw, balance } from "./diagnostics.mjs";
 
 export { ApiError, buildView };
 
+function cleared(...results) {
+	if (results.includes(false)) throw new ApiError("部分数据未能清除，请检查本地存储。", 500);
+}
+
 const ACTIONS = {
 	state: () => buildView(),
-	oauth: ({ ticket }) => {
+	oauth: async ({ ticket, diagnostics = false }) => {
 		if (!isQX) throw new ApiError("仅支持 Quantumult X。");
+		if (typeof diagnostics !== "boolean" || diagnostics && ticket !== undefined) throw new ApiError("授权参数无效。");
 		if (ticket === undefined) {
 			const cache = {};
-			return { ok: true, accounts: accountList(cache), ...connectionStatus(loadArgs(), readState(), cache) };
+			const accounts = accountList(cache);
+			return { ok: true, accounts, ...connectionStatus(loadArgs(), readState(), cache),
+				...(diagnostics && { backend: await oauthStatus(), accountReadFailed: !!cache.accountReadFailed }) };
 		}
 		if (!isSecret(ticket)) throw new ApiError("授权参数无效。");
 		try {
@@ -37,7 +44,7 @@ const ACTIONS = {
 	models,
 	"model-capabilities": modelCapabilities,
 	"clear-model-cache": () => {
-		clearModelCache();
+		cleared(clearModelCache());
 		return { ok: true, modes: taskPreviews(loadArgs()) };
 	},
 	draw,
@@ -49,17 +56,15 @@ const ACTIONS = {
 	},
 	/** 只清除请求次数和记录 */
 	"clear-stats": () => {
-		resetStats();
+		cleared(resetStats());
 		return buildView();
 	},
 	"clear-conversations": () => {
-		clearConversations();
+		cleared(clearConversations());
 		return { ok: true };
 	},
 	"clear-all": () => {
-		clearConversations();
-		resetStats({ all: true });
-		clearModelCache();
+		cleared(clearConversations(), resetStats({ all: true }), clearModelCache());
 		return buildView();
 	},
 };

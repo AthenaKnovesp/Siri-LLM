@@ -82,7 +82,7 @@ test("模型、能力共享缓存，手动刷新更新选项，刷新失败保�
 	assert.equal(requests.length, 2);
 	assert.equal(option(panel, "思考强度", "high").disabled, true);
 	await refreshModels(panel);
-	assert.match(panel.sheet().textContent, /无访问权限/);
+	assert.match(panel.sheet().textContent, /上游返回 403：没有权限，请检查账号或地区限制。/);
 	panel.button("取消").click();
 	assert.match(option(panel, "思考强度", "low").textContent, /上游声明/);
 	assert.match(panel.value(card, "思考强度"), /High.*不支持/);

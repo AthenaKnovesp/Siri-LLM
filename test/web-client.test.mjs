@@ -103,6 +103,21 @@ test("概览：不支持识图的模型保留其分配，并提示能力限制",
 	assert.equal(vision.querySelector(".err").textContent, "当前模型不支持识图");
 });
 
+test("识图分配不会把明确不支持图片的对话模型列为可跟随的选项", async () => {
+	const args = { ...GROK, Provider: "deepseek", DeepSeekKey: "test", DeepSeekModel: "deepseek-v4-pro", VisionProvider: "grok" };
+	const panel = await openPanel({ args, seed: () => {
+		for (const provider of ["grok", "deepseek"]) {
+			const cfg = resolveConfig({ ...args, Provider: provider });
+			recordTest({ ok: true, ms: 1, provider, connectionId: configId(cfg, { connectionOnly: true }) });
+		}
+	} });
+	const options = panel.select("任务分配", "识图").children;
+	assert.deepEqual(options.filter(o => !o.disabled).map(o => o.value), ["grok"]);
+	assert.match(options.find(o => o.value === "").textContent, /不支持识图/);
+	assert.equal(panel.barShown(), false);
+	assert.deepEqual(surge.calls.map(call => call.url), ["https://api.deepseek.com/user/balance"]);
+});
+
 test("概览：关闭对话后绘图只显示跟随对话，重新开启恢复原模型", async () => {
 	const panel = await openPanel({ args: { ...GROK, EnableChat: "0", OpenAIKey: "test", OpenAIModel: "writer", ComposeProvider: "openai", VisionProvider: "claude", ImageProvider: "grok" } });
 	const rows = panel.hero().querySelector(".hero").children;
@@ -323,6 +338,7 @@ test("概览：按页面顺序测试对话、绘图、写作和识图，分别�
 	});
 	assert.match(panel.hero().textContent, /含实际绘图，可能收费/);
 	panel.button("测试连接").click();
+	await panel.approveBatch();
 	assert.equal(panel.button("测试连接").disabled, true);
 	assert.match(panel.hero().textContent, /检测中/);
 	await panel.settle();
@@ -399,6 +415,7 @@ test("概览：关闭对话后跳过对话和绘图，其他任务也关闭时�
 	const panel = await openPanel({ args });
 	const calls = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, '{"choices":[{"message":{"content":"red"}}]}'));
 	panel.button("测试连接").click();
+	await panel.approveBatch();
 	await panel.settle();
 	assert.equal(calls.length, 1);
 	assert.match(calls[0].body, /图片的主要颜色/);
@@ -414,6 +431,7 @@ test("清除统计：概览、任务分配和供应商测试结果都保留，�
 	t.after(() => up.close());
 	const panel = await openPanel({ args: { Provider: "relay", RelayURL: `${up.url}/v1`, RelayModel: "m1" } });
 	panel.button("测试连接").click();
+	await panel.approveBatch();
 	await panel.settle();
 	assert.match(panel.heroValue("最近测试"), /^0\/3 通过/, "只返回 pong 无法通过多轮对话检测");
 	const latest = panel.heroValue("最近测试");
@@ -782,6 +800,7 @@ test("模型页只测当前供应商，概览独立判断各项，写作失败�
 	assert.equal(panel.hasHeroRow("最近测试"), false);
 	assert.deepEqual(statuses(), Array(4).fill(undefined), "供应商连接成功不代表已测试识图");
 	panel.button("测试连接").click();
+	await panel.approveBatch();
 	await panel.settle();
 	assert.deepEqual(statuses(), ["测试通过", undefined, "未通过", "测试通过"]);
 	assert.match(panel.hero().textContent, /未收到正文和三条写作建议/);
@@ -804,6 +823,7 @@ test("测试连接：等待期间放弃了模型草稿，迟到的旧回答不�
 	panel.type(panel.input("模型供应商", "模型"), "draft-model");
 	panel.go("概览");
 	panel.button("测试连接").click();
+	await panel.approveBatch();
 	panel.button("放弃").click();
 	await sleep(0);
 	assert.equal(panel.hero().querySelector(".big").textContent, RELAY.RelayModel);
@@ -825,7 +845,7 @@ test("供应商测试：失败原因只在编辑器显示；配置不完整时�
 	assert.match(result.querySelector(".meta").textContent, /^失败 · \d+\.\d 秒$/);
 	assert.equal(result.querySelector("details").querySelector(".hint").textContent, "中转 · m1");
 	assert.equal(result.querySelector("details").querySelector(".reply"), null, "错误原因直接可见");
-	assert.match(result.querySelector(".reply").textContent, /上游返回 401：密钥无效 <img src=x>/);
+	assert.match(result.querySelector(".reply").textContent, /^上游返回 401：密钥无效$/);
 	assert.equal(panel.count("IMG"), 0);
 	assert.equal(panel.hasHeroRow("最近测试"), false);
 	assert.equal(panel.hero().querySelector(".badge"), null);
@@ -1113,7 +1133,7 @@ test("测试绘图：只在点击查看时打开本次图片，关闭再看不�
 	await panel.settle();
 	const failed = panel.section("任务分配").querySelector(".result");
 	assert.ok(failed.hasClass("bad"));
-	assert.match(failed.querySelector(".reply").textContent, /上游返回 500：画图服务挂了/);
+	assert.match(failed.querySelector(".reply").textContent, /上游返回 500：服务异常，请稍后再试。$/);
 	assert.equal(failed.querySelector("img"), null);
 	assert.equal(failed.querySelector(".view-image"), null);
 	assert.equal(imageRow().querySelector(".view-image"), null);
@@ -1466,8 +1486,8 @@ test("换页：草稿不会丢，标题和高亮的标签跟着变；只画当�
 	panel.type(panel.input("通用", "最多等待（秒）"), "90");
 	assert.equal(panel.page(), "设置");
 	assert.equal(panel.app.querySelector("h1").textContent, "设置");
-	assert.deepEqual(panel.titles(), ["通用", "维护", "关于"]);
-	assert.equal(panel.app.findAll(element => element.tagName === "SECTION").length, 3);
+	assert.deepEqual(panel.titles(), ["通用", "诊断", "维护", "关于"]);
+	assert.equal(panel.app.findAll(element => element.tagName === "SECTION").length, 4);
 
 	panel.go("模型");
 	assert.equal(panel.page(), "模型");
@@ -1498,6 +1518,7 @@ test("链接过期时正在进行的操作不会出错：测试到一半过期�
 	const panel = await openPanel({ args: GROK });
 	panel.net.expired = true;
 	panel.button("测试连接").click();
+	await panel.approveBatch();
 	await panel.settle();
 	assert.equal(panel.app.querySelector("h1").textContent, "链接已过期");
 
@@ -1549,4 +1570,25 @@ test("等数据回来之前先显示「正在载入」，不是一片空白", as
 	runClient(client, { token: "abc123", document, fetch: () => new Promise(() => {}) });
 	assert.equal(document.containers.app.querySelector("h1").textContent, "正在载入");
 	assert.match(document.containers.app.textContent, /稍等一下/);
+});
+
+test("大目录每次追加 200 个选项，不重建首屏，字母搜索能直接命中最后一页", async t => {
+	const ids = Array.from({ length: 500 }, (_, i) => "alias-" + String(i).padStart(3, "0"));
+	const calls = stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify(ids)));
+	const panel = await openPanel({ args: { Provider: "relay", RelayURL: "https://models.example/v1", RelayModel: "sample" } });
+	panel.cardButton("模型供应商", "选择").click();
+	await panel.settle();
+	const first = panel.sheet().querySelector(".pick");
+	assert.equal(panel.sheetItems().length, 200);
+	panel.button("显示更多").click();
+	assert.equal(panel.sheetItems().length, 400);
+	panel.button("显示更多").click();
+	assert.equal(panel.sheet().querySelector(".pick"), first);
+	assert.deepEqual(panel.sheetItems(), ids);
+	const search = panel.sheet().querySelector("input");
+	panel.type(search, "ALIAS-499");
+	assert.deepEqual(panel.sheetItems(), ["alias-499"]);
+	panel.type(search, "");
+	assert.equal(panel.sheetItems().length, 200);
+	assert.equal(calls.length, 1);
 });

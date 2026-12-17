@@ -11,6 +11,8 @@ export function modeContext(cfg, cache = {}, catalog = cachedCatalog(cfg, cache)
 	return { catalog, caps, official: officialModes(cfg), checks: readVerifications(cfg, cache) };
 }
 
+export const supportsVision = (cfg, caps) => cfg.vision !== false && (cfg.forceVision || caps.vision !== false);
+
 // 显示名称与 HTTP 参数分别处理。只为声明其他拼写的中转改变发送值。
 export function wireConfig(cfg, { caps }) {
 	if (cfg.thirdParty && cfg.format !== "anthropic") {
@@ -21,8 +23,7 @@ export function wireConfig(cfg, { caps }) {
 }
 
 function preview(cfg, tools, context) {
-	const body = { ...(tools && { tools: [{}] }), ...cfg.body };
-	return describeMode(cfg, applyModes(wireConfig(cfg, context), body));
+	return describeMode(cfg, applyModes(wireConfig(cfg, context), tools ? { tools: [{}] } : {}));
 }
 
 export const matchingVerification = ({ checks }, mode) => checks.find(test => test.tools === mode.tools && test.effort === mode.effort &&
@@ -47,7 +48,9 @@ function levelStatus(cfg, { caps, official }, last, field, value, wireSpeed) {
 }
 
 // 保存、试测、任务分配与 Siri 对同一个最终请求做判断，只有主动试测可发送待验证组合。
-export function assessMode(cfg, mode, context) {
+export function assessMode(cfg, mode, context, tools) {
+	if (tools && !mode.tools) return { conflict: "高级参数禁用了绘图工具，请检查 tools 和 tool_choice。" };
+	if (mode.tools && context.caps.tools === false) return { conflict: "当前模型不支持工具调用，请关闭绘图或更换模型。" };
 	const restriction = modeRestriction(cfg, mode);
 	if (restriction) return { conflict: restriction };
 	const last = matchingVerification(context, mode);
@@ -65,7 +68,7 @@ export function assessMode(cfg, mode, context) {
 }
 
 export function checkModes(cfg, tools, context = modeContext(cfg)) {
-	return assessMode(cfg, preview(cfg, tools, context), context);
+	return assessMode(cfg, preview(cfg, tools, context), context, tools);
 }
 
 export function modeView(cfg, target, catalog, cache) {
@@ -77,6 +80,7 @@ export function modeView(cfg, target, catalog, cache) {
 	const status = (field, value) => {
 		const trial = { ...cfg, [field]: value };
 		const sent = preview(trial, tools, context);
+		if (sent.tools && context.caps.tools === false) return "unsupported";
 		if (modeRestriction(trial, { tools: field === "effort" && sent.tools, [field]: value })) return "unsupported";
 		return levelStatus(cfg, context, matchingVerification(context, sent), field, value, sent.wireSpeed);
 	};
@@ -84,7 +88,7 @@ export function modeView(cfg, target, catalog, cache) {
 	return {
 		ok: true, model: cfg.model, format: cfg.format, profile: cfg.profile, cache: cacheSummary(context.catalog),
 		effort: options("effort", EFFORTS), speed: options("speed", cfg.authType ? ["fast"] : SPEEDS),
-		preview: mode, verification: matchingVerification(context, mode), ...assessMode(cfg, mode, context),
+		preview: mode, verification: matchingVerification(context, mode), ...assessMode(cfg, mode, context, tools),
 		...(effort || speed ? { defaults: { effort, speed } } : {}),
 		...(catalog?.error && { warning: catalog.error }),
 	};

@@ -170,6 +170,7 @@ test("一键测试完成普通和多轮对话检测后出图一次，再测写�
 		assertIdleCheck(panel, task);
 	}
 	panel.button("一键测试").click();
+	await panel.approveBatch();
 	assert.equal(panel.button("一键测试").disabled, true);
 	assert.equal(taskButton(panel, "绘图").disabled, true);
 	await panel.settle();
@@ -215,6 +216,7 @@ test("概览和任务分配共享一条对话结果，两项都通过才算成�
 	const overview = () => panel.row("任务模型", "对话");
 	const feedback = () => panel.row("任务分配", "对话").querySelector(".check-feedback");
 	panel.button("测试连接").click();
+	await panel.approveBatch();
 	await panel.settle();
 	assert.deepEqual(taskResults(panel, "对话"), ["通过"]);
 	assert.match(feedback().querySelector("summary").textContent, /^通过对话/);
@@ -231,6 +233,7 @@ test("概览和任务分配共享一条对话结果，两项都通过才算成�
 
 	panel.go("概览");
 	panel.button("测试连接").click();
+	await panel.approveBatch();
 	assert.equal(taskButton(panel, "对话").getAttribute("aria-busy"), "true");
 	assert.equal(feedback(), null);
 	await panel.settle();
@@ -247,6 +250,7 @@ test("未启用绘图时一键测试按三个任务汇总，普通和多轮对�
 	stubHttp(t, "post", (_, done) => done(null, { status: 401 }, "{}"));
 	panel.expand("任务分配");
 	panel.button("一键测试").click();
+	await panel.approveBatch();
 	await panel.settle();
 	assert.equal(taskButton(panel, "绘图"), null);
 	assert.deepEqual(panel.calls.filter(c => ["test", "draw"].includes(c.action)).map(c => c.body.capability), [undefined, "context", "compose", "vision"]);
@@ -268,6 +272,7 @@ test("任务分配：关闭对话时绘图也提示接管已关闭，一键测�
 	}
 	assert.doesNotMatch(panel.section(card).textContent, /含实际绘图/);
 	panel.cardButton(card, "一键测试").click();
+	await panel.approveBatch();
 	await panel.settle();
 	const calls = panel.calls.filter(c => ["test", "draw"].includes(c.action));
 	assert.deepEqual(calls.map(c => c.body.capability), ["compose", "vision"]);
@@ -299,10 +304,11 @@ test("普通对话失败仍检测多轮和绘图，单独重测对话同步更�
 	const card = "任务分配";
 	panel.expand(card);
 	panel.button("一键测试").click();
+	await panel.approveBatch();
 	await panel.settle();
 	assert.deepEqual(taskResults(panel, "对话"), ["未通过"]);
 	assert.deepEqual(taskResults(panel, "绘图"), ["未通过"]);
-	assert.match(panel.row("任务分配", "对话").querySelector(".check-error").textContent, /^普通对话：.*denied$/);
+	assert.match(panel.row("任务分配", "对话").querySelector(".check-error").textContent, /^普通对话：上游返回 401：请检查账号授权或 API 密钥。$/);
 	assert.equal(calls.length, 5);
 	const before = panel.calls.length;
 	taskButton(panel, "对话").click();
@@ -320,6 +326,7 @@ test("一键测试期间修改配置会停止余下检测并丢弃旧结果", as
 	stubHttp(t, "post", (_, done) => done(null, { status: 401 }, "{}"));
 	panel.expand("任务分配");
 	panel.button("一键测试").click();
+	await panel.approveBatch();
 	panel.type(panel.input("模型供应商", "模型"), "new");
 	release();
 	await panel.settle();
@@ -337,6 +344,7 @@ test("多轮对话返回前不显示普通对话的单项结果，修改配置�
 		finish = () => done(null, { status: 200 }, '{"choices":[{"message":{"content":"7319"}}]}');
 	});
 	panel.cardButton("任务分配", "一键测试").click();
+	await panel.approveBatch();
 	await new Promise(resolve => setImmediate(resolve));
 	assert.equal(requests.length, 2);
 	assert.equal(panel.row("任务模型", "对话").querySelector(".badge").textContent, "检测中");
@@ -436,4 +444,83 @@ test("自定义余额地址和路径须成对、同源。刷新失败保留上�
 	await assert.rejects(api("save", { set: { Custom_abc_URL: "https://changed.example" } }), /相同/);
 	await assert.rejects(api("save", { remove: ["Custom_abc_BalancePath"] }), /一起/);
 	assert.deepEqual(readSettings(), set);
+});
+
+test("概览和任务分配在确认框展示相同草稿，取消时不请求模型也不实际出图", async () => {
+	const panel = await openPanel({ args });
+	panel.type(panel.input("模型供应商", "模型"), "draft-a");
+	for (const [card, button] of [["任务模型", "测试连接"], ["任务分配", "一键测试"]]) {
+		panel.cardButton(card, button).click();
+		await panel.settle();
+		const content = panel.dialog()?.textContent;
+		assert.match(content, /待保存/);
+		assert.match(content, /对话.*draft-a.*\n绘图.*img.*\n写作.*draft-a.*\n识图.*draft-a/);
+		assert.match(content, /实际图片生成/);
+		panel.answer("取消");
+		await panel.settle();
+		assert.equal(panel.dialog(), null);
+		assert.equal(panel.calls.filter(call => ["draw", "test"].includes(call.action)).length, 0);
+		assert.ok(panel.barShown());
+	}
+	assert.deepEqual(surge.calls, []);
+});
+
+test("诊断区保留真实失败和分组，询问、搜索与绘图各自统计，不显示未上报的虚构用量", async () => {
+	const panel = await openPanel({ args, seed: () => {
+		for (const baidu of [true, false]) recordRequest({ ok: true, baidu, feature: "vision", model: "eye", ms: 540, metrics: { mode: { inputTokens: 13 }, calls: 1 } });
+		recordRequest({ ok: false, feature: "chat", kind: "image", model: "draw", ms: 997, metrics: { calls: 1, imageCalls: 1, downloadCalls: 1, category: "network_timeout", stage: "download", storage: "photo" } });
+		surge.store.set("SiriLLMStorageIssue", JSON.stringify(Date.now()));
+	} });
+	const card = panel.expand("诊断");
+	assert.match(card.textContent, /上次记录失败/);
+	assert.match(card.textContent, /视觉搜索.*eye/);
+	assert.match(card.textContent, /视觉询问.*eye/);
+	assert.match(card.textContent, /生成 1 次.*下载 1 次/);
+	assert.match(card.textContent, /成功率 0%/);
+	assert.match(card.textContent, /输入 Token 13.*输出 Token 未知/);
+	assert.match(card.textContent, /下载图片.*宿主网络超时/);
+	assert.doesNotMatch(card.textContent, /undefined|NaN/);
+});
+
+test("另一个面板在确认框打开后更改任务，不能按新的型号或新密钥发起测试", async () => {
+	const panel = await openPanel({ args });
+	panel.cardButton("任务模型", "测试连接").click();
+	assert.match(panel.dialog().textContent, /绘图.*img/);
+	await api("save", { set: { RelayURL: "https://other.example/v1", RelayModel: "changed", ImageModel: "another", EnableChat: "0" } });
+	await panel.approveBatch();
+	await panel.settle();
+	assert.deepEqual(surge.calls, []);
+	assert.match(panel.toast().textContent, /配置已更改/);
+	assert.doesNotMatch(panel.hero().textContent, /测试通过|最近测试/);
+});
+
+test("批量首个请求返回前更改已保存密钥，旧回答失效并停止多轮、出图与其他测试", async t => {
+	const panel = await openPanel({ args });
+	const requests = stubHttp(t, "post", (_, done) => {
+		api("save", { set: { RelayKey: "second-account" } }).then(() =>
+			done(null, { status: 200 }, '{"choices":[{"message":{"content":"7319"}}]}'));
+	});
+	panel.button("测试连接").click();
+	await panel.approveBatch();
+	await panel.settle();
+	assert.equal(requests.length, 1);
+	assert.equal(panel.calls.filter(({ action }) => action === "test" || action === "draw").length, 1);
+	assert.match(panel.toast().textContent, /配置已更改/);
+	assert.doesNotMatch(panel.hero().textContent, /测试通过|最近测试/);
+});
+
+test("确认框用任务分配里的配置名区分同名模型，保留实际请求的型号", async () => {
+	const panel = await openPanel({ args: {
+		Provider: "custom:abc", ComposeProvider: "custom:def", VisionProvider: "custom:def", CustomIds: "abc,def",
+		Custom_abc_URL: "https://one.example/v1", Custom_abc_Model: "same", Custom_abc_Body: '{"model":"actual"}',
+		Custom_def_URL: "https://two.example/v1", Custom_def_Model: "same",
+	} });
+	const chat = panel.value("任务分配", "对话"), compose = panel.value("任务分配", "写作");
+	assert.notEqual(chat, compose);
+	panel.button("一键测试").click();
+	const lines = panel.dialog().textContent.split("\n");
+	assert.ok(lines.some(line => line.includes("对话") && line.includes(chat) && line.includes("actual")), lines);
+	assert.ok(lines.some(line => line.includes("写作") && line.includes(compose)), lines);
+	panel.answer("取消");
+	assert.deepEqual(surge.calls, []);
 });

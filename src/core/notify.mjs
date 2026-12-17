@@ -13,7 +13,7 @@ export function notify(title, subtitle, body) {
 	try {
 		if (globalThis.$notification) globalThis.$notification.post(title, subtitle, body);
 		else globalThis.$notify?.(title, subtitle, body);
-	} catch (error) {
-		log.warn(`通知没发出去：${error?.message ?? error}`);
+	} catch {
+		log.warn("通知没发出去。");
 	}
 }

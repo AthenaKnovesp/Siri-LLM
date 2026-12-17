@@ -1,7 +1,7 @@
 import { digestUtf8 } from "../security/digest.mjs";
 import { base64ToBytes, bytesToBase64 } from "../core/bytes.mjs";
+import { ISSUER } from "./shared.mjs";
 
-export const ISSUER = "https://auth.openai.com";
 const hash = text => Uint8Array.from(digestUtf8(text).match(/../g), hex => parseInt(hex, 16));
 export const hash64 = text => bytesToBase64(hash(text));
 export const challenge = verifier => hash64(verifier).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");

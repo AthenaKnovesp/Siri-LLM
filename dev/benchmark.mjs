@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fakePng } from "../test/helpers.mjs";
 import { surge } from "../test/surge-global.mjs";
 import { resolveConfig } from "../src/config/config.mjs";
 import { configId, parseResponse } from "../src/llm/index.mjs";
@@ -12,9 +13,9 @@ import { buildView } from "../src/web/web-api.mjs";
 const scope = "bench";
 const message = (role, text) => ({ role, parts: [{ type: "text", text }] });
 const turns = Array.from({ length: 24 }, (_, i) => message(i % 2 ? "assistant" : "user", "问题与回答".repeat(100)));
-const photo = [{ role: "user", parts: [{ type: "image", mime: "image/jpeg", data: "A".repeat(2_000_000) }] }];
+const photo = [{ role: "user", parts: [{ type: "image", mime: "image/png", data: Buffer.from(fakePng(256, 256, 1_500_000)).toString("base64") }] }];
 const event = "data: " + JSON.stringify({ choices: [{ delta: { content: "你好" } }] }) + "\n\n";
-const stream = event.repeat(10000) + "data: [DONE]\n\n";
+const stream = event.repeat(10000) + 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n' + "data: [DONE]\n\n";
 
 function measure(label, run, count) {
 	const samples = [];
@@ -94,7 +95,7 @@ for (const id of accounts) {
 	settings[prefix + "Key"] = "bench-" + id;
 	const config = resolveConfig({ ...settings, Provider: "custom:" + id });
 	assert.ok(config.ok);
-	recordTest({ ok: true, provider: config.provider, connectionId: configId(config, { connectionOnly: true }) });
+	recordTest({ ok: true, ms: 50, provider: config.provider, connectionId: configId(config, { connectionOnly: true }) });
 }
 saveSettings({ set: settings });
 measure("面板状态（20 份已测试的自定义配置）", () => assert.equal(buildView().testedProviders.length, 20), 5);

@@ -243,6 +243,29 @@ test("官方档位只用于完全匹配的 API 和协议，工具模式单独限
 	assert.equal(surge.calls.length, 0);
 });
 
+test("Grok 和 Gemini 官方接口使用 priority 请求 Fast，标准速度分别使用 default 和 standard", async () => {
+	surge.reset();
+	const preview = values => api("model-capabilities", { values, cacheOnly: true });
+	const grok = { Provider: "grok", GrokKey: "test-key" };
+	const gemini = { Provider: "gemini", GeminiKey: "test-key" };
+	for (const [values, key, tiers] of [[grok, "GrokSpeed", ["priority", "default"]], [gemini, "GeminiSpeed", ["priority", "standard"]]]) {
+		assert.equal(body(values).service_tier, undefined);
+		for (const [i, speed] of ["fast", "standard"].entries()) {
+			const selected = { ...values, [key]: speed };
+			const view = await preview(selected);
+			assert.equal(option(view.speed, speed), "documented");
+			assert.equal(view.preview.speed, speed);
+			assert.equal(body(selected).service_tier, tiers[i]);
+		}
+	}
+	assert.equal(option((await preview({ ...gemini, GeminiModel: "gemini-2.5-pro" })).speed, "fast"), "unsupported");
+	assert.equal(option((await preview({ ...gemini, GeminiModel: "gemini-2.5-flash-lite" })).speed, "fast"), "documented");
+	const viaRelay = { ...relay, RelayModel: "gemini-3.5-flash-lite", RelaySpeed: "fast" };
+	assert.equal(option((await preview(viaRelay)).speed, "fast"), "unknown");
+	assert.equal(body(viaRelay).service_tier, "fast");
+	assert.equal(surge.calls.length, 0);
+});
+
 test("目录按项拒绝优先于预设及父级声明，不能试发明确拒绝的 Grok 默认档", async t => {
 	surge.reset();
 	const values = { Provider: "grok", GrokKey: "test-key" };
@@ -287,4 +310,74 @@ test("额外 JSON 中的有效未知档位可保存，协议错位、类型错�
 	}
 	assert.equal(readSettings().Custom_abc_Body, raw.Custom_abc_Body);
 	assert.equal(surge.calls.length, 0);
+});
+
+test("面板切回跟随对话也要按最终连接检查资格和识图能力，直接保存保留兼容", async () => {
+	surge.reset();
+	setInput({ argument: JSON.stringify({ ...custom, VisionProvider: "openai", ComposeProvider: "openai", OpenAIKey: "test", Custom_abc_Vision: "no" }) });
+	await assert.rejects(api("save", { set: { ComposeProvider: "" }, panel: true }), /连接测试/);
+	await assert.rejects(api("save", { set: { VisionProvider: "" }, panel: true }), /不支持识图/);
+	const direct = await api("save", { set: { VisionProvider: "" } });
+	assert.equal(direct.targets.vision.issue, "当前模型不支持识图");
+	assert.ok((await api("save", { set: { Timeout: "90" }, panel: true })).ok);
+});
+
+test("自定义参数关掉工具后不能分配绘图或发起付费工具组合检测", async t => {
+	const calls = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, JSON.stringify({ choices: [{ message: { content: "pong" } }] })));
+	for (const body of [{ tools: [] }, { tool_choice: "none" }, { tool_choice: { type: "none" } }]) {
+		surge.reset();
+		setInput({ argument: JSON.stringify({ ...custom, Custom_abc_Body: JSON.stringify(body), Custom_abc_ImageModel: "gpt-image-2" }) });
+		assert.equal((await api("test", {})).ok, true);
+		const view = await api("state", {});
+		assert.deepEqual(view.testedProviders, [custom.Provider]);
+		assert.deepEqual(view.toolProviders, []);
+		assert.match(view.toolIssues[custom.Provider], /工具/);
+		await assert.rejects(api("save", { set: { ImageProvider: custom.Provider }, panel: true }), /工具/);
+		const before = calls.length;
+		const check = await api("test", { capability: "tools" });
+		assert.match(check.error, /工具/);
+		assert.equal(calls.length, before);
+	}
+});
+
+test("同一档位修改参数后试测未回报或拒绝，取消时保留已保存档位和连接资格", async t => {
+	const base = { ...custom, Custom_abc_Speed: "fast" };
+	stubHttp(t, "post", (_, done, n) => {
+		const response = n === 3 ? { error: { message: "unsupported service_tier" } } : { choices: [{ message: { content: "pong" } }], ...(n === 1 && { service_tier: "priority" }) };
+		done(null, { status: n === 3 ? 400 : 200 }, JSON.stringify(response));
+	});
+	surge.reset();
+	setInput({ argument: JSON.stringify(base) });
+	const first = await api("test", {});
+	assert.equal(first.metrics.mode.reportedSpeed, "fast");
+	for (const change of [{ Custom_abc_Body: '{"temperature":0.3}' }, { MaxTokens: "910" }]) {
+		const values = { ...base, ...change };
+		const trial = await api("test", { values });
+		assert.ok(!trial.ok || trial.pending);
+		const view = await api("state", {});
+		assert.deepEqual(view.testedProviders, [custom.Provider]);
+		assert.equal(view.modes.chat.verification.reportedSpeed, "fast");
+	}
+});
+
+test("同一配置的旧测试晚返回时不覆盖新连接和档位回执", async t => {
+	surge.reset();
+	const base = { ...relay, RelaySpeed: "fast" };
+	setInput({ argument: JSON.stringify(base) });
+	let now = Date.now();
+	t.mock.method(Date, "now", () => now);
+	const replies = [];
+	stubHttp(t, "post", (_, done) => replies.push(done));
+	const older = api("test", {});
+	now += 5;
+	const newer = api("test", {});
+	replies[1](null, { status: 200 }, JSON.stringify({ choices: [{ message: { content: "pong" } }], service_tier: "priority" }));
+	assert.ok((await newer).ok);
+	now += 20;
+	replies[0](null, { status: 400 }, JSON.stringify({ error: { message: "unsupported service_tier" } }));
+	assert.equal((await older).ok, false);
+	const view = await api("state", {});
+	assert.deepEqual(view.testedProviders, ["relay"]);
+	assert.equal(view.modes.chat.verification.reportedSpeed, "fast");
+	assert.equal(JSON.parse(surge.store.get("SiriLLM")).test.ok, true);
 });

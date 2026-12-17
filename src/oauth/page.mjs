@@ -52,8 +52,17 @@ function manager() {
 			const title = document.createElement("strong");
 			title.textContent = account.label;
 			const note = document.createElement("p");
-			note.textContent = (account.needsConsent ? "未授权使用套餐" : account.signedIn ? "已登录" : "需要重新授权") + " · 关联 " + account.count + " 个配置";
-			row.append(title, note, action("重新授权", () => login(account.id)));
+			note.textContent = (account.needsConsent ? "未授权使用套餐" : account.paused ? "套餐或应用已达使用上限，推理已暂停" : account.signedIn ? "已登录" : "需要重新授权") + " · 关联 " + account.count + " 个配置";
+			row.append(title, note);
+			if (account.paused) {
+				const usage = document.createElement("a");
+				usage.href = "https://chatgpt.com/settings/usage";
+				usage.target = "_blank";
+				usage.rel = "noopener noreferrer";
+				usage.textContent = "查看用量";
+				row.append(usage, action("恢复使用", async () => show(await api("resume", { id: account.id }))));
+			}
+			row.append(action("重新授权", () => login(account.id)));
 			for (const type of account.signedIn || account.needsConsent ? ["logout", "remove"] : ["remove"]) {
 				const label = type === "logout" ? "退出登录" : "移除账号";
 				row.append(action(label, async () => {
@@ -78,7 +87,7 @@ body{max-width:480px;margin:auto;padding:26px 18px}
 h1{font-size:24px}p{line-height:1.55;font-size:14px;color:#57575f}
 section{padding:18px;background:white;border-radius:16px;margin:12px 0;overflow-wrap:anywhere}
 section p{margin:5px 0 10px}
-button,a{color:#0061c8;font:inherit}
+button,a{color:#0061c8;font:inherit}section a{margin-right:14px}
 button{border:0;background:none;padding:10px 14px 10px 0;cursor:pointer}
 button:disabled{opacity:.5}
 .primary{width:100%;background:#111;color:white;padding:14px;border-radius:24px;margin:8px 0;font-weight:600}
@@ -99,7 +108,7 @@ export function page(message) {
 <p>登录后将使用你的 ChatGPT 套餐额度。QX 在本机 $prefs 中保存登录及续期凭据，其他脚本可能读取它们。仅在信任全部脚本时继续。</p>
 <main></main><p role="status">正在读取账号…</p>
 <p>登录完成后，请返回 Siri-LLM 设置面板选择账号和模型。</p>
-<a href="https://chatgpt.com/#settings/Usage" rel="noreferrer">查看 ChatGPT 用量</a>`;
+<a href="https://chatgpt.com/settings/usage" rel="noreferrer">查看 ChatGPT 用量</a>`;
 	return {
 		status: 200,
 		headers: {

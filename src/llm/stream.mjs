@@ -1,208 +1,231 @@
-import { UpstreamError } from "./errors.mjs";
-import { chatText, checkFinish, checkReplyError, extractReply, normalFinish, readReport, replyText, responseFinished, toolCall } from "./response.mjs";
+import { UpstreamError, replyError } from "./errors.mjs";
+import { chatFinished, chatText, checkReplyError, claudeFinished, extractReply, incompleteReason, partial, readReport, replyText, toolCall } from "./response.mjs";
 
-/**
- * 逐行处理完整的 SSE 响应，不为每一步生成中间数组。
- */
+const eventProtocol = type => type && (type.startsWith("response.") ? "responses" : /^(?:message|content_block)_/.test(type) && "claude");
+
+/** 逐行解析 SSE，常见的单行事件只解析一次。 */
 function* streamEvents(body) {
-	let pending;
-	for (let pos = 0; pos < body.length; ) {
+	let pending, event;
+	body = body.trimStart();
+	for (let pos = 0; pos < body.length;) {
 		let end = body.indexOf("\n", pos);
 		if (end === -1) end = body.length;
 		const start = pos;
 		pos = end + 1;
+		if (body.startsWith("event:", start)) {
+			event = body.slice(start + 6, end).trim();
+			continue;
+		}
 		if (!body.startsWith("data:", start)) continue;
 		const next = pos;
-		// 一般一行就是一个事件，跳过常见的空行分隔符。
 		if (body.charCodeAt(pos) === 10) pos++;
-		if (body.charCodeAt(end - 1) === 13) end--;
 		let data = body.slice(start + 5, end).trim();
 		if (!data && !pending) continue;
 		if (data === "[DONE]") {
 			if (pending) throw new UpstreamError("上游 SSE 事件不完整。");
+			if (event === "error" || event === "response.failed") throw replyError();
+			if (eventProtocol(event)) throw new UpstreamError("上游 SSE 事件格式错误。");
 			yield data;
-			return;
+			event = undefined;
+			continue;
 		}
-		// 中转可能逐行返回完整 JSON，行间没有空行。多行事件只在可能结束时重新解析。
+		// 兼容行间没有空行的中转。仅在同一事件内继续拼接不完整的 JSON。
 		if (pending) {
 			pending.push(data);
-			if (!data.endsWith("}") && body.startsWith("data:", next)) continue;
+			if (body.startsWith("data:", next)) {
+				// 事件内嵌套对象的右括号不代表结束。相邻的完整事件之间可以没有空行。
+				if (!data.endsWith("}")) continue;
+				let i = next + 5;
+				while (body[i] === " " || body[i] === "\t") i++;
+				if (body[i] !== "{" && body[i] !== "[") continue;
+			}
 			data = pending.join("\n");
-			pending = undefined;
 		}
 		let item;
 		try {
 			item = JSON.parse(data);
 		} catch {
-			// 行尾的 } 也可能只结束了嵌套对象。仅在同一事件内继续拼接。
-			if (body.startsWith("data:", next)) {
+			if (!pending && body.startsWith("data:", next)) {
 				pending = [data];
 				continue;
 			}
-			// 解析异常可能包含上游响应原文。
-			throw new UpstreamError("上游 SSE 事件不完整或不是 JSON。");
+			if (event === "error" || event === "response.failed") throw replyError();
+			yield null;
+			return;
 		}
+		pending = undefined;
 		if (!item || typeof item !== "object" || Array.isArray(item)) throw new UpstreamError("上游 SSE 事件格式错误。");
+		if (event) {
+			if (event === "error" || event === "response.failed") throw replyError(item.response?.error ?? item);
+			if (item.type && item.type !== event && event !== "message") throw new UpstreamError("上游 SSE 事件格式错误。");
+			item.type ??= event;
+			event = undefined;
+		}
 		yield item;
 	}
+	if (event === "error" || event === "response.failed") throw replyError();
 }
 
-/** 订阅接口只从最终响应取工具，分片、[DONE] 或单个工具结束事件都不能代替 response.completed。 */
-function chatgptReply(body, secrets, mode) {
-	let response;
-	let text = "";
-	for (const item of streamEvents(body)) {
-		if (item === "[DONE]") break;
-		checkReplyError(item, secrets);
-		if (item.type === "response.incomplete" || item.type === "response.cancelled") throw new UpstreamError("ChatGPT 回答未完成。");
-		if (item.type === "response.output_text.delta") text += replyText(item.delta);
-		if (item.type === "response.completed") response = item.response;
+/** 订阅接口只允许从完整最终响应中读取授权的工具。 */
+function subscription(response) {
+	const issue = incompleteReason(response);
+	if (response?.status !== "completed" || issue || !Array.isArray(response.output)) {
+		throw Object.assign(new UpstreamError("未收到完整的 ChatGPT 回答。"), { category: issue === "incomplete" ? "truncated" : "interrupted" });
 	}
-	if (response?.status !== "completed" || !Array.isArray(response.output)) throw new UpstreamError("未收到完整的 ChatGPT 回答。");
 	for (const item of response.output) {
-		if (!item || typeof item.type !== "string") throw new UpstreamError("ChatGPT 响应格式错误。");
-		if (item.type === "message") {
-			if (!responseFinished(item.status)) throw new UpstreamError("ChatGPT 回答未完成。");
-			if (!Array.isArray(item.content) || !item.content.every(part =>
-				(part?.type === "output_text" && typeof part.text === "string") ||
-				(part?.type === "refusal" && typeof part.refusal === "string")
-			)) throw new UpstreamError("ChatGPT 响应格式错误。");
-		}
-		if (item.type === "function_call" && (item.namespace !== "siri" || item.name !== "generate_image" || !responseFinished(item.status))) {
-			throw new UpstreamError("ChatGPT 工具调用无效。");
-		}
+		if (typeof item?.type !== "string" || incompleteReason(item)) throw new UpstreamError("ChatGPT 响应格式错误。");
+		if (item.type === "message" && (!Array.isArray(item.content) || !item.content.every(part =>
+			part?.type === "output_text" && typeof part.text === "string" || part?.type === "refusal" && typeof part.refusal === "string"
+		))) throw new UpstreamError("ChatGPT 响应格式错误。");
+		if (item.type === "function_call" && (item.namespace !== "siri" || item.name !== "generate_image" ||
+			typeof item.arguments !== "string")) throw new UpstreamError("ChatGPT 工具调用无效。");
 	}
-	const reply = extractReply(response, secrets);
-	for (const { arguments: args } of reply.toolCalls) {
-		if (!args.prompt?.trim() || !args.caption?.trim()) throw new UpstreamError("ChatGPT 绘图参数不完整。");
-	}
-	if (mode) readReport(mode, response);
-	return { ...reply, text: reply.text || text };
+	const reply = extractReply(response);
+	if (reply.toolCalls.some(call => !call.arguments.caption)) throw new UpstreamError("ChatGPT 绘图参数不完整。");
+	return reply;
 }
 
-/** 以工具在本次回答中的位置合并分片，只有收到结束事件、参数完整时才返回工具调用。 */
+/** 先检查整个回答的完成事件，再交出正文或工具。工具分片结束不代表整个回答完成。 */
 export function parseStream(body, secrets, mode, chatgpt = false) {
-	if (chatgpt) return chatgptReply(body, secrets, mode);
-	let text = "";
-	let refusal = "";
-	let complete = true;
-	let finish;
-	let ended = false;
-	let responsePending = false;
-	let finalReply;
-	let calls;
+	let text = "", refusal = "";
+	let protocol, finish, incomplete, finalReply, calls;
+	let ended = false, done = false;
+	let multiple = false, implicit = false, implicitTool = false;
 	const at = index => {
 		if (!Number.isSafeInteger(index) || index < 0) throw new UpstreamError("上游工具调用序号错误。");
 		calls ??= new Map();
-		if (!calls.has(index)) calls.set(index, { name: "", args: "" });
+		if (!calls.has(index)) calls.set(index, { name: "" });
 		return calls.get(index);
 	};
 	const append = (call, delta) => {
-		if (typeof delta !== "string") throw new UpstreamError("上游工具调用参数分片格式错误。");
-		call.args += delta;
+		if (call.done || typeof delta !== "string") throw new UpstreamError("上游工具调用参数分片格式错误。");
+		call.args = (call.args ?? "") + delta;
 	};
 	for (const item of streamEvents(body)) {
 		if (item === "[DONE]") {
-			ended = true;
-			break;
+			if (protocol === "chat" && finish) ended = true;
+			done = true;
+			continue;
 		}
-		checkReplyError(item, secrets);
+		if (!item) {
+			if (text && !chatgpt) return partial(text);
+			throw Object.assign(new UpstreamError("上游 SSE 事件不完整或不是 JSON。"), { category: "interrupted" });
+		}
+		const choice = checkReplyError(item);
+		const type = item.type;
+		if (done || type !== undefined && typeof type !== "string") throw new UpstreamError("上游 SSE 事件格式错误。");
+		const named = eventProtocol(type);
+		if (named && item.choices) throw new UpstreamError("上游 SSE 混用了不同的接口格式。");
+		const kind = named || item.choices && "chat";
+		if (kind) {
+			if (protocol && kind !== protocol || ended) throw new UpstreamError("上游 SSE 事件顺序错误。");
+			protocol = kind;
+		}
+		if (item.choices?.length) {
+			if (!choice || item.choices.length > 1) multiple = true;
+			else if (choice.index === undefined) implicit = true;
+			if (multiple && implicit) throw new UpstreamError("上游候选回答序号错误。");
+		}
+		if (kind === "responses") {
+			const pending = type !== "response.completed" && !type.endsWith(".done");
+			incomplete ??= incompleteReason(item, pending) ?? incompleteReason(item.response, pending) ?? incompleteReason(item.item, pending);
+		} else incomplete ??= incompleteReason(item) ?? incompleteReason(choice) ?? incompleteReason(choice?.delta ?? item.delta);
 		if (mode) {
-			if (item.type === "message_start" && item.message) readReport(mode, item.message);
-			else if ((item.type === "response.completed" || item.type === "response.incomplete") && item.response) readReport(mode, item.response);
+			if (type === "message_start" && item.message) readReport(mode, item.message);
+			else if ((type === "response.completed" || type === "response.incomplete") && item.response) readReport(mode, item.response);
 			else readReport(mode, item);
 		}
-		const choice = item.choices?.[0];
-		const reason = choice?.finish_reason ?? (item.type === "message_delta" && item.delta?.stop_reason);
-		if (reason && normalFinish(finish)) finish = reason;
-		if (choice?.delta) {
+		if (finish && (choice?.message || choice?.delta?.content || choice?.delta?.tool_calls || type?.startsWith("content_block_"))) incomplete ??= finish;
+		const reason = type === "message_delta" ? item.delta?.stop_reason : type === "message_stop" ? item.stop_reason : choice?.finish_reason;
+		if (kind === "claude" && reason === null) incomplete ??= "interrupted";
+		if (reason) {
+			if (finish && finish !== reason) incomplete ??= finish;
+			finish = reason;
+		}
+		if (type === "response.output_text.delta") text += replyText(item.delta);
+		else if (type === "response.output_text.done" && !text && item.text !== undefined) text = replyText(item.text);
+		else if (type === "response.refusal.delta") refusal += replyText(item.delta);
+		else if (type === "response.refusal.done" && !refusal) refusal = replyText(item.refusal);
+		else if (type === "response.completed") {
+			ended = true;
+			if (item.response !== undefined && (!item.response || typeof item.response !== "object" || Array.isArray(item.response))) throw new UpstreamError("上游返回的回答格式错误。");
+			if (chatgpt) finalReply = subscription(item.response);
+			else if (item.response?.output !== undefined) {
+				if (!Array.isArray(item.response.output)) throw new UpstreamError("上游返回的回答格式错误。");
+				// 最终 output 明确为空时也要清除工具，后续失败事件仍优先。
+				finalReply = extractReply(item.response);
+			}
+			if (finalReply?.text) text = finalReply.text;
+		} else if (type === "response.incomplete" || type === "response.cancelled") {
+			incomplete = type === "response.incomplete" ? item.response?.incomplete_details?.reason === "content_filter" ? "content_filter" : "incomplete" : "cancelled";
+			if (!text && Array.isArray(item.response?.output)) text = extractReply(item.response).text;
+		} else if (chatgpt) continue;
+		else if (choice?.delta) {
 			const { content, refusal: rejected, tool_calls } = choice.delta;
 			text += chatText(content);
 			if (rejected != null) refusal += replyText(rejected);
-			if (tool_calls) {
+			if (tool_calls != null) {
 				if (!Array.isArray(tool_calls)) throw new UpstreamError("上游工具调用格式错误。");
+				const seen = tool_calls.length > 1 ? new Set() : undefined;
 				for (const part of tool_calls) {
-					const call = at(part?.index ?? (tool_calls.length === 1 ? 0 : undefined));
-					const fn = part?.function;
-					if (typeof fn?.name === "string") call.name += fn.name;
+					if (!part || part.type !== undefined && part.type !== "function") throw new UpstreamError("上游工具调用格式错误。");
+					if (part.index === undefined) implicitTool = true;
+					const call = at(part.index === undefined && !seen ? 0 : part.index);
+					if (seen?.has(part.index) || implicitTool && calls.size > 1) throw new UpstreamError("上游工具调用序号错误。");
+					seen?.add(part.index);
+					const fn = part.function;
+					if (fn?.name != null) call.name += replyText(fn.name);
 					if (fn?.arguments !== undefined) append(call, fn.arguments);
 				}
 			}
-		} else if (item.type === "content_block_start" && item.content_block?.type === "tool_use") {
+		} else if (type === "content_block_start" && item.content_block?.type === "tool_use") {
 			const call = at(item.index);
 			call.name = item.content_block.name;
 			call.initial = item.content_block.input;
-		} else if (item.type === "content_block_delta") {
+		} else if (type === "content_block_delta") {
 			if (item.delta?.type === "text_delta") text += replyText(item.delta.text);
 			if (item.delta?.type === "input_json_delta") append(at(item.index), item.delta.partial_json);
-		} else if (item.type === "content_block_stop") {
+		} else if (type === "content_block_stop") {
 			if (calls?.has(item.index)) calls.get(item.index).done = true;
-		} else if (item.type === "message_stop") {
-			ended = true;
-		} else if (item.type === "response.output_text.delta") {
-			text += replyText(item.delta);
-		} else if (item.type === "response.refusal.delta") {
-			refusal += replyText(item.delta);
-			complete = false;
-		} else if (item.type === "response.output_item.done" && item.item?.type === "message") {
-			if (!responseFinished(item.item.status)) complete = false;
-		} else if ((item.type === "response.output_item.added" || item.type === "response.output_item.done") && item.item?.type === "function_call") {
+		} else if (type === "message_stop") ended = true;
+		else if (type === "response.output_item.done" && item.item?.type === "message") {
+			const reply = extractReply({ output: [item.item] });
+			if (reply.reason === "refused") refusal = reply.text;
+			else if (!text) text = reply.text;
+		} else if ((type === "response.output_item.added" || type === "response.output_item.done") && item.item?.type === "function_call") {
 			const call = at(item.output_index);
 			call.name = item.item.name;
-			call.done = item.type === "response.output_item.done";
-			if (call.done && !responseFinished(item.item.status)) complete = false;
-			// done 携带完整参数，不再拼到 delta 后面。
-			if (item.item.arguments) call.args = item.item.arguments;
-		} else if (item.type === "response.function_call_arguments.delta") {
-			append(at(item.output_index), item.delta);
-		} else if (item.type === "response.function_call_arguments.done") {
+			call.done = type === "response.output_item.done";
+			if (item.item.arguments !== undefined) call.args = item.item.arguments;
+		} else if (type === "response.function_call_arguments.delta") append(at(item.output_index), item.delta);
+		else if (type === "response.function_call_arguments.done") {
 			const call = at(item.output_index);
-			if (item.arguments) call.args = item.arguments;
-			if (item.name) call.name = item.name;
+			if (item.arguments !== undefined) call.args = item.arguments;
+			if (item.name !== undefined) call.name = item.name;
 			call.done = true;
-		} else if (item.type === "response.queued" || item.type === "response.in_progress") {
-			responsePending = true;
-		} else if (item.type === "response.completed") {
-			responsePending = false;
-			ended = true;
-			if (!responseFinished(item.response?.status)) complete = false;
-			if (item.response?.output !== undefined) {
-				if (!Array.isArray(item.response.output)) throw new UpstreamError("上游返回的回答格式错误。");
-				// 最终 output 里没有工具也要覆盖分片，但仍要检查后续事件是否报错。
-				finalReply = extractReply(item.response, secrets);
-				if (!finalReply.complete) complete = false;
-				if (finalReply.text) text = finalReply.text;
-			}
-		} else if (item.type === "response.incomplete" || item.type === "response.cancelled") {
-			complete = false;
-			if (item.type === "response.incomplete") finish = "incomplete";
-			if (!text && Array.isArray(item.response?.output)) text = extractReply(item.response, secrets).text;
 		} else if (choice?.message) {
-			const result = extractReply(item, secrets);
-			if (!result.complete) complete = false;
-			text += result.text;
-			for (const call of result.toolCalls) {
+			const reply = extractReply(item);
+			text += reply.text;
+			if (!reply.complete) incomplete = reply.reason;
+			for (const call of reply.toolCalls) {
 				calls ??= new Map();
 				calls.set(calls.size, { name: call.name, args: call.arguments, done: true });
 			}
 		}
 	}
-	// 明确未完成的响应只能保留文字，不能执行已收齐的工具。
-	if (!checkFinish(finish, text || refusal, calls?.size) || !complete || refusal || responsePending) {
-		return { text: text || refusal, toolCalls: [], complete: false };
+	if (chatgpt && (!finalReply || incomplete)) {
+		throw Object.assign(new UpstreamError("未收到完整的 ChatGPT 回答。"), { category: incomplete === "incomplete" ? "truncated" : "interrupted" });
+	}
+	if (refusal) return partial(refusal, "refusal");
+	if (incomplete || !ended || protocol === "chat" && !chatFinished(finish, calls?.size) || protocol === "claude" && !claudeFinished(finish, calls?.size)) {
+		return partial(text, incomplete || finish, calls?.size);
 	}
 	if (finalReply) return { ...finalReply, text };
-	// 没有整体结束标记时，单项 done 仍可独立结束工具分片。
-	complete = ended || Boolean(finish);
 	const toolCalls = [];
-	if (!calls) return { text, toolCalls, complete };
-	for (const index of [...calls.keys()].sort((a, b) => a - b)) {
+	if (calls) for (const index of [...calls.keys()].sort((a, b) => a - b)) {
 		const call = calls.get(index);
-		if (!call.done && !complete) {
-			if (text.trim()) return { text, toolCalls: [], complete: false };
-			throw new UpstreamError("上游工具调用中断，未收到结束标记。");
-		}
-		toolCalls.push(toolCall(call.name, call.args || call.initial));
+		if (protocol !== "chat" && !call.done) return partial(text);
+		toolCalls.push(toolCall(call.name, call.args === undefined ? call.initial : call.args));
 	}
-	return { text: text || refusal, toolCalls, complete };
+	return { text, toolCalls, complete: true, reason: finish };
 }

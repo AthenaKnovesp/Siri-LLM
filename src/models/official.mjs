@@ -1,7 +1,7 @@
 import { PROVIDERS } from "../config/providers.mjs";
 
 // 仅适用于官方 API。账号目录、中转的同名模型以及未知型号不能借用这些声明。
-// 型号与协议依据见 docs/DEVELOPMENT.md，空数组表示不提供可设置的档位。
+// 型号与协议依据见 docs/API-COMPATIBILITY.md，空数组表示不提供可设置的档位。
 const basic = ["low", "medium", "high"];
 const extended = [...basic, "xhigh"];
 const full = [...extended, "max"];
@@ -38,15 +38,15 @@ export function officialModes(cfg, model = cfg.model) {
 	}
 	if (brand === "deepseek" && /^deepseek-(?:flash|v4-(?:flash|pro))$/.test(model)) return { effort: ["none", "low", "high", "max"], speed: [] };
 	if (brand === "grok") {
-		if (model === "grok-4.3") return { effort: ["none", "low", "medium"], speed: [] };
-		if (/^grok-4\.[567]$/.test(model)) return { effort: model === "grok-4.5" ? basic : extended, speed: [] };
+		if (model === "grok-4.3") return { effort: ["none", "low", "medium"], speed: fast };
+		if (/^grok-4\.[567]$/.test(model)) return { effort: model === "grok-4.5" ? basic : extended, speed: fast };
 	}
 	if (brand === "gemini") {
-		if (/^gemini-4-(?:argon|carbon|neon|hydrogen)$/.test(model)) return { effort: /-(?:neon|hydrogen)$/.test(model) ? extended : basic, speed: [] };
-		if (/^gemini-3(?:\.[15]-flash-lite|\.6-flash|-flash-preview)$/.test(model)) return { effort: ["minimal", ...basic], speed: [] };
-		if (/^gemini-3(?:\.8-flash|\.1-pro-preview)$/.test(model)) return { effort: basic, speed: [] };
+		if (/^gemini-4-(?:argon|carbon|neon|hydrogen)$/.test(model)) return { effort: /-(?:neon|hydrogen)$/.test(model) ? extended : basic, speed: fast };
+		if (/^gemini-3(?:\.[15]-flash-lite|\.6-flash|-flash-preview)$/.test(model)) return { effort: ["minimal", ...basic], speed: fast };
+		if (/^gemini-3(?:\.8-flash|\.1-pro-preview)$/.test(model)) return { effort: basic, speed: fast };
 		if (model === "gemini-3-pro-preview") return { effort: ["low", "high"], speed: [] };
-		if (/^gemini-2\.5-(?:flash(?:-lite)?|pro)$/.test(model)) return { effort: model.endsWith("-pro") ? basic : off(basic), speed: [] };
+		if (/^gemini-2\.5-(?:flash(?:-lite)?|pro)$/.test(model)) return { effort: model.endsWith("-pro") ? basic : off(basic), speed: model.endsWith("-lite") ? fast : [] };
 	}
 	return {};
 }

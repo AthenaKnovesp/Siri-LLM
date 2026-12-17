@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { ARGUMENTS, ON_OFF } from "./arguments.mjs";
 import { BAIDU_HOST, ENTRY_PATH, IMAGE_HOST, OAUTH_HOST, PATTERNS, SIRI_HOST } from "../core/constants.mjs";
+import { validVersion } from "../oauth/shared.mjs";
 
 const NAME = "Siri 大模型";
 const AUTHOR = "baby";
@@ -22,10 +24,12 @@ const HOOKS = [
 const WHAT = "把 Siri 的通用问答和画图改成用你自己的大模型，写作工具和视觉智能也一并接管，每一项都能单独开关。";
 const MODELS = "支持 Grok / Claude / GPT / Gemini / DeepSeek 和 OpenAI 兼容中转，设置面板里还能添加自己的服务商。";
 
-/** 脚本的地址：给了前缀就是网址，没给就是文件名（和模块放在同一个目录里用） */
-const scriptUrl = scriptBase => name => {
+/** 仅 QX 官方订阅和后端片段指定版本。自托管保留原网址，本地仍用文件名。 */
+const scriptUrl = scriptBase => (name, revision) => {
 	const file = `SiriLLM.${name}.js`;
-	return scriptBase ? `${scriptBase.replace(/\/+$/, "")}/${file}` : file;
+	if (!scriptBase) return file;
+	const base = scriptBase.replace(/\/+$/, "");
+	return `${base}/${file}` + (base === DEFAULT_SCRIPT_BASE && revision ? "?v=" + revision : "");
 };
 
 /** 图标地址：脚本前缀末尾的 /dist 换成 /docs/icon.png；前缀不是这个形状（或没给）就没有图标 */
@@ -121,6 +125,13 @@ export function renderLoon({ date, scriptBase = "" }) {
 	].join("\n");
 }
 
+/** 从实际发布的四条重写规则取脚本名，逐份计算内容摘要。 */
+export function hashQuanXScripts(read) {
+	return Object.fromEntries(HOOKS.map(({ name }) => [
+		name, createHash("sha256").update(read(`SiriLLM.${name}.js`)).digest("hex").slice(0, 12),
+	]));
+}
+
 /**
  * 生成 Quantumult X 重写（.quanx.conf）的文本。没有参数、没有面板：设置都在网页设置面板里改。
  * 需要请求体的用 script-analyze-echo-response（它会等请求体），其余用 script-echo-response。
@@ -130,15 +141,18 @@ export function renderLoon({ date, scriptBase = "" }) {
 export function renderQuanX({ scriptBase = "", hashes = {} }) {
 	const at = scriptUrl(scriptBase);
 	const rules = HOOKS.map(({ name, pattern, wait }) => {
-		const version = scriptBase === DEFAULT_SCRIPT_BASE && hashes[name] ? "?v=" + hashes[name] : "";
-		return `${pattern} url ${wait ? "script-analyze-echo-response" : "script-echo-response"} ${at(name)}${version}`;
+		const hash = hashes[name];
+		if (hash !== undefined && (typeof hash !== "string" || !/^[a-f0-9]{12}$/.test(hash))) throw new Error(`QX 脚本摘要无效：${name}`);
+		return `${pattern} url ${wait ? "script-analyze-echo-response" : "script-echo-response"} ${at(name, hash)}`;
 	});
 	return ["[rewrite_local]", ...rules, "", "[mitm]", `hostname = ${HOSTS.join(", ")}`, ""].join("\n");
 }
 
 /** 此条目由用户加入 QX 主配置，远程重写不会安装本机 HTTP 服务。 */
-export function renderQuanXOAuth({ scriptBase = "" }) {
-	return `[http_backend]\n${scriptUrl(scriptBase)("oauth")}, tag=Siri-LLM OAuth, path=^/siri-llm/oauth/, enabled=true\n`;
+export function renderQuanXOAuth({ scriptBase = "", version = "" }) {
+	if (version !== "" && !validVersion(version)) throw new Error("QX 后端版本无效");
+	const tag = "Siri-LLM OAuth" + (version ? " v" + version : "");
+	return `[http_backend]\n${scriptUrl(scriptBase)("oauth", version)}, tag=${tag}, path=^/siri-llm/oauth/, enabled=true\n`;
 }
 
 /** YAML 的单引号字符串：里面的单引号写两个 */

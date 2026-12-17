@@ -106,10 +106,10 @@ test("parseModels：形状不对时给空列表而不是抛错；空 id、非文
 test("parseModels：非 2xx、不是 JSON、上游报错都变成中文说明", () => {
 	assert.throws(
 		() => parseModels(401, JSON.stringify({ error: { message: "Invalid API key" } })),
-		error => error instanceof UpstreamError && error.status === 401 && /上游返回 401：Invalid API key/.test(error.message),
+		error => error instanceof UpstreamError && error.status === 401 && /上游返回 401：密钥无效/.test(error.message),
 	);
-	assert.throws(() => parseModels(200, "<html>登录</html>"), /上游返回的不是 JSON：<html>登录<\/html>/);
-	assert.throws(() => parseModels(200, JSON.stringify({ error: { message: "quota" } })), /上游报错：quota/);
+	assert.throws(() => parseModels(200, "<html>登录</html>"), /上游返回的不是 JSON。$/);
+	assert.throws(() => parseModels(200, JSON.stringify({ error: { message: "quota" } })), /上游报错：额度不足，请检查可用额度。/);
 	assert.throws(() => parseModels(200, "", "application/octet-stream"), /上游返回 200，但内容是空的（Content-Type: application\/octet-stream）/);
 });
 
@@ -220,4 +220,36 @@ test("isChatModel：画图模型（含 Nano Banana 和 Gemini 的 -image 系列�
 		assert.equal(isChatModel(id), false, id);
 	}
 	for (const id of ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-3.1-pro", "gpt-6-luna", "gpt-6.2-sol", "grok-4.7", "claude-sonnet-5-5", "deepseek-flash", "deepseek-v4-pro"]) assert.equal(isChatModel(id), true, id);
+});
+
+test("同一模型的同页和跨页声明不会丢掉已声明的图片、工具及档位限制", async t => {
+	surge.reset();
+	const cfg = { provider: "relay", format: "openai", baseURL: "https://example.test/v1", key: "test-key" };
+	const pages = [{ data: [
+		{ id: "x", capabilities: { tools: false, effort: ["high", "low"] } },
+		{ id: "x", capabilities: { vision: false, speed: false } },
+	], has_more: true, last_id: "x" }, { data: [
+		{ id: "x", capabilities: { tools: true, speed: ["fast"], effort: ["high", "max"] } },
+		{ id: "y", capabilities: { tools: true } },
+	], has_more: false }];
+	stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify(pages.shift())));
+	const catalog = await getCatalog(cfg);
+	assert.deepEqual(catalog.ids, ["x", "y"]);
+	assert.deepEqual(catalog.capabilities.x, { vision: false, tools: false, speed: [], effort: ["high"] });
+	assert.deepEqual(catalog.capabilities.y, { tools: true });
+});
+
+test("分页标志是非法类型时保留上次完整目录和时间", async t => {
+	surge.reset();
+	const cfg = { provider: "relay", format: "openai", baseURL: "https://example.test/v1", key: "test-key" };
+	let page = { data: ["old"] };
+	stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify(page)));
+	const old = await getCatalog(cfg);
+	for (const flag of ["true", 1, null, {}, []]) {
+		page = { data: ["partial"], has_more: flag };
+		const result = await getCatalog(cfg, { force: true });
+		assert.equal(result.status, "stale");
+		assert.deepEqual(result.ids, old.ids);
+		assert.equal(result.t, old.t);
+	}
 });

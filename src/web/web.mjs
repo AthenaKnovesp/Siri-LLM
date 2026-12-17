@@ -1,7 +1,6 @@
 import { ENTRY_PATH, OAUTH_HOST, PANEL_PATH } from "../core/constants.mjs";
 import { complete, log, setLogLevel } from "../core/log.mjs";
 import { headerOf } from "../core/headers.mjs";
-import { safeError } from "../security/redact.mjs";
 import { parseSearchAnswer } from "../features/baidu.mjs";
 import { searchAnswer } from "../siri/session.mjs";
 import { loadArgs } from "../config/settings.mjs";
@@ -13,7 +12,7 @@ import { pageHeaders, renderNoticePage, renderPanelPage, renderSearchPage } from
 const TOKEN_HEADER = "x-siri-token";
 const EXPIRED = ["回到 iOS 设置，点千问的「反馈与申诉」。", "会重新打开设置面板。"];
 
-const reasonOf = error => error instanceof SyntaxError ? "数据格式有误" : safeError(error?.message ?? error);
+const ORIGIN = `https://${OAUTH_HOST}`;
 
 /**
  * 看请求落在哪个地址上。
@@ -21,6 +20,7 @@ const reasonOf = error => error instanceof SyntaxError ? "数据格式有误" : 
  * @returns {{kind:"entry"|"page"|"api"|"vision"|"missing",token?:string,action?:string}} vision 只读单张搜图卡片，与面板令牌无关。
  */
 export function route(url) {
+	if (typeof url !== "string" || !url.startsWith(ORIGIN + "/")) return { kind: "missing" };
 	const match = /^https:\/\/[^/?#]+(\/[^?#]*)(?:\?([^#]*))?/.exec(url);
 	if (!match) return { kind: "missing" };
 	const [, path, query = ""] = match;
@@ -70,8 +70,7 @@ function panel(token) {
 async function api(request, action) {
 	if (request.method !== "POST") return json(405, { ok: false, error: "只支持 POST。" });
 	// 浏览器会标明请求从哪里发起；不是面板自己发的（比如别的网页），一律拒绝
-	const site = headerOf(request.headers, "sec-fetch-site");
-	if (site && site !== "same-origin") return json(403, { ok: false, error: "不允许从别的网页调用。" });
+	if (crossSite(request)) return json(403, { ok: false, error: "不允许从别的网页调用。" });
 	if (!checkToken(headerOf(request.headers, TOKEN_HEADER))) return json(401, { ok: false, error: "链接已过期，请回到设置里重新打开。" });
 	try {
 		return json(200, await handleApi(action, request.body));
@@ -81,31 +80,42 @@ async function api(request, action) {
 	}
 }
 
-/**
- * http-request 脚本入口。在本机处理面板入口、页面、接口和搜图详情。
- * @returns {Promise<void>} `$done` 被调用后结束
- */
-export async function run() {
-	let target = { kind: "missing" };
-	try {
-		setLogLevel(loadArgs().LogLevel);
-		const request = globalThis.$request ?? {};
-		target = route(request.url ?? "");
-		log.debug(`设置面板请求：${request.method} ${target.kind}`);
-		if (target.kind === "entry") return complete(entry());
-		if (target.kind === "page") return complete(panel(target.token));
-		if (target.kind === "vision") {
-			const nonce = newNonce();
-			const answer = searchAnswer(target.token);
-			if (!answer) return complete(html(404, nonce, renderNoticePage({ heading: "识图结果已过期", lines: ["请重新打开视觉智能进行搜索。"], nonce })));
-			return complete(html(200, nonce, renderSearchPage({ nonce, ...parseSearchAnswer(answer) })));
-		}
-		if (target.kind === "api") return complete(await api(request, target.action));
-		complete(respond(404, { "Content-Type": "text/plain; charset=utf-8" }, "Not Found"));
-	} catch (error) {
-		log.error(reasonOf(error));
-		const message = `面板出错了：${reasonOf(error)}`;
-		const nonce = newNonce();
-		complete(target.kind === "api" ? json(500, { ok: false, error: message }) : html(500, nonce, renderNoticePage({ heading: "出错了", lines: [message], nonce })));
+function crossSite(request, page = false) {
+	const origin = headerOf(request.headers, "origin");
+	const site = headerOf(request.headers, "sec-fetch-site");
+	return origin && origin !== ORIGIN || site && site !== "same-origin" && !(page && site === "none");
+}
+
+async function handle(request, target) {
+	setLogLevel(loadArgs().LogLevel);
+	log.debug("设置面板请求", target.kind);
+	if (target.kind === "entry" || target.kind === "page") {
+		if (crossSite(request, true)) return respond(403, { "Cache-Control": "no-store" }, "Forbidden");
+		return target.kind === "entry" ? entry() : panel(target.token);
 	}
+	if (target.kind === "vision") {
+		const nonce = newNonce();
+		const answer = searchAnswer(target.token);
+		if (!answer) return html(404, nonce, renderNoticePage({ heading: "识图结果已过期", lines: ["请重新打开视觉智能进行搜索。"], nonce }));
+		return html(200, nonce, renderSearchPage({ nonce, ...parseSearchAnswer(answer) }));
+	}
+	if (target.kind === "api") return api(request, target.action);
+	return respond(404, { "Content-Type": "text/plain; charset=utf-8" }, "Not Found");
+}
+
+/** 宿主存储异常可能包含待写入的数据，不能原样发送到面板或日志。 */
+export async function run() {
+	const request = globalThis.$request ?? {};
+	const target = route(request.url);
+	let result;
+	try {
+		result = await handle(request, target);
+	} catch (error) {
+		const failedSave = error?.message === "设置保存失败，请检查本地存储。";
+		const message = "面板出错了：" + (failedSave ? error.message : "请检查本地存储和脚本设置。");
+		log.error(message);
+		const nonce = newNonce();
+		result = target.kind === "api" ? json(500, { ok: false, error: message }) : html(500, nonce, renderNoticePage({ heading: "出错了", lines: [message], nonce }));
+	}
+	return complete(result);
 }

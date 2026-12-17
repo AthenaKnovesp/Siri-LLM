@@ -195,3 +195,15 @@ test("cachedBalance：只读缓存、不发请求；换了密钥、不支持的�
 	assert.equal(cachedBalance({ ...deepseek(), key: "" }), undefined);
 	assert.equal(up.requests.length, 1, "后面没有再发过请求");
 });
+
+test("旧余额只展示匹配用户且符合金额格式的内容", async t => {
+	await fakeDeepSeek(t, () => ({ body: balanceBody(cny(18)) }));
+	const cfg = deepseek("123456");
+	assert.equal(await getBalance(cfg), "¥18.00");
+	const raw = JSON.parse(surge.store.get("SiriLLM"));
+	for (const text of ["Bearer hidden-value", "123456", "¥123456.00", "普通文本", "$12.00 / 任意货币"]) {
+		raw.balance.text = text;
+		surge.store.set("SiriLLM", JSON.stringify(raw));
+		assert.deepEqual(cachedBalanceInfo(cfg), { status: "empty" });
+	}
+});

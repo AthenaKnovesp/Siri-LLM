@@ -41,7 +41,7 @@ test("百炼连接测试接收 SSE，忽略推理内容，保留思考档位并�
 	const cfg = relay({ RelayURL: dashscope + "/chat/completions?channel=1", RelayModel: "qwen3.5-27b", RelayEffort: "high" });
 	const seen = stubHttp(t, "post", (_, done) => {
 		const events = [{ reasoning_content: "思考" }, { content: "po" }, { content: "ng" }].map(delta => "data: " + JSON.stringify({ choices: [{ delta }] }));
-		done(null, { status: 200, headers: { "Content-Type": "text/event-stream" } }, [...events, "data: [DONE]"].join("\n\n"));
+		done(null, { status: 200, headers: { "Content-Type": "text/event-stream" } }, [...events, 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}', "data: [DONE]"].join("\n\n"));
 	});
 	const result = await testModel(cfg);
 	assert.equal(result.reply, "pong");
@@ -76,7 +76,7 @@ test("配置和连接均使用 SHA-256 摘要，连接指纹不受提示词影�
 
 test("callModel 只返回调用方允许且实际请求中仍声明的工具", async t => {
 	const name = IMAGE_TOOL.name;
-	const response = { output: [{ type: "function_call", name, arguments: "{}" }] };
+	const response = { output: [{ type: "function_call", name, arguments: JSON.stringify({ prompt: "cat", caption: "猫" }) }] };
 	stubHttp(t, "post", (_, done) => done(null, { status: 200 }, JSON.stringify(response)));
 	for (const format of ["openai", "azure", "responses", "anthropic"]) {
 		const cfg = { ...relay({ RelayURL: "https://r.test" }), format };
@@ -196,13 +196,13 @@ test("parseResponse：Claude 只取 text block，忽略思考；tool_use 变成�
 });
 
 test("parseResponse：错误会变成可读的中文信息，并带上状态码", () => {
-	assert.throws(() => parseResponse(401, JSON.stringify({ error: { message: "Incorrect API key" } })), /上游返回 401：Incorrect API key/);
-	assert.throws(() => parseResponse(429, JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "慢一点" } })), /上游返回 429：慢一点/);
-	assert.throws(() => parseResponse(502, "<html><body>Bad  Gateway</body></html>"), /上游返回 502：<html><body>Bad Gateway<\/body><\/html>/);
-	assert.throws(() => parseResponse(500, ""), /上游返回 500：（没有内容）/);
+	assert.throws(() => parseResponse(401, JSON.stringify({ error: { message: "Incorrect API key" } })), /上游返回 401：密钥无效/);
+	assert.throws(() => parseResponse(429, JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "慢一点" } })), /上游返回 429：.*请求频率受限/);
+	assert.throws(() => parseResponse(502, "<html><body>Bad  Gateway</body></html>"), /上游返回 502：服务异常，请稍后再试。$/);
+	assert.throws(() => parseResponse(500, ""), /上游返回 500：服务异常，请稍后再试。$/);
 	assert.throws(() => parseResponse(200, JSON.stringify({ error: { message: "额度不足" } })), /上游报错：额度不足/);
 	assert.throws(() => parseResponse(200, "<html>登录</html>"), /上游返回的不是 JSON/);
-	assert.throws(() => parseResponse(200, JSON.stringify({ type: "error", error: { message: "过载" } })), /上游报错：过载/);
+	assert.throws(() => parseResponse(200, JSON.stringify({ type: "error", error: { message: "过载" } })), /上游报错：服务繁忙，请稍后再试。/);
 	try {
 		parseResponse(401, "{}");
 		assert.fail("应该抛错");
@@ -212,14 +212,14 @@ test("parseResponse：错误会变成可读的中文信息，并带上状态码"
 	}
 });
 
-test("notJsonError：有内容时给原文；内容是空的（200 / 204 / 只有空白）时说明状态码，有 Content-Type 就带上", () => {
-	assert.equal(notJsonError(200, "<html>登录</html>", "text/html").message, "上游返回的不是 JSON：<html>登录</html>");
+test("notJsonError：不展示原文，内容为空时说明状态码和已知 Content-Type", () => {
+	assert.equal(notJsonError(200, "<html>登录</html>", "text/html").message, "上游返回的不是 JSON。");
 	assert.equal(notJsonError(200, "", "application/octet-stream").message, "上游返回 200，但内容是空的（Content-Type: application/octet-stream）。可能是这个入口没开放这个接口，或被它前面的防护拦了。");
 	assert.equal(notJsonError(204, " \n ").message, "上游返回 204，但内容是空的。可能是这个入口没开放这个接口，或被它前面的防护拦了。");
 	assert.ok(notJsonError(200, "") instanceof UpstreamError);
 	assert.throws(() => parseResponse(200, "", "text/plain"), /上游返回 200，但内容是空的（Content-Type: text\/plain）/);
 	assert.throws(() => parseResponse(204, ""), /上游返回 204，但内容是空的。/);
-	assert.throws(() => parseResponse(500, "", "text/plain"), /上游返回 500：（没有内容）/, "非 2xx 的空内容还是老说法");
+	assert.throws(() => parseResponse(500, "", "text/plain"), /上游返回 500：服务异常，请稍后再试。$/, "非 2xx 空内容按状态码分类");
 });
 
 test("toolsRejected：仅当 400/404/422 明确拒绝工具能力时去掉工具", () => {
@@ -246,7 +246,7 @@ test("parseResponse：个别中转无视 stream:false 仍返回 SSE，也能拼�
 		"",
 	].join("\r\n\r\n");
 	assert.equal(parseResponse(200, claude).text, "你好");
-	assert.throws(() => parseResponse(200, 'data: {"error":{"message":"中途出错"}}\n\n'), /上游报错：中途出错/);
+	assert.throws(() => parseResponse(200, 'data: {"error":{"message":"中途出错"}}\n\n'), /上游报错：服务异常，请稍后再试。/);
 });
 
 test("parseResponse：并发受限、额度不足和普通限流的提示不同", () => {
@@ -396,7 +396,7 @@ test("fetchWithRetry：连接被对方断开（各种说法）就重发一次，
 test("fetchWithRetry：超时、域名解析、证书这类别的错误不重发", async t => {
 	let failure = "";
 	const seen = stubHttp(t, "post", (_, callback) => callback(failure));
-	for (const text of ["HTTP request timeout", "The request timed out.", "DNS lookup failed", "SSL handshake failed", "context deadline exceeded"]) {
+	for (const text of ["HTTP request timeout", "The request timed out.", "Read stream EOF: request timed out", "connection reset: deadline exceeded", { kind: "network_timeout", message: "socket hang up" }, "DNS lookup failed", "SSL handshake failed", "context deadline exceeded"]) {
 		failure = text;
 		seen.length = 0;
 		await assert.rejects(fetchWithRetry(POST), error => error === text, text);
@@ -432,7 +432,7 @@ test("callModel：连接被断开会自动重发一次；剩下的时间不够�
 	assert.equal(seen.length, 2);
 
 	seen.length = 0;
-	await assert.rejects(callModel(cfg, [text("ping")], { timeout: 5 }), /连不上模型服务：Read stream EOF/);
+	await assert.rejects(callModel(cfg, [text("ping")], { timeout: 5 }), /连不上模型服务：网络连接中断/);
 	assert.equal(seen.length, 1);
 });
 
@@ -480,12 +480,19 @@ test("fetchWithRetry：503 时剩下的时间不少于 10 秒才重发，重发�
 	const seen = stubHttp(t, "post", (_, callback, count) => (count === 1 ? callback(null, BUSY, BUSY_BODY) : callback(null, GOOD, "{}")));
 	const { waited, pause } = pauses();
 	const clock = (...times) => () => times.shift();
-	await fetchWithRetry(POST, clock(0, 20_000), pause);
+	await fetchWithRetry(POST, clock(0, 20_000, 21_000), pause);
 	assert.deepEqual(
 		seen.map(options => options.timeout),
 		[30, 9],
 		"刚好剩 10 秒：重发",
 	);
+
+	seen.length = 0;
+	waited.length = 0;
+	const late = await fetchWithRetry(POST, clock(0, 20_000, 30_000), pause);
+	assert.equal(late.status, 503);
+	assert.equal(seen.length, 1, "503 等待后超出预算，不再重发");
+	assert.deepEqual(waited, [1000]);
 
 	seen.length = 0;
 	waited.length = 0;

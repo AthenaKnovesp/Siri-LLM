@@ -53,7 +53,7 @@ export function persistSettings({ saved, credentials, args }) {
 		else record[name] = value;
 	}
 	try {
-		const written = Object.keys(record).length ? Storage.setItem(KEY, record) : Storage.getItem(KEY) == null || Storage.removeItem(KEY);
+		const written = Object.keys(record).length ? Storage.setItem(KEY, record) : Storage.clearItem(KEY);
 		if (written !== false) return saved;
 	} catch {}
 	throw new Error("设置保存失败，请检查本地存储。");

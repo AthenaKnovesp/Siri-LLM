@@ -1,0 +1,102 @@
+const SEP = " · ";
+export const modeLabel = value => value === "xhigh" ? "XHigh" : value ? value[0].toUpperCase() + value.slice(1) : "默认";
+const apiLabel = format => ({ openai: "Chat Completions", responses: "Responses", anthropic: "Claude Messages", azure: "Azure OpenAI" })[format];
+const auth = { chatgpt: "ChatGPT 账号", apikey: "API Key", custom: "自定义认证或无密钥" };
+const stages = { input: "请求解析", config: "检查配置", auth: "账号授权", network: "模型网络请求", response: "回答解析", image: "生成图片", download: "下载图片", delivery: "本机交付" };
+const storage = { photo: "照片", session: "会话", verification: "档位验证", test: "测试资格", image: "旧图片清理", cache: "模型缓存" };
+const context = { identity: "身份或接口已变更", expired: "会话已过期", missing: "未找到本机会话", invalid: "会话损坏", photo: "原照片不可用", storage: "会话读取失败" };
+const reasons = {
+	network_timeout: "宿主网络超时，请检查线路并对照再次执行的耗时。",
+	script_timeout: "脚本等待超时，请检查等待上限和各阶段耗时。",
+	auth_timeout: "授权超时，请检查网络及账号状态。", auth: "请核对账号和授权范围。",
+	usage: "用量已达上限，请在管理账号中查看用量并手动恢复。",
+	http: "服务端拒绝或异常，请按状态码和错误提示处理。",
+	interrupted: "响应中断，请检查网络或服务端流式输出。",
+	truncated: "回答被截断，请检查回答长度上限。", refused: "模型拒绝回答，请调整问题。",
+	network: "连接失败，请核对服务地址和代理策略。", storage: "请检查本机存储空间。",
+	config: "请在模型页检查配置及任务分配。", format: "请求格式异常，已在本机停止。",
+	tools: "工具调用不符合当前任务。", empty: "没有有效正文，请检查模型输出。",
+};
+
+const tokens = data => ["输入", "输出", "思考", "缓存命中"].map((title, i) =>
+	title + " Token " + (data?.[["inputTokens", "outputTokens", "reasoningTokens", "cachedTokens"][i]] ?? "未知")).join(SEP);
+
+function compare(label, sent, actual) {
+	const request = label + "：发送 " + (sent ? modeLabel(sent) : "未指定");
+	if (sent === actual) return request;
+	const parts = [request, "实际 " + (actual ? modeLabel(actual) : "未确认")];
+	if (sent && actual) {
+		const tiers = ["standard", "fast", "ultrafast"];
+		parts.push(label === "速度" && tiers.indexOf(actual) < tiers.indexOf(sent) ? "上游降档" : "档位不一致");
+	}
+	return parts.join(SEP);
+}
+
+/** 分项耗时属于总耗时的一部分。缺失的用量不折算为零。 */
+export function modeDiagnostics(m, image = false) {
+	if (!m) return "";
+	const lines = [];
+	const elapsed = [m.calls == null ? "调用次数未知" : m.calls ? "调用 " + m.calls + " 次" : m.imageCalls ? "" : "未发送模型请求"];
+	for (const [key, title] of [["modelMs", "模型"], ["imageMs", "绘图"], ["downloadMs", "下载"], ["localMs", "本地"]]) {
+		if (Number.isFinite(m[key])) elapsed.push(title + " " + m[key] + " ms");
+	}
+	lines.push(elapsed.filter(Boolean).join(SEP));
+	if (m.imageCalls || m.downloadCalls) lines.push("生成 " + (m.imageCalls ?? 0) + " 次" + SEP + "下载 " + (m.downloadCalls ?? 0) + " 次");
+	const base = [m.followUp === true ? "追问" : m.followUp === false ? "首问" : "", auth[m.authType],
+		m.refreshed === true ? "已续期" : m.refreshed === false ? "未续期" : "",
+		m.timeout && "上限 " + m.timeout + " 秒", m.policy === true ? "指定策略" : m.policy === false ? "默认策略" : ""];
+	lines.push(base.filter(Boolean).join(SEP));
+	const times = { inputMs: "请求解析", configMs: "配置", authMs: "授权", networkMs: "网络", parseMs: "回答解析", deliveryMs: "交付" };
+	lines.push(Object.entries(times).filter(([key]) => Number.isFinite(m[key])).map(([key, name]) => name + " " + m[key] + " ms").join(SEP));
+	if (m.stage) lines.push(["失败阶段 " + stages[m.stage], m.status && "HTTP " + m.status, reasons[m.category] || stages[m.category]].filter(Boolean).join(SEP));
+	if (m.context) lines.push("前文缺失" + SEP + context[m.context]);
+	if (m.storage) lines.push("本地存储异常" + SEP + storage[m.storage]);
+	if (m.imageCalls) lines.push("绘图用量" + SEP + tokens(m.imageUsage));
+	const mode = m.mode;
+	if (mode && m.calls) {
+		lines.push([image && "绘图前的对话模型", m.chatModel, apiLabel(mode.format),
+			mode.tools && "已声明工具", mode.accepted === true ? "请求已接受" : mode.accepted === false ? "参数被拒绝" : "", tokens(mode)].filter(Boolean).join(SEP));
+		lines.push(compare("思考", mode.effort, mode.reportedEffort), compare("速度", mode.speed, mode.reportedSpeed));
+	}
+	return lines.filter(Boolean).join("\n");
+}
+
+export function diagnosticRows(view, backend) {
+	const { diagnostics: info, status, accounts, history, version } = view;
+	const rows = [["面板版本", (version || "开发版") + SEP + info.platform]];
+	const showVersion = (name, value) => rows.push([name, !value ? "暂无记录" : value + (version && version !== value ? "，版本不一致，请更新" : "")]);
+	showVersion("请求脚本", info.requestVersion);
+	showVersion("账号脚本", info.accountVersion);
+	if (accounts) {
+		const labels = accounts.map(a => a.label + SEP + (a.paused ? "用量暂停" : a.active ? "已授权" : "需重新授权"));
+		rows.push(["ChatGPT", labels.length ? labels.join("\n") : "未登录"]);
+		if (backend?.ready) showVersion("OAuth 已就绪", backend.version);
+		else rows.push(["OAuth 后端", backend ? "未就绪，请检查主配置" : "点刷新诊断检查"]);
+	}
+	const last = status.lastAccount;
+	rows.push(["账号名预览", status.accountName], ["上次账号响应", last ? last.name + SEP + last.when : "暂无记录"]);
+	const timeout = history.find(item => item.metrics?.category?.endsWith("_timeout"));
+	const m = timeout?.metrics;
+	rows.push(["最近超时", m ? [timeout.when, timeout.model, stages[m.stage], timeout.seconds, reasons[m.category]].filter(Boolean).join(SEP) : "近期无记录"]);
+	for (const [task, title] of Object.entries({ chat: "对话", compose: "写作", vision: "识图" })) {
+		const cache = view.modes[task]?.cache;
+		rows.push([title + "目录", cache?.t ? cache.count + " 个" + SEP + new Date(cache.t).toLocaleString() : "未缓存"]);
+	}
+	const issues = [info.accountReadFailed && "账号读取失败", info.stateFailed && "统计读取失败", info.cacheFailed && "模型缓存读写失败", info.storageIssue && "上次记录失败 " + new Date(info.storageIssue).toLocaleString()];
+	const saved = history.find(item => item.metrics?.storage);
+	if (saved) issues.push(storage[saved.metrics.storage] + SEP + saved.when);
+	rows.push(["本地存储", issues.filter(Boolean).join("\n") || "未记录异常"]);
+	return rows;
+}
+
+/** 只汇总可核实的字段。没有上报 Token 时不推断用量。 */
+export function groupSummary(group) {
+	const task = { chat: "对话", compose: "写作", vision: "视觉询问", search: "视觉搜索", image: "绘图" };
+	const heading = [task[group.feature], group.label, group.model, ...[group.effort, group.speed].filter(Boolean).map(modeLabel)];
+	const summary = [group.total + " 次", "成功率 " + group.rate + "%", group.samples && "成功中位耗时 " + group.medianMs + " ms"];
+	if (group.counted) summary.push("模型调用 " + group.calls + " 次");
+	if (group.total > group.counted) summary.push("部分旧记录缺少调用次数");
+	if (group.imageCalls) summary.push("生成 " + group.imageCalls + " 次", "下载 " + group.downloadCalls + " 次");
+	const errors = Object.entries(group.failures).map(([key, count]) => (reasons[key] || stages[key] || "原因未知") + " " + count + " 次");
+	return [heading.filter(Boolean).join(SEP), summary.filter(Boolean).join(SEP), "已上报用量" + SEP + tokens(group.usage), ...errors].join("\n");
+}

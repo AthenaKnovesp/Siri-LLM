@@ -3,10 +3,11 @@ import { test } from "node:test";
 import { setInput, surge } from "./surge-global.mjs";
 import { SIRI_HOST } from "../src/core/constants.mjs";
 import { run } from "../src/siri/main.mjs";
-import { argString, parseFrames, siriBody, stubHttp } from "./helpers.mjs";
+import { fakeJpeg, argString, parseFrames, siriBody, stubHttp } from "./helpers.mjs";
 
 const relay = { Provider: "relay", RelayURL: "https://a.example/v1", RelayModel: "m1", RelayKey: "fake-key" };
-const image = { type: "image_url", image_url: { url: "data:image/jpeg;base64,QUJDRA==" } };
+const jpegData = Buffer.from(fakeJpeg(64, 48)).toString("base64");
+const image = { type: "image_url", image_url: { url: "data:image/jpeg;base64," + jpegData } };
 const ask = async (args, content, id) => {
 	setInput({
 		argument: argString({ ...args, LogLevel: "OFF" }),
@@ -30,7 +31,7 @@ test("真实请求路径：换服务商、地址或密钥后同一会话只发�
 		const messages = JSON.parse(calls[1].body).messages.slice(1);
 		const prior = change.RelayModel ? [{ role: "user", content: [image, { type: "text", text: "旧问题" }] }, { role: "assistant", content: "旧回答" }] : [];
 		assert.deepEqual(messages, [...prior, { role: "user", content: "新问题" }]);
-		if (!change.RelayModel) assert.doesNotMatch(surge.store.get("SiriLLMPhotos"), /QUJDRA==/);
+		if (!change.RelayModel) assert.ok(!surge.store.get("SiriLLMPhotos").includes(jpegData));
 		assert.deepEqual(surge.blocked, []);
 	}
 });

@@ -5,7 +5,7 @@ import { isEnabled } from "../features/features.mjs";
 import { readState } from "../core/state.mjs";
 import { checkModes, modeContext } from "../models/mode-view.mjs";
 import { TASKS } from "../models/modes.mjs";
-import { PROVIDERS, resolveProviderName } from "../config/providers.mjs";
+import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../config/providers.mjs";
 import { persistSettings, settingsSnapshot } from "../config/settings.mjs";
 import { BLOCKED, ORIGIN_ERROR } from "../security/credentials.mjs";
 import { isSettingName, normalizeValues, validateBalanceSettings } from "../config/settings-rules.mjs";
@@ -70,7 +70,7 @@ function validateModes(args, previous, changed, cache) {
 		const cfg = providerConfig(args, id, cache);
 		if (!cfg.ok) throw new ApiError(cfg.error, 400, id);
 	}
-	if (draw && (changed.has("ImageProvider") || edited.has(draw)) && providerConfig(args, draw, cache).imageOnly === "provider" && !connectionStatus(args, readState(), cache).testedProviders.includes(draw)) {
+	if (draw && (changed.has("ImageProvider") || edited.has(draw)) && providerConfig(args, draw, cache).imageOnly === "provider" && !connectionStatus(args, cache.state ??= readState(), cache).testedProviders.includes(draw)) {
 		throw new ApiError("请先在该配置中通过绘图测试。", 400, draw, "image");
 	}
 	const active = new Set();
@@ -99,13 +99,40 @@ function validateModes(args, previous, changed, cache) {
 	}
 }
 
+function removedProvider(previous, args, key) {
+	const provider = resolveProviderName(previous[key]);
+	const id = parseProviderId(provider);
+	if (id) return parseIds(previous.CustomIds).includes(id) && !parseIds(args.CustomIds).includes(id);
+	const prefix = PROVIDERS[provider]?.arg;
+	if (!prefix) return false;
+	const configured = values => ["Key", "URL", "Name", "Effort", "Speed"].some(field => values[prefix + field]) ||
+		values[prefix + "AuthType"] === "chatgpt" || values[prefix + "Model"] && values[prefix + "Model"] !== PROVIDERS[provider].model;
+	return configured(previous) && !configured(args);
+}
+
+// 面板新分配的目标必须与最终配置的测试指纹匹配。旧绑定及直接保存接口继续沿用原契约。
+function validateAssignments(view, args, previous) {
+	const emptyDefault = !view.config.ok && (args.Provider || DEFAULT_PROVIDER) === DEFAULT_PROVIDER && !args[PROVIDERS[DEFAULT_PROVIDER].arg + "Key"];
+	for (const [task, key] of Object.entries({ chat: "Provider", compose: "ComposeProvider", vision: "VisionProvider", draw: "ImageProvider" })) {
+		if (args[key] === previous[key] || task === "draw" && !args[key]) continue;
+		// 删除当前配置可能使对话和跟随项一起回到未配置状态。这时没有新连接可供测试。
+		if (emptyDefault && (task === "chat" || !args[key]) && removedProvider(previous, args, key)) continue;
+		const target = view.targets[task];
+		const id = target?.provider ?? resolveProviderName(args[key]);
+		const rejected = !view.testedProviders.includes(id);
+		const issue = target?.issue || (rejected ? "请先用当前配置通过连接测试。" : "");
+		if (issue) throw new ApiError(issue, 400, id, task === "draw" ? "image" : task);
+	}
+}
+
 /**
  * 保存设置。
  * @param {{set?:Record<string,string>,remove?:string[]}} body set 是改过的项；remove 是要删掉的项（删掉后这一项重新用模块参数）
  * @returns {object} 保存后的面板信息
  * @throws {ApiError} 有不合规矩的值时（一项都不保存）
  */
-export function save({ set = {}, remove = [] }) {
+export function save({ set = {}, remove = [], panel = false }) {
+	if (typeof panel !== "boolean") throw new ApiError("面板保存参数无效。");
 	const { values, errors } = normalizeValues(set);
 	if (errors.length > 0) throw new ApiError(errors.map(item => item.error).join("\n"));
 	if (!Array.isArray(remove) || remove.some(name => typeof name !== "string" || !isSettingName(name))) throw new ApiError("要恢复的设置项不对。");
@@ -116,6 +143,8 @@ export function save({ set = {}, remove = [] }) {
 	if (issue) throw new ApiError(issue);
 	const cache = {};
 	validateModes(args, previous, new Set([...Object.keys(values), ...remove]), cache);
+	const view = buildView(snapshot, cache);
+	if (panel) validateAssignments(view, args, previous);
 	persistSettings(snapshot);
-	return buildView(snapshot, cache);
+	return view;
 }

@@ -202,10 +202,9 @@ test("账号续期耗时计入请求预算，使用轮换后的短期令牌", as
 	const clock = Date.now();
 	const now = t.mock.method(Date, "now", () => clock);
 	const fetch = t.mock.method($task, "fetch", async request => {
-		if (request.url.endsWith("/refresh")) {
+		if (request.url.endsWith("/token")) {
 			now.mock.mockImplementation(() => clock + 3000);
-			save({ accessToken: "next.access.token" });
-			return ok('{"ok":true}');
+			return ok(JSON.stringify({ access_token: "next.access.token", refresh_token: "next.refresh.token", token_type: "Bearer", expires_in: 3600 }));
 		}
 		return ok(answer("续期成功"));
 	});

@@ -1,8 +1,7 @@
-import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { build } from "esbuild";
 import { bundleOptions } from "./bundle-options.mjs";
-import { DEFAULT_SCRIPT_BASE, renderLoon, renderModule, renderQuanX, renderQuanXOAuth, renderStash } from "./src/build/module.mjs";
+import { DEFAULT_SCRIPT_BASE, hashQuanXScripts, renderLoon, renderModule, renderQuanX, renderQuanXOAuth, renderStash } from "./src/build/module.mjs";
 
 /**
  * 构建：把入口打成各个代理工具都能直接加载的单文件脚本（dist/），
@@ -16,10 +15,7 @@ const scriptBase = process.env.SCRIPT_BASE ?? DEFAULT_SCRIPT_BASE;
 
 mkdirSync("dist", { recursive: true });
 await build({ ...bundleOptions, logLevel: "info" });
-// 搜图卡片由请求、图片和网页脚本共同提供，订阅更新时各自刷新有变化的脚本。
-const hashes = Object.fromEntries(["request", "image", "web"].map(name => [
-	name, createHash("sha256").update(readFileSync(`dist/SiriLLM.${name}.js`)).digest("hex").slice(0, 12),
-]));
+const hashes = hashQuanXScripts(file => readFileSync(`dist/${file}`));
 
 const pad = n => String(n).padStart(2, "0");
 const now = new Date();

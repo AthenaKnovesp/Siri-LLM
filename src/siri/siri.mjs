@@ -1,4 +1,4 @@
-import { randomHex } from "../core/bytes.mjs";
+import { randomHex, validPhoto } from "../core/bytes.mjs";
 
 /**
  * Siri（千问协议）的请求解析与响应事件生成。格式依据 2026-11-05 的真实抓包样本（对话、看图、画图）。
@@ -26,10 +26,10 @@ export const IMAGE_GONE = "[图片：之前发送过一张图片，现在没有�
  * @param {object} body 请求体 JSON
  * @returns {{mode:"chat"|"compose",contentKey:string}} mode 是请求种类；contentKey 是返回的 JSON 里放正文的键
  */
-export function detectRequest(body) {
+export function detectRequest(body, userAgent) {
 	const key = body?.response_format?.json_schema?.content_property;
 	const group = String(body?.configuration?.response_configuration_group_id ?? "");
-	const compose = /^compose/i.test(group) || (typeof key === "string" && key !== "" && key !== "content");
+	const compose = /^WritingTools\b/i.test(userAgent?.trim()) || /^compose/i.test(group) || (typeof key === "string" && key !== "" && key !== "content");
 	return { mode: compose ? "compose" : "chat", contentKey: typeof key === "string" && key ? key : compose ? "body" : "content" };
 }
 
@@ -40,12 +40,15 @@ export function detectRequest(body) {
  * @param {string} text 之前的回答
  * @returns {string} 正文；不是我们返回过的 JSON 时原样返回
  */
-function unwrapReply(text) {
+function unwrapReply(text, key) {
 	if (!text.trimStart().startsWith("{")) return text;
 	try {
 		const json = JSON.parse(text);
-		const ours = typeof json?.body === "string" ? Array.isArray(json.refinements) : typeof json?.content === "string" && (Array.isArray(json.suggestions) || typeof json.summary === "string");
-		return ours ? (json.body ?? json.content) : text;
+		if (Array.isArray(json?.refinements)) {
+			if (typeof json[key] === "string") return json[key];
+			if (typeof json.body === "string") return json.body;
+		}
+		return typeof json?.content === "string" && (Array.isArray(json.suggestions) || typeof json.summary === "string") ? json.content : text;
 	} catch {
 		return text;
 	}
@@ -60,7 +63,7 @@ const NAMES = ["通义千问", "千问", "Qwen"].join("|");
 const WAKE = new RegExp(`^\\s*(?:${["嘿", "hey", "hi"].join("|")})\\s*siri[,，、\\s]*`, "i");
 /** 「帮我问千问」「让千问」「请千问」「用千问」：[帮我] + 动词 + 千问，后面可以跟「一下」「吧」和标点 */
 const ROUTE_VERB = new RegExp(
-	`^(?:${["帮我", "帮忙", "麻烦", "请", "替我", "给我", "你"].join("|")})?(?:去|来)?(?:${["问问", "问一下", "问下", "问", "请教", "询问", "告诉", "让", "叫", "请", "用", "找", "跟", "对"].join("|")})\\s*(?:${NAMES})(?:大模型)?(?:一下|下|吧|呀|啊)?[,，、:：\\s]*(?:帮我|给我|替我|来|去)?\\s*`,
+	`^(?:${["帮我", "帮忙", "麻烦", "请", "替我", "给我", "你"].join("|")})?(?:去|来)?(?:${["问问", "问一下", "问下", "问", "请教", "询问", "告诉", "让", "叫", "请", "用", "找", "跟", "对"].join("|")})\\s*(?:${NAMES})(?:大模型)?(?:一下|(?:下|吧|呀|啊)(?=[,，、:：\\s]))?[,，、:：\\s]*(?:帮我|给我|替我)?\\s*`,
 	"i",
 );
 /** 「千问，……」「千问帮我……」：把千问当称呼放在开头 */
@@ -84,8 +87,8 @@ export function cleanSpeech(text) {
  * @returns {{type:"image",mime:string,data:string}|null} 不是 base64 data URL 时返回 null
  */
 function parseDataUrl(url) {
-	const match = /^data:([^;,]+);base64,([\s\S]*)$/.exec(url);
-	return match ? { type: "image", mime: match[1], data: match[2] } : null;
+	const match = /^data:(image\/(?:png|jpeg|webp));base64,([\s\S]+)$/.exec(url);
+	return match && validPhoto(match[1], match[2]) ? { type: "image", mime: match[1], data: match[2] } : null;
 }
 
 /**
@@ -98,19 +101,29 @@ function parseDataUrl(url) {
 export function parseSiriRequest(body, { clean = true } = {}) {
 	const messages = [];
 	for (const item of Array.isArray(body?.input) ? body.input : []) {
-		if (item?.type !== "message" || !item.message) continue;
+		if (item?.type !== "message") continue;
+		if (!item.message) return [];
 		const { role, content } = item.message;
+		if (role !== "user" && role !== "assistant") return [];
 		const parts = [];
-		for (const part of typeof content === "string" ? [{ text: content }] : Array.isArray(content) ? content : []) {
+		if (typeof content !== "string" && !Array.isArray(content)) return [];
+		for (const part of typeof content === "string" ? [{ text: content }] : content) {
 			if (part?.type === "image_url") {
 				const image = typeof part.image_url?.url === "string" ? parseDataUrl(part.image_url.url) : null;
-				if (image) parts.push(image);
-			} else if (typeof part?.text === "string" && part.text.trim()) {
-				const value = role === "assistant" ? unwrapReply(part.text) : clean ? cleanSpeech(part.text) : part.text;
+				if (!image) return [];
+				parts.push(image);
+			} else {
+				if (part?.type !== undefined && part.type !== "text" || typeof part?.text !== "string") return [];
+				if (!part.text.trim()) continue;
+				const value = role === "assistant" ? unwrapReply(part.text, body.response_format?.json_schema?.content_property ?? "content") : part.text;
 				if (value.trim()) parts.push({ type: "text", text: value });
 			}
 		}
-		if (parts.length) messages.push({ role: role === "assistant" ? "assistant" : "user", parts });
+		if (parts.length) messages.push({ role, parts });
+	}
+	if (clean) {
+		const first = messages.findLast(message => message.role === "user")?.parts.find(part => part.type === "text");
+		if (first) first.text = cleanSpeech(first.text);
 	}
 	return messages;
 }
@@ -135,16 +148,14 @@ export function sessionIdOf(url) {
 }
 
 /**
- * 取最后一条用户消息里的第一行文字，去掉「嘿 Siri」和「问千问」这类唤起说法。
+ * 取最后一条用户消息里的第一行文字。唤起说法只在解析时清理一次。
  * @param {{role:string,parts:object[]}[]} messages 内部消息
  * @returns {string} 用户说的话；没有时为空字符串
  */
 export function userText(messages) {
 	const last = messages.findLast(m => m.role === "user");
 	const spoken = last?.parts.find(p => p.type === "text" && !p.text.startsWith("[图片："))?.text ?? "";
-	return (spoken && cleanSpeech(spoken))
-		.split("\n")[0]
-		.trim();
+	return spoken.split("\n", 1)[0].trim();
 }
 
 /**

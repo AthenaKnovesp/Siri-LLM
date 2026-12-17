@@ -4,8 +4,8 @@ author: 'baby'
 homepage: 'https://github.com/AthenaKnovesp/Siri-LLM'
 icon: 'https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/docs/icon.png'
 category: 'AI'
-date: '2026-12-16'
-version: '1.6.2'
+date: '2026-12-17'
+version: '2.0.0'
 arguments-version: 1
 arguments:
   Provider:

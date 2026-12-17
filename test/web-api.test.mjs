@@ -514,10 +514,10 @@ test("test：上游报错、无结束标记或回答截断时撤销当前连接�
 	const cfg = resolveConfig(loadArgs());
 	for (const [invalid, expected] of [
 		[partial, /没有返回完整回答/],
-		[partial + 'data: {"error":{"code":429,"message":"限流"},"choices":[{"delta":{},"finish_reason":"error"}]}\n\ndata: [DONE]\n\n', /上游报错：限流/],
+		[partial + 'data: {"error":{"code":429,"message":"限流"},"choices":[{"delta":{},"finish_reason":"error"}]}\n\ndata: [DONE]\n\n', /上游报错：请求频率受限/],
 		['{"choices":[{"message":{"content":"半句"},"finish_reason":"length"}]}', /没有返回完整回答/],
 	]) {
-		body = partial + 'data: {"reasoning_effort":"low","choices":[{"delta":{"content":"ng"},"finish_reason":"stop"}]}\n\n';
+		body = partial + 'data: {"reasoning_effort":"low","choices":[{"delta":{"content":"ng"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
 		assert.equal((await api("test")).ok, true);
 		assert.deepEqual(buildView().testedProviders, ["relay"]);
 		const checks = readVerifications(cfg);
@@ -910,7 +910,7 @@ test("draw：图片太大、格式认不出、上游报错、没选绘图服务�
 
 	const broken = await startFakeProvider({ image: () => ({ status: 500, body: { error: { message: "画图服务挂了" } } }) });
 	t.after(() => broken.close());
-	assert.match((await api("draw", { values: imageDraft(broken) })).error, /上游返回 500：画图服务挂了/);
+	assert.match((await api("draw", { values: imageDraft(broken) })).error, /上游返回 500：服务异常，请稍后再试。$/);
 
 	assert.deepEqual(await api("draw", {}), { ok: false, error: "还没有选绘图的服务商。" });
 	assert.deepEqual(await api("draw", { values: { ImageProvider: "grok" } }), { ok: false, error: "Grok 的密钥没填，画图要用它。" });
@@ -952,7 +952,7 @@ test("balance：默认使用缓存，手动刷新忽略缓存并给出新的账�
 test("reset 清掉面板里保存的全部设置，改回用模块参数；clear-stats 只清统计，不动设置", async () => {
 	fresh({ Provider: "grok", GrokKey: "xai-abcdefghijkl" });
 	await api("save", { set: { Provider: "claude", ClaudeKey: "sk-ant-abcdefghijk" } });
-	surge.store.set("SiriLLM", JSON.stringify({ ok: 2, fail: 1, last: { ok: true, kind: "text", t: 1, ms: 1, chars: 1 }, balance: { id: "x", text: "¥1.00", t: 1 }, images: ["a"] }));
+	surge.store.set("SiriLLM", JSON.stringify({ ok: 2, fail: 1, last: { ok: true, kind: "text", t: 1, ms: 1, chars: 1 }, balance: { id: "x", text: "¥1.00", t: 1 }, images: ["a".repeat(32)] }));
 
 	let view = await api("clear-stats");
 	assert.deepEqual(view.stats, { ok: 0, fail: 0, passed: 0, total: 0, rate: null, average: "" });
@@ -961,7 +961,7 @@ test("reset 清掉面板里保存的全部设置，改回用模块参数；clear
 	const state = readState();
 	assert.deepEqual([state.ok, state.fail, state.last, state.test], [0, 0, undefined, undefined]);
 	assert.deepEqual(state.balance, { id: "x", text: "¥1.00", t: 1 }, "余额缓存和图片不动");
-	assert.deepEqual(state.images, ["a"]);
+	assert.deepEqual(state.images, [{ id: "a".repeat(32), n: 1 }]);
 
 	view = await api("reset");
 	assert.equal(view.values.Provider, "grok");
@@ -979,11 +979,11 @@ test("clear-all：一并清理追问文字与照片、请求统计和模型缓�
 	assert.ok(cachedCatalog(cfg));
 	assert.equal(readVerifications(cfg).length, 1);
 	const image = JSON.stringify({ mime: "image/png", b64: bytesToBase64(fakePng(32, 32)) });
-	surge.store.set("SiriLLMImage_a", image);
+	surge.store.set("SiriLLMImage_" + "a".repeat(32), image);
 	surge.store.set("SiriLLMSessions", JSON.stringify({ sid: ["hello"] }));
 	surge.store.set("SiriLLMPhotos", JSON.stringify({ sid: ["photo"] }));
 	surge.store.set("SiriLLM", JSON.stringify({
-		ok: 1, fail: 2, passed: 3, images: ["a"], history: [{ t: 1, pass: true, feature: "chat" }],
+		ok: 1, fail: 2, passed: 3, images: ["a".repeat(32)], history: [{ t: 1, pass: true, feature: "chat" }],
 		lastAccount: { name: "m", t: 1 },
 		imageTests: [{ id: "a".repeat(64), ok: true, provider: "relay" }],
 		test: { ok: true, provider: "relay", model: "m", configId: configId(cfg), t: 1, ms: 100 },
@@ -1000,8 +1000,8 @@ test("clear-all：一并清理追问文字与照片、请求统计和模型缓�
 	assert.equal(cachedCatalog(cfg), undefined);
 	assert.deepEqual(readVerifications(cfg), []);
 	assert.deepEqual(readSettings(), set);
-	assert.deepEqual(readState().images, ["a"]);
-	assert.equal(surge.store.get("SiriLLMImage_a"), image);
+	assert.deepEqual(readState().images, [{ id: "a".repeat(32), n: 1 }]);
+	assert.equal(surge.store.get("SiriLLMImage_" + "a".repeat(32)), image);
 });
 
 test("handleApi：不存在的操作 404；请求体不是 JSON / 不是对象时 400；空请求体当作空对象", async () => {
@@ -1170,4 +1170,104 @@ test("clear-stats：连放行次数和请求记录也一起清掉", async () => 
 	surge.store.set("SiriLLM", JSON.stringify({ ok: 2, fail: 1, passed: 4, history: [{ t: 1, ok: true, kind: "text", ms: 1, chars: 1 }, { t: 2, pass: true, feature: "chat" }] }));
 	const view = await api("clear-stats");
 	assert.deepEqual([view.stats.passed, view.stats.total, view.history.length], [0, 0, 0]);
+});
+
+test("恢复旧记录时不向历史、账号名与统计详情发送当前连接的凭据", async () => {
+	const rawKey = "demo-credential-value";
+	const cookie = "example-cookie-value", extra = "example-tenant-secret";
+	fresh({ Provider: "custom:abc", CustomIds: "abc", Custom_abc_Model: "m", Custom_abc_URL: "https://local.test/v1",
+		Custom_abc_Key: rawKey, Custom_abc_Headers: "Cookie: session=" + cookie,
+		Custom_abc_Body: JSON.stringify({ nested: { access_token: extra } }) });
+	const t = Date.now();
+	const history = [{ ok: false, t, ms: 42, label: rawKey, model: cookie, error: extra, metrics: { chatModel: rawKey, calls: 1, stage: "network", category: "network" } }];
+	surge.store.set("SiriLLM", JSON.stringify({ history, lastAccount: { name: "旧名 " + rawKey, t } }));
+	const view = await api("state");
+	assert.equal(view.history.length, 1);
+	assert.equal(view.performance.length, 1);
+	for (const secret of [rawKey, cookie, extra]) assert.equal(JSON.stringify(view).includes(secret), false);
+});
+
+test("Claude 协议的旧中转绘图绑定提示不可用，不能再用于绘图，保存其他设置不会抹掉旧绑定", async () => {
+	fresh({ Provider: "relay", RelayFormat: "anthropic", RelayURL: "https://local.test/v1", RelayModel: "m", RelayImageModel: "image-id", ImageProvider: "relay" });
+	const saved = await api("save", { set: { Timeout: "27" }, panel: true });
+	assert.equal(saved.values.ImageProvider, "relay");
+	assert.match(saved.targets.draw.issue, /不能画图|不支持绘图/);
+	assert.match((await api("draw", {})).error, /不能画图|不支持绘图/);
+	assert.deepEqual(surge.calls, []);
+});
+
+test("保存后不再读取可能失败的存储，拒写和抛错时不返回已保存", async t => {
+	fresh({});
+	const { read, write } = globalThis.$persistentStore;
+	let written = false, failure = "";
+	t.mock.method(globalThis.$persistentStore, "read", key => {
+		if (written) throw new Error("读取失败");
+		return read(key);
+	});
+	t.mock.method(globalThis.$persistentStore, "write", (value, key) => {
+		if (key === "SiriLLMSettings") {
+			if (failure === "throw") throw new Error("write-body " + value);
+			if (failure === "reject") return false;
+			written = true;
+		}
+		return write(value, key);
+	});
+	const saved = await api("save", { set: { Timeout: "27" } });
+	assert.equal(saved.values.Timeout, "27");
+	written = false;
+	for (failure of ["throw", "reject"]) {
+		await assert.rejects(api("save", { set: { Timeout: "32", OpenAIKey: "secret-data" } }), { message: "设置保存失败，请检查本地存储。" });
+		assert.deepEqual(readSettings(), { Timeout: "27" });
+	}
+});
+
+test("测试资格、统计与清理分别反映宿主拒写或异常，重新读取不会看见虚构的通过状态", async t => {
+	fresh({ Provider: "relay", RelayURL: "https://local.test/v1", RelayModel: "m" });
+	stubHttp(t, "post", (_, done) => done(null, { status: 200 }, JSON.stringify({ choices: [{ message: { content: "pong" } }] })));
+	const { write } = globalThis.$persistentStore;
+	let blocked, throwing;
+	t.mock.method(globalThis.$persistentStore, "write", (value, key) => {
+		if (key !== blocked) return write(value, key);
+		if (throwing) throw new Error("private-host-error");
+		return false;
+	});
+	for (throwing of [false, true]) {
+		blocked = "SiriLLM";
+		const test = await api("test");
+		assert.equal(test.ok, true);
+		assert.equal(test.metrics.storage, "test");
+		assert.deepEqual((await api("state")).testedProviders, []);
+		await rejects(api("clear-stats"), 500, /清除/);
+		assert.ok((await api("state")).diagnostics.storageIssue);
+		blocked = "SiriLLMPhotos";
+		await rejects(api("clear-conversations"), 500, /清除/);
+		blocked = "SiriLLMModelChecks";
+		surge.store.set(blocked, "[]");
+		await rejects(api("clear-model-cache"), 500, /清除/);
+	}
+});
+
+test("批量检测须使用确认时的配置，不能绕过关闭的任务或改变测试资格", async () => {
+	fresh({ Provider: "relay", RelayURL: "https://local.test/v1", RelayModel: "m", ImageProvider: "relay", ImageModel: "img", EnableChat: "0" });
+	const { testRevision: batch } = await api("state");
+	assert.match(batch, /^[a-f0-9]{64}$/);
+	for (const action of ["test", "draw"]) {
+		for (const invalid of [true, false, null, {}, ["a".repeat(64)], "", "example"]) {
+			await rejects(api(action, { batch: invalid, temporary: true }), 400, /批量/);
+		}
+		await rejects(api(action, { batch }), 400, /批量/);
+		await rejects(api(action, { batch, temporary: true, editingProvider: "relay" }), 400, /批量/);
+		const stale = await api(action, { batch, temporary: true, values: { EnableChat: "1" } });
+		assert.equal(stale.changed, true);
+		const off = await api(action, { batch, temporary: true });
+		assert.equal(off.ok, false);
+		assert.equal(off.changed, true);
+	}
+	assert.deepEqual(surge.calls, []);
+});
+
+test("面板改选未配置的默认服务商，不能当成删除当前配置", async () => {
+	fresh({ Provider: "claude" });
+	await rejects(api("save", { panel: true, set: { Provider: "grok" } }), 400, /密钥/);
+	assert.deepEqual(readSettings(), {});
 });

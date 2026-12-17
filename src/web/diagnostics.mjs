@@ -1,38 +1,60 @@
+import { isEnabled } from "../features/features.mjs";
+import { fingerprint } from "../core/records.mjs";
 import { requestSecrets } from "../security/redact.mjs";
 import { describeAccount } from "../panel/account.mjs";
 import { getBalanceInfo, supportsBalance } from "../features/balance.mjs";
-import { bytesToBase64 } from "../core/bytes.mjs";
+import { savedIds } from "./view.mjs";
 import { testCapability } from "../models/capability.mjs";
 import { resolveConfig, resolveImageConfig } from "../config/config.mjs";
-import { generateImage, inspectImage } from "../features/image.mjs";
-import { failureText } from "../llm/index.mjs";
+import { generateImage, imageBase64, inspectImage } from "../features/image.mjs";
+import { UpstreamError, failureText } from "../llm/index.mjs";
 import { loadArgs } from "../config/settings.mjs";
 import { readState, recordImageTest, recordTest } from "../core/state.mjs";
 import { testModel } from "../models/test-model.mjs";
-import { WAIT, plain, balanceDetails, editorArgs, imageConnectionId, ApiError } from "./api-common.mjs";
+import { WAIT, plain, balanceDetails, editorArgs, imageConnectionId, testRevision, ApiError } from "./api-common.mjs";
 import { draftArgs } from "./save.mjs";
 
 const DRAW_PROMPT = "a baby penguin on an ice floe, flat illustration";
 
 // 概览和任务分配的测试不能改变供应商的连接资格。
-function checkTemporary(temporary) {
+async function checkTask(body, execute) {
+	const { temporary = false, prompt, batch, editingProvider, values } = body;
+	if (prompt !== undefined && (typeof prompt !== "string" || temporary)) throw new ApiError("测试提示词无效。");
 	if (typeof temporary !== "boolean") throw new ApiError("临时测试参数必须是布尔值。");
+	if (batch !== undefined && (!fingerprint(batch) || !temporary || editingProvider !== undefined)) throw new ApiError("批量测试参数无效。");
+	const args = draftArgs(values);
+	const cache = {};
+	if (!batch) return execute(body, args, cache);
+	const changed = { ok: false, changed: true, error: "配置已更改，检测已停止。请重新打开面板核对。" };
+	const task = body.capability === "compose" || body.capability === "vision" ? body.capability : "chat";
+	if (!isEnabled(args, task) || testRevision(args, cache) !== batch) return changed;
+	const result = await execute(body, args, cache);
+	return testRevision(draftArgs(values)) === batch ? result : changed;
 }
+
+export const test = body => checkTask(body, testConnection);
+export const draw = body => checkTask(body, testImage);
 
 /**
  * 用草稿里的设置问模型一句话，并记下结果（Surge 里的面板也会显示）。
  * @param {{values?:object,prompt?:string,capability?:string,editingProvider?:string,temporary?:boolean}} body values 是草稿；prompt 是要问的话，不填就问 pong
  * @returns {Promise<object>} { ok, label, model, ms, metrics, reply | error }
  */
-export async function test({ values, prompt, capability, editingProvider, temporary = false }) {
-	checkTemporary(temporary);
+async function testConnection({ prompt, capability, editingProvider, temporary, batch }, args, cache) {
 	if (capability !== undefined && !["vision", "compose", "context", "tools"].includes(capability)) throw new ApiError("未知的检测项目。");
-	const cfg = resolveConfig(editorArgs(draftArgs(values), editingProvider, !capability || capability === "tools"), capability);
+	const cfg = resolveConfig(editorArgs(args, editingProvider, !capability || capability === "tools"), capability, { cache });
 	if (!cfg.ok) return { ok: false, error: plain(cfg.error) };
-	if (capability) return testCapability(cfg, capability, Math.min(cfg.timeout, WAIT.test));
+	if (capability) return testCapability(cfg, capability, Math.min(cfg.timeout, WAIT.test), !batch);
 	const text = typeof prompt === "string" ? prompt.trim().slice(0, 2000) : "";
-	const { reply, ...result } = await testModel(cfg, { ...(text && { text }), timeout: Math.min(cfg.timeout, WAIT.test) });
-	if (!temporary) recordTest(result);
+	const started = Date.now();
+	const { reply, ...result } = await testModel(cfg, { ...(text && { text }), timeout: Math.min(cfg.timeout, WAIT.test), persistMode: !batch });
+	if (!temporary) {
+		try {
+			if (!recordTest(result, () => savedIds(false), started)) result.metrics.storage = "test";
+		} catch {
+			result.metrics.storage = "test";
+		}
+	}
 	return { ok: result.ok, label: cfg.label, model: result.model, ms: result.ms, metrics: result.metrics, ...(result.pending && { pending: result.pending }), ...(result.ok ? { reply } : { error: result.error }) };
 }
 
@@ -41,9 +63,7 @@ export async function test({ values, prompt, capability, editingProvider, tempor
  * @param {{values?:object,prompt?:string,editingProvider?:string,temporary?:boolean}} body 编辑器传入纯绘图配置 ID 时单独测试，不改变任务分配
  * @returns {Promise<object>} { ok, label, model, ms, mime, width, height, size, b64 | error }
  */
-export async function draw({ values, prompt, editingProvider, temporary = false }) {
-	checkTemporary(temporary);
-	const args = draftArgs(values);
+async function testImage({ prompt, editingProvider, temporary }, args, cache) {
 	if (editingProvider !== undefined) {
 		const cfg = resolveConfig(editorArgs(args, editingProvider));
 		if (cfg.imageOnly !== "provider") throw new ApiError("请先选择纯绘图模型。");
@@ -54,18 +74,26 @@ export async function draw({ values, prompt, editingProvider, temporary = false 
 	if (!image.ok) return { ok: false, error: plain(image.error) };
 	const text = (typeof prompt === "string" ? prompt.trim().slice(0, 2000) : "") || DRAW_PROMPT;
 	const started = Date.now();
+	const timeout = Math.min(resolveConfig(args, "chat", { cache }).timeout || WAIT.draw, WAIT.draw);
+	const metrics = { calls: 0, timeout, policy: !!args.Policy };
 	let result;
 	try {
-		const bytes = await generateImage(image, text, { timeout: WAIT.draw, ...(args.Policy && { policy: args.Policy }) });
+		const bytes = await generateImage(image, text, { timeout, metrics, ...(args.Policy && { policy: args.Policy }) });
 		// 和 Siri 里画图走同样的检查，面板上能看到的才是真正能用的
 		const info = inspectImage(bytes);
-		result = { ok: true, mime: info.mime, width: info.width, height: info.height, size: bytes.length, b64: bytesToBase64(bytes) };
+		result = { ok: true, mime: info.mime, width: info.width, height: info.height, size: bytes.length, b64: imageBase64(bytes) };
 	} catch (error) {
-		result = { ok: false, error: failureText(error, ...requestSecrets(image)) };
+		result = { ok: false, error: error instanceof UpstreamError ? failureText(error, ...requestSecrets(image)) : "绘图测试失败，请检查本地设置。" };
 	}
 	const ms = Date.now() - started;
-	if (!temporary) recordImageTest(imageConnectionId(image, args.Policy), result.ok, editingProvider);
-	return { ...result, label: image.label, model: image.model, ms };
+	if (!temporary) {
+		try {
+			if (!recordImageTest(imageConnectionId(image, args.Policy), result.ok, editingProvider, () => savedIds(true), started)) metrics.storage = "test";
+		} catch {
+			metrics.storage = "test";
+		}
+	}
+	return { ...result, label: image.label, model: image.model, ms, metrics };
 }
 
 /**

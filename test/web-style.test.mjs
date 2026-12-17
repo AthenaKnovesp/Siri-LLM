@@ -139,8 +139,11 @@ test("模型搜索和筛选并排，能力图标靠右排列", () => {
 	assert.doesNotMatch(STYLE, /\.pick \.caps\{[^}]*(max-width|flex-wrap)/);
 });
 
-test("模型名独占一行，账号可换行，连接状态与参数同组", () => {
-	assert.match(STYLE, /\.provider \.l1,\.provider p\.l2:not\(\.provider-account\),\.pick>\.grow,\.hero \.big\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
+test("设置列表截断长名称，选择器和概览支持换行、动态字体及安全区", () => {
+	assert.match(STYLE, /\.provider \.l1,\.provider p\.l2:not\(\.provider-account\)\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
+	assert.match(STYLE, /\.pick>\.grow,\.hero \.big,\.hero \.eyebrow\{overflow-wrap:anywhere;white-space:normal/);
+	assert.match(STYLE, /@supports \(font:-apple-system-body\)[\s\S]*font-size:max\(16px,1rem\)/);
+	assert.match(STYLE, /\.mask\.center\{[^}]+safe-area-inset-top[^}]+safe-area-inset-bottom/);
 	assert.match(STYLE, /\.provider-meta\{display:flex;align-items:center;flex-wrap:wrap/);
 	assert.match(STYLE, /\.provider-meta \.badge\{margin-left:auto/);
 	assert.match(STYLE, /\.provider-modes\{display:flex;flex-wrap:wrap/);
