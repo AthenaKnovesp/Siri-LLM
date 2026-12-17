@@ -37,7 +37,7 @@ test("QX 账号名默认使用对话供应商和脱敏邮箱，设置页列出�
 	saveAccounts(account);
 	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set: settings }) });
 	assert.equal(panel.input("通用", "账号名").value, "{provider} · {account} · {balance}");
-	assert.match(panel.section("通用").textContent, /\{account\} ChatGPT 脱敏邮箱/);
+	assert.match(panel.section("通用").textContent, /\{account\}ChatGPT 脱敏邮箱/);
 });
 
 test("QX 登录只传短期票据，返回时刷新账号并保留草稿，取消不修改原配置", async () => {
@@ -452,14 +452,14 @@ test("QX 诊断默认折叠，仅主动刷新时检查本机后端，保留草�
 		}));
 	} });
 	assert.equal(panel.section("诊断").querySelector(".card-head").getAttribute("aria-expanded"), "false");
-	panel.type(panel.input("通用", "最多等待（秒）"), "97");
+	panel.type(panel.input("通用", "等待秒数"), "97");
 	const section = panel.expand("诊断");
 	assert.deepEqual(calls, []);
 	assert.match(section.textContent, /用量暂停/);
 	const accountRow = panel.row("诊断", "ChatGPT");
-	assert.ok(accountRow.hasClass("diagnostic-detail"));
-	assert.match(accountRow.querySelector(".value").textContent, /\n用量暂停(?:\n|$)/);
-	assert.ok(panel.row("诊断", "上次账号响应").hasClass("diagnostic-detail"));
+	assert.ok(!accountRow.hasClass("diagnostic-detail"));
+	assert.match(accountRow.querySelector(".value").textContent, / · 用量暂停/);
+	assert.ok(!panel.row("诊断", "上次账号响应").hasClass("diagnostic-detail"));
 	assert.match(section.textContent, /上次名称/);
 	assert.match(section.textContent, /宿主网络超时/);
 	assert.match(section.textContent, /1\.2\.1.*1\.2\.2/);
@@ -467,7 +467,7 @@ test("QX 诊断默认折叠，仅主动刷新时检查本机后端，保留草�
 	await panel.settle();
 	assert.deepEqual(calls, ["http://127.0.0.1:9999/siri-llm/oauth/status"]);
 	assert.equal(panel.value("诊断", "OAuth 已就绪"), "1.2.3");
-	assert.equal(panel.input("通用", "最多等待（秒）").value, "97");
+	assert.equal(panel.input("通用", "等待秒数").value, "97");
 	assert.ok(panel.barShown());
 	assert.doesNotMatch(panel.section("诊断").textContent, /mock-access-token|mock-refresh-token|clientId|undefined/);
 });

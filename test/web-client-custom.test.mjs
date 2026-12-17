@@ -1159,7 +1159,7 @@ test("维护：恢复为模块参数时自定义服务商保留，服务商退�
 	panel.go("模型");
 	await addFrom(panel, "Groq");
 	panel.type(panel.input(CARD, "模型"), "llama-3.3-70b-versatile");
-	panel.type(panel.input("通用", "最多等待（秒）"), "70");
+	panel.type(panel.input("通用", "等待秒数"), "70");
 	await verifyConnection(panel);
 	assign(panel, "对话", finish(panel));
 	panel.button("保存").click();
@@ -1171,7 +1171,7 @@ test("维护：恢复为模块参数时自定义服务商保留，服务商退�
 	await panel.settle();
 	panel.expand(TASKS);
 	assert.equal(panel.value(TASKS, "对话"), GROK_NAME, "退回模块参数里的服务商");
-	assert.equal(panel.input("通用", "最多等待（秒）").value, "60");
+	assert.equal(panel.input("通用", "等待秒数").value, "60");
 	assert.deepEqual(
 		panel.select(CARD, "供应商").children.map(option => option.textContent),
 		["Grok", "Claude", "GPT", "Gemini", "DeepSeek", "中转", "Groq", "+ 添加服务商……"],

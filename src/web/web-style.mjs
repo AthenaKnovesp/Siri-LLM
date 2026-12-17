@@ -115,16 +115,14 @@ button.row{border:0;background:none;text-align:left}
 .label{flex:none;font-weight:500}
 .row>.label{flex:0 0 7.2em}
 .value{flex:1;min-width:0;text-align:right;color:var(--muted);overflow-wrap:anywhere;white-space:pre-line}
-.page[data-page=settings] .foot{overflow-wrap:anywhere}
-.general-fields .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8em),1fr))}
-.general-fields .row>.label{min-width:0}
-.general-fields .row.chevron .value{width:100%;margin:0}
-.general-fields .row.field-wide{grid-template-columns:minmax(0,1fr);gap:8px}
-.diagnostic-fields .row>.label{flex-basis:auto;white-space:nowrap}
-.diagnostic-fields .diagnostic-detail{display:block;padding-block:12px}
-.diagnostic-detail>.label{display:block;margin-bottom:4px;color:var(--muted);font-size:.88rem}
-.diagnostic-detail>.value{display:block;text-align:left;color:var(--text)}
-.license{white-space:nowrap}
+.page[data-page=settings] .row{display:grid;min-height:56px;padding-block:6px;grid-template-columns:minmax(0,min(6em,40%)) minmax(0,1fr)}
+.page[data-page=settings] .row>:is(.label,.value){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.page[data-page=settings] .row.chevron .value{width:100%;margin:0;text-align:right}
+.page[data-page=settings] .row input{text-align:right;text-overflow:ellipsis}
+.page[data-page=settings] :is(h2,.hint,.check-head .grow){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.page[data-page=settings] .row:is(.block,.actions,.reset){display:flex}
+.page[data-page=settings] .row.block{display:block}
+.page[data-page=settings] .cleanup-item>.ic{justify-self:end}
 .value.good{color:var(--good)}
 .value.bad{color:var(--bad)}
 .row input,.search{display:block;flex:1;width:100%;min-width:0;height:44px;padding:0 14px;border:1px solid var(--line-strong);border-radius:14px;outline:0;background:var(--field);color:var(--text);font-size:16px;-webkit-appearance:none;appearance:none;transition:border-color .15s,box-shadow .15s}
@@ -153,8 +151,6 @@ summary.check-head{flex-wrap:nowrap;min-height:44px;cursor:pointer;list-style:no
 .check-time{white-space:nowrap}
 .check-more{display:inline-flex;flex:none;align-items:center;gap:2px;margin-left:auto;color:var(--link)}
 .check-body{margin:0;padding:10px 12px;border-radius:12px;background:var(--thin);line-height:1.55}
-.performance-list{display:grid;gap:10px}
-.performance-list .check-body{margin:0;overflow-wrap:anywhere}
 .check-body p{margin-bottom:4px;color:var(--text);font-weight:600}
 .check-error{color:var(--bad)}
 .check-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

@@ -68,24 +68,24 @@ export function diagnosticRows(view, backend) {
 	showVersion("请求脚本", info.requestVersion);
 	showVersion("账号脚本", info.accountVersion);
 	if (accounts) {
-		const labels = accounts.map(a => a.label + "\n" + (a.paused ? "用量暂停" : a.active ? "已授权" : "需重新授权"));
-		rows.push(["ChatGPT", labels.length ? labels.join("\n\n") : "未登录", labels.length > 0]);
+		const labels = accounts.map(a => a.label + SEP + (a.paused ? "用量暂停" : a.active ? "已授权" : "需重新授权"));
+		rows.push(["ChatGPT", labels.length ? labels.join(SEP) : "未登录"]);
 		if (backend?.ready) showVersion("OAuth 已就绪", backend.version);
 		else rows.push(["OAuth 后端", backend ? "未就绪，请检查主配置" : "点刷新诊断检查"]);
 	}
 	const last = status.lastAccount;
-	rows.push(["账号名预览", status.accountName, true], ["上次账号响应", last ? last.name + "\n" + last.when : "暂无记录", !!last]);
+	rows.push(["账号名预览", status.accountName], ["上次账号响应", last ? last.name + SEP + last.when : "暂无记录"]);
 	const timeout = history.find(item => item.metrics?.category?.endsWith("_timeout"));
 	const m = timeout?.metrics;
-	rows.push(["最近超时", m ? [timeout.when, timeout.model, stages[m.stage], timeout.seconds, reasons[m.category]].filter(Boolean).join("\n") : "近期无记录", !!m]);
+	rows.push(["最近超时", m ? [timeout.when, timeout.model, stages[m.stage], timeout.seconds, reasons[m.category]].filter(Boolean).join(SEP) : "近期无记录"]);
 	for (const [task, title] of Object.entries({ chat: "对话", compose: "写作", vision: "识图" })) {
 		const cache = view.modes[task]?.cache;
-		rows.push([title + "目录", cache?.t ? cache.count + " 个" + SEP + new Date(cache.t).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : "未缓存", !!cache?.t]);
+		rows.push([title + "目录", cache?.t ? cache.count + " 个" + SEP + new Date(cache.t).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : "未缓存"]);
 	}
 	const issues = [info.accountReadFailed && "账号读取失败", info.stateFailed && "统计读取失败", info.cacheFailed && "模型缓存读写失败", info.storageIssue && "上次记录失败 " + new Date(info.storageIssue).toLocaleString()];
 	const saved = history.find(item => item.metrics?.storage);
 	if (saved) issues.push(storage[saved.metrics.storage] + SEP + saved.when);
-	rows.push(["本地存储", issues.filter(Boolean).join("\n") || "未记录异常", issues.some(Boolean)]);
+	rows.push(["本地存储", issues.filter(Boolean).join(SEP) || "未记录异常"]);
 	return rows;
 }
 

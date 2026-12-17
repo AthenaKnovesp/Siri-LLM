@@ -83,7 +83,7 @@ test("保存中编辑同一字段、改回原值和新增字段都保留，下�
 	type("模型", "B");
 	assert.equal(panel.button("放弃").disabled, true);
 	type("地址", args.RelayURL);
-	panel.type(panel.input("通用", "最多等待（秒）"), "80");
+	panel.type(panel.input("通用", "等待秒数"), "80");
 	release();
 	await panel.settle();
 	assert.equal(readSettings().RelayModel, "A");

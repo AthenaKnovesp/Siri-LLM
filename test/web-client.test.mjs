@@ -635,7 +635,7 @@ test("编辑和保存：只把改过的项交给保存；改回原值就不算�
 	assert.equal(panel.barShown(), false, "改回原值，不再算修改");
 
 	panel.type(panel.input("模型供应商", "模型"), "grok-3");
-	panel.type(panel.input("通用", "最多等待（秒）"), "90");
+	panel.type(panel.input("通用", "等待秒数"), "90");
 	assert.equal(panel.barCount(), "2 项未保存", "两项改动在不同的页面，草稿都在");
 	panel.button("保存").click();
 	await panel.settle();
@@ -648,22 +648,22 @@ test("编辑和保存：只把改过的项交给保存；改回原值就不算�
 	assert.ok(panel.toast().hasClass("show") && !panel.toast().hasClass("bad"));
 	assert.equal(panel.app.querySelector(".sub").textContent, panel.page());
 	assert.equal(panel.hero().querySelector(".big").textContent, "grok-3");
-	assert.equal(panel.input("通用", "最多等待（秒）").value, "90");
+	assert.equal(panel.input("通用", "等待秒数").value, "90");
 	assert.equal(panel.section("维护").querySelector(".hint").textContent, "已保存 2 项设置");
 });
 
 test("保存失败（校验不过）：提示原因（红色）、栏不收起、草稿保留；改正后可以再保存", async () => {
 	const panel = await openPanel({ args: GROK });
-	panel.type(panel.input("通用", "最多等待（秒）"), "5");
+	panel.type(panel.input("通用", "等待秒数"), "5");
 	panel.button("保存").click();
 	await panel.settle();
 	assert.match(panel.toast().textContent, /最多等待的秒数要填 10 到 110/);
 	assert.ok(panel.toast().hasClass("bad"));
 	assert.equal(panel.barShown(), true);
 	assert.deepEqual(readSettings(), {});
-	assert.equal(panel.input("通用", "最多等待（秒）").value, "5", "填的内容还在");
+	assert.equal(panel.input("通用", "等待秒数").value, "5", "填的内容还在");
 
-	panel.type(panel.input("通用", "最多等待（秒）"), "50");
+	panel.type(panel.input("通用", "等待秒数"), "50");
 	panel.button("保存").click();
 	await panel.settle();
 	assert.equal(panel.toast().textContent, "已保存");
@@ -1365,10 +1365,10 @@ test("通用设置：日志等级默认显示「警告（默认）」，选项�
 	await panel.settle();
 	assert.deepEqual(readSettings(), { LogLevel: "DEBUG" });
 	assert.equal(panel.value("通用", "日志等级"), "调试");
-	assert.equal(panel.input("通用", "最多等待（秒）").attrs.placeholder, "60");
+	assert.equal(panel.input("通用", "等待秒数").attrs.placeholder, "60");
 	assert.equal(panel.input("通用", "账号名").value, "{model} · {balance}");
 	assert.equal(panel.input("通用", "账号名").tagName, "INPUT");
-	assert.ok(panel.row("通用", "账号名").hasClass("field-wide"));
+	assert.ok(!panel.row("通用", "账号名").hasClass("field-wide"));
 });
 
 test("维护：三项直接显示，单项和一键清除只弹确认框，取消不清理数据", async () => {
@@ -1393,7 +1393,7 @@ test("维护：三项直接显示，单项和一键清除只弹确认框，取�
 test("维护：一键清除只提交一次，更新概览并保留通用设置草稿", async () => {
 	const panel = await openPanel({ args: GROK, seed: seedHistory });
 	assert.equal(panel.log().length, 4);
-	panel.type(panel.input("通用", "回答长度上限"), "100");
+	panel.type(panel.input("通用", "回答上限"), "100");
 	panel.cardButton("维护", "一键清除").click();
 	assert.match(panel.dialog().textContent, /对话记录.*请求统计.*模型缓存.*设置和已生成的图片会保留/);
 	panel.answer("清除");
@@ -1402,7 +1402,7 @@ test("维护：一键清除只提交一次，更新概览并保留通用设置�
 	assert.equal(panel.dialog(), null);
 	assert.equal(panel.toast().textContent, "已清除三项数据");
 	assert.equal(panel.barCount(), "1 项未保存");
-	assert.equal(panel.input("通用", "回答长度上限").value, "100");
+	assert.equal(panel.input("通用", "回答上限").value, "100");
 	assert.equal(panel.log().length, 0);
 	assert.equal(panel.tiles()["请求"].value, "0");
 });
@@ -1412,7 +1412,7 @@ test("维护：「恢复为模块参数」先确认，点取消什么都不做�
 	panel.type(panel.input("模型供应商", "模型"), "panel-model");
 	panel.button("保存").click();
 	await panel.settle();
-	panel.type(panel.input("通用", "回答长度上限"), "100");
+	panel.type(panel.input("通用", "回答上限"), "100");
 
 	panel.cardButton("维护", "恢复为模块参数").click();
 	assert.equal(panel.dialog().querySelector("h3").textContent, "恢复为模块参数");
@@ -1471,21 +1471,22 @@ test("确认框：点遮罩（框外面）等于取消，点框里面不关", as
 	assert.ok(!panel.calls.some(call => call.action === "reset"));
 });
 
-test("关于：显示版本和运行位置，底部只保留版权声明", async () => {
+test("关于：显示版本和运行位置，版权和声明均使用属性行", async () => {
 	const panel = await openPanel({ args: GROK });
 	assert.equal(panel.value("关于", "版本"), "开发版");
 	assert.equal(panel.value("关于", "运行位置"), "Surge · 本机");
 	assert.doesNotMatch(panel.section("关于").textContent, /接管的请求在手机本地处理|只有你选的模型服务商会收到问题/);
-	const notice = panel.section("关于").children.at(-1).textContent;
-	assert.match(notice, /版权声明.*仅供学习交流.*严禁冒名倒卖.*第三方销售由卖方负责/);
-	assert.match(notice, /Copyright \(c\) 2026 baby \(Yu9191\) · MIT License/);
+	const notice = panel.value("关于", "声明");
+	assert.match(notice, /仅供学习交流.*严禁冒名倒卖.*第三方销售由卖方负责/);
+	assert.equal(panel.value("关于", "版权"), "Copyright (c) 2026 baby (Yu9191)");
+	assert.equal(panel.value("关于", "许可"), "MIT License");
 });
 
 // ---------- 换页、过期、连不上 ----------
 
 test("换页：草稿不会丢，标题和高亮的标签跟着变；只画当前这一页的卡片", async () => {
 	const panel = await openPanel({ args: GROK });
-	panel.type(panel.input("通用", "最多等待（秒）"), "90");
+	panel.type(panel.input("通用", "等待秒数"), "90");
 	assert.equal(panel.page(), "设置");
 	assert.equal(panel.app.querySelector("h1").textContent, "设置");
 	assert.deepEqual(panel.titles(), ["通用", "诊断", "维护", "关于"]);
@@ -1499,7 +1500,7 @@ test("换页：草稿不会丢，标题和高亮的标签跟着变；只画当�
 	assert.equal(panel.tabNames().length, 4);
 
 	panel.go("设置");
-	assert.equal(panel.input("通用", "最多等待（秒）").value, "90", "回来，填的内容还在");
+	assert.equal(panel.input("通用", "等待秒数").value, "90", "回来，填的内容还在");
 });
 
 test("链接过期（接口回 401）：整个页面换成「链接已过期」，保存栏和所有设置项都不再显示", async () => {

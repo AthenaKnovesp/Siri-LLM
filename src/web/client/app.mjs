@@ -167,8 +167,7 @@ function mount(boot) {
 	const foot = text => paragraph("foot", text);
 	const row = (...kids) => div("row", ...kids);
 	const list = rows => div("list", rows.filter(Boolean));
-	const staticRow = (title, value, tone, stacked) =>
-		h("div", { class: "row" + (stacked ? " diagnostic-detail" : "") }, label(title), h("span", { class: "value " + (tone || "") }, value));
+	const staticRow = (title, value, tone) => row(label(title), h("span", { class: "value " + (tone || "") }, value));
 	const wait = text => div("row wait", h("span", { class: "spin" }), text);
 	const badge = (text, tone) => h("span", { class: "badge " + (tone || "") }, text);
 	const linkButton = (text, onclick) => h("button", { class: "link", onclick }, text);
@@ -183,7 +182,7 @@ function mount(boot) {
 
 	const card = ({ title, hint, action }, ...body) => h("section", { class: "card" }, title ? div("card-head", grow(h("h2", {}, title), hint ? paragraph("hint", hint) : null), action || null) : null, ...body);
 
-	const textRow = ({ title, name, value = val(name), placeholder, numeric, after, onedit, disabled, wide }) => {
+	const textRow = ({ title, name, value = val(name), placeholder, numeric, after, onedit, disabled }) => {
 		const input = h("input", {
 			"aria-label": title,
 			type: isSecret(name) ? "password" : "text",
@@ -203,7 +202,7 @@ function mount(boot) {
 				onedit?.(input.value);
 			},
 		});
-		return h("div", { class: "row" + (wide ? " field-wide" : "") }, h("span", { class: "label", onclick: () => input.focus() }, title), input, after);
+		return row(h("span", { class: "label", onclick: () => input.focus() }, title), input, after);
 	};
 
 	const choicesOf = labels => Object.entries(labels).map(([value, label]) => ({ value, label }));
@@ -853,27 +852,24 @@ function mount(boot) {
 			["ALL", "全部"],
 		].map(([value, text]) => ({ value, label: text }));
 		const rows = [
-			textRow({ title: "最多等待（秒）", name: "Timeout", placeholder: String(view.limits.timeout.default), numeric: true }),
-			textRow({ title: "回答长度上限", name: "MaxTokens", placeholder: "不限制", numeric: true }),
+			textRow({ title: "等待秒数", name: "Timeout", placeholder: String(view.limits.timeout.default), numeric: true }),
+			textRow({ title: "回答上限", name: "MaxTokens", placeholder: "不限制", numeric: true }),
 			textRow({ title: "请求策略", name: "Policy", placeholder: "自动" }),
-			textRow({ title: "账号名", name: "AccountText", wide: true, disabled: !featureOn("account"), placeholder: featureOn("account") ? view.defaults.accountText : "账号名接管已关闭" }),
+			textRow({ title: "账号名", name: "AccountText", disabled: !featureOn("account"), placeholder: featureOn("account") ? view.defaults.accountText : "账号名接管已关闭" }),
 			selectRow({ title: "日志等级", name: "LogLevel", options: levels, fallback: "WARN" }),
 		];
 		const help = "等待 " + view.limits.timeout.min + "–" + view.limits.timeout.max + " 秒；策略可填代理组。";
 		const variables = [
-			"{provider} 服务商",
-			view.accounts && "{account} ChatGPT 脱敏邮箱",
-			"{model} 模型",
-			"{balance} 余额",
-			"{status} 状态",
-			"{latency} 最近成功耗时",
-			"{count} 累计请求数",
+			["{provider}", "服务商"],
+			view.accounts && ["{account}", "ChatGPT 脱敏邮箱"],
+			["{model}", "模型"], ["{balance}", "余额"], ["{status}", "状态"],
+			["{latency}", "最近成功耗时"], ["{count}", "累计请求数"],
 		].filter(Boolean);
-		return card({ title: "通用" }, div("list general-fields", rows), foot(help),
-			div("foot", h("details", {},
+		return card({ title: "通用" }, div("list general-fields", rows, staticRow("说明", help)),
+			div("row block", h("details", {},
 				h("summary", { class: "check-head" }, grow("账号名变量"), icon("chevron", 16)),
-				paragraph("hint", variables.join("\n")),
-				paragraph("hint", "「 · 」分隔，空项隐藏；需在概览启用账号名接管。"))));
+				list(variables.map(([key, text]) => staticRow(key, text))),
+				staticRow("用法", "用 · 分隔，空项隐藏；在概览开启接管。"))));
 	};
 
 	const maintenanceCard = () => {
@@ -886,10 +882,10 @@ function mount(boot) {
 		return card(
 			{
 				title: "维护",
-				hint: customs ? status + SEP + "自定义 " + customs + " 个" : status,
 				action: h("button", { class: "link cleanup", onclick: () => clearData("all") }, "一键清除"),
 			},
 			list([
+				staticRow("配置", customs ? status + SEP + "自定义 " + customs + " 个" : status, "hint"),
 				cleanupRow("对话记录", clearConversations),
 				cleanupRow("请求统计", () => clearData("stats")),
 				cleanupRow("模型缓存", () => clearData("cache")),
@@ -906,23 +902,24 @@ function mount(boot) {
 		}, grow(h("h2", {}, "诊断")));
 		if (!open) return h("section", { class: "card" }, head);
 		return h("section", { class: "card open" }, head,
-			div("list diagnostic-fields", diagnosticRows(view, backend).map(([name, value, stacked]) => staticRow(name, value, null, stacked))),
-			foot("诊断使用已保存设置。"),
+			div("list diagnostic-fields", diagnosticRows(view, backend).map(([name, value]) => staticRow(name, value))),
 			view.performance.length > 0 && div("row block", h("details", {},
 				h("summary", { class: "check-head" }, grow("近期模型表现"), icon("chevron", 16)),
-				div("performance-list", view.performance.map(group => paragraph("hint check-body", groupSummary(group)))))),
+				list(view.performance.map(group => {
+					const [title, ...values] = groupSummary(group).split("\n");
+					return staticRow(title, values.join(SEP));
+				})))),
 			actionRow(button({ text: "刷新诊断", busy: !!diagnosticRequest, onclick: refreshDiagnostics })),
 		);
 	};
 
 	const aboutCard = () => card(
 		{ title: "关于" },
-		list([staticRow("版本", view.version || "开发版"), staticRow("运行位置", tool + " · 本机")]),
-		div("foot",
-			h("strong", {}, "版权声明"),
-			h("p", {}, "免费分享，仅供学习交流。严禁冒名倒卖或虚假授权，第三方销售由卖方负责。"),
-			paragraph("hint", ["Copyright (c) 2026 baby (Yu9191) · ", h("span", { class: "license" }, "MIT License")]),
-		),
+		list([
+			staticRow("版本", view.version || "开发版"), staticRow("运行位置", tool + " · 本机"),
+			staticRow("版权", "Copyright (c) 2026 baby (Yu9191)"), staticRow("许可", "MIT License"),
+			staticRow("声明", "免费分享，仅供学习交流。严禁冒名倒卖或虚假授权，第三方销售由卖方负责。"),
+		]),
 	);
 
 	// ---------- 应用壳：页面、头部、导航 ----------
