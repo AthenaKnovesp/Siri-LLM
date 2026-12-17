@@ -7,6 +7,7 @@ import { run } from "../src/siri/main.mjs";
 import { readSettings } from "../src/config/settings.mjs";
 import { readState, recordRequest } from "../src/core/state.mjs";
 import { handleApi } from "../src/web/web-api.mjs";
+import { groupSummary } from "../src/web/client/diagnostics.mjs";
 
 const args = { Provider: "relay", RelayURL: "https://relay.example/v1", RelayModel: "m", ImageProvider: "relay", ImageModel: "img" };
 const api = (action, body) => handleApi(action, JSON.stringify(body));
@@ -477,7 +478,8 @@ test("诊断区保留真实失败和分组，询问、搜索与绘图各自统�
 	assert.match(card.textContent, /视觉询问.*eye/);
 	assert.match(card.textContent, /生成 1 次.*下载 1 次/);
 	assert.match(card.textContent, /成功率 0%/);
-	assert.match(card.textContent, /输入 Token 13.*输出 Token 未知/);
+	assert.match(card.textContent, /Token：输入 13/);
+	assert.doesNotMatch(card.textContent, /Token 未知|已上报用量/);
 	assert.match(card.textContent, /下载图片.*宿主网络超时/);
 	assert.doesNotMatch(card.textContent, /undefined|NaN/);
 });
@@ -523,4 +525,14 @@ test("确认框用任务分配里的配置名区分同名模型，保留实际�
 	assert.ok(lines.some(line => line.includes("写作") && line.includes(compose)), lines);
 	panel.answer("取消");
 	assert.deepEqual(surge.calls, []);
+});
+
+test("模型表现只展示已上报用量，保留零值并分开耗时与调用次数", () => {
+	const group = { feature: "chat", label: "GPT", model: "m", total: 3, rate: 100, samples: 3, medianMs: 3304.5, counted: 3, calls: 3, usage: {}, failures: {} };
+	const empty = groupSummary(group);
+	assert.doesNotMatch(empty, /Token|未知|已上报用量/);
+	assert.match(empty, /3 次 · 成功率 100% · 耗时中位 3305 ms\n模型调用 3 次/);
+	const reported = groupSummary({ ...group, usage: { inputTokens: 13, reasoningTokens: 0 } });
+	assert.match(reported, /Token：输入 13 · 思考 0/);
+	assert.doesNotMatch(reported, /输出|缓存命中/);
 });

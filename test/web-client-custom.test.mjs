@@ -1164,7 +1164,7 @@ test("维护：恢复为模块参数时自定义服务商保留，服务商退�
 	assign(panel, "对话", finish(panel));
 	panel.button("保存").click();
 	await panel.settle();
-	assert.equal(panel.section("维护").querySelector(".hint").textContent, "已保存 2 项设置 · 1 个自定义服务商");
+	assert.equal(panel.section("维护").querySelector(".hint").textContent, "已保存 2 项设置 · 自定义 1 个");
 
 	panel.cardButton("维护", "恢复为模块参数").click();
 	panel.answer("恢复");
@@ -1177,7 +1177,7 @@ test("维护：恢复为模块参数时自定义服务商保留，服务商退�
 		["Grok", "Claude", "GPT", "Gemini", "DeepSeek", "中转", "Groq", "+ 添加服务商……"],
 		"自定义服务商还在",
 	);
-	assert.equal(panel.section("维护").querySelector(".hint").textContent, "当前使用模块参数 · 1 个自定义服务商");
+	assert.equal(panel.section("维护").querySelector(".hint").textContent, "当前使用模块参数 · 自定义 1 个");
 	assert.equal(panel.hasButton("恢复为模块参数"), false);
 });
 

@@ -1472,7 +1472,7 @@ test("确认框：点遮罩（框外面）等于取消，点框里面不关", as
 test("关于：显示版本和运行位置，底部只保留版权声明", async () => {
 	const panel = await openPanel({ args: GROK });
 	assert.equal(panel.value("关于", "版本"), "开发版");
-	assert.equal(panel.value("关于", "运行位置"), "你的手机（Surge 本地）");
+	assert.equal(panel.value("关于", "运行位置"), "Surge · 本机");
 	assert.doesNotMatch(panel.section("关于").textContent, /接管的请求在手机本地处理|只有你选的模型服务商会收到问题/);
 	const notice = panel.section("关于").children.at(-1).textContent;
 	assert.match(notice, /版权声明.*仅供学习交流.*严禁冒名倒卖.*第三方销售.*与项目作者及维护者无关/);

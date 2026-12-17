@@ -703,12 +703,10 @@ function mount(boot) {
 			const discover = drawer?.image && !imageOnly(drawer) && detectImage(drawer, !selected);
 			const target = targets?.[id];
 			const issue = target?.issue || (current && selected && !tested.includes(current) && "此配置需要重新测试");
-			const actual = target?.model ? [target.label, target.model].filter(Boolean).join(SEP) : "";
 			rows.push(assignment(
 				select,
 				checks.includes(id) && taskTestButton(title, id),
 				discover && selected ? actionRow(discover) : discover,
-				actual && paragraph("hint task-target", actual),
 				issue && paragraph("err task-target", issue),
 				!prefix && draw && Object.entries(toolIssues).map(([key, text]) => key === current ? null : paragraph("err task-target", (items.find(p => p.id === key)?.label || key) + "：" + text)),
 				ui.checks[id] && checkFeedback(id, ui.checks[id]),
@@ -859,14 +857,21 @@ function mount(boot) {
 			textRow({ title: "账号名", name: "AccountText", disabled: !featureOn("account"), placeholder: featureOn("account") ? view.defaults.accountText : "账号名接管已关闭" }),
 			selectRow({ title: "日志等级", name: "LogLevel", options: levels, fallback: "WARN" }),
 		];
-		const help = [
-			"最多等待：要等模型写完才会显示，范围 " + view.limits.timeout.min + " 到 " + view.limits.timeout.max + "。",
-			"请求策略：连不上时，填你的代理策略组名称。",
-			"在概览开启「设置页账号名」，iOS 下次查询时生效。可用 {provider} 对话服务商、" +
-				(view.accounts ? "{account} ChatGPT 脱敏邮箱、" : "") +
-				"{model} 模型、{balance} 余额、{status} 状态、{latency} 最近成功耗时、{count} 累计请求数。用「 · 」分段，空段自动隐藏。",
-		].join("\n");
-		return card({ title: "通用" }, list(rows), foot(help));
+		const help = "等待范围 " + view.limits.timeout.min + "–" + view.limits.timeout.max + " 秒，回答完成后显示。\n请求策略可填代理策略组名称。";
+		const variables = [
+			"{provider} 服务商",
+			view.accounts && "{account} ChatGPT 脱敏邮箱",
+			"{model} 模型",
+			"{balance} 余额",
+			"{status} 状态",
+			"{latency} 最近成功耗时",
+			"{count} 累计请求数",
+		].filter(Boolean);
+		return card({ title: "通用" }, list(rows), foot(help),
+			div("foot", h("details", {},
+				h("summary", { class: "check-head" }, grow("账号名变量"), icon("chevron", 16)),
+				paragraph("hint", variables.join("\n")),
+				paragraph("hint", "用「 · 」分隔，空项隐藏。需在概览开启账号名接管，下次查询生效。"))));
 	};
 
 	const maintenanceCard = () => {
@@ -879,7 +884,7 @@ function mount(boot) {
 		return card(
 			{
 				title: "维护",
-				hint: customs ? status + SEP + customs + " 个自定义服务商" : status,
+				hint: customs ? status + SEP + "自定义 " + customs + " 个" : status,
 				action: h("button", { class: "link cleanup", onclick: () => clearData("all") }, "一键清除"),
 			},
 			list([
@@ -900,17 +905,17 @@ function mount(boot) {
 		if (!open) return h("section", { class: "card" }, head);
 		return h("section", { class: "card open" }, head,
 			list(diagnosticRows(view, backend).map(([name, value]) => staticRow(name, value))),
-			foot("诊断使用已保存的设置。上次账号响应仅代表脚本返回的名称，iOS 界面可能尚未刷新。"),
+			foot("使用已保存设置；账号响应不代表 iOS 已刷新。"),
 			view.performance.length > 0 && div("row block", h("details", {},
 				h("summary", { class: "check-head" }, grow("近期模型表现"), icon("chevron", 16)),
-				paragraph("hint check-body", view.performance.map(groupSummary).join("\n\n")))),
+				div("performance-list", view.performance.map(group => paragraph("hint check-body", groupSummary(group)))))),
 			actionRow(button({ text: "刷新诊断", busy: !!diagnosticRequest, onclick: refreshDiagnostics })),
 		);
 	};
 
 	const aboutCard = () => card(
 		{ title: "关于" },
-		list([staticRow("版本", view.version || "开发版"), staticRow("运行位置", "你的手机（" + tool + " 本地）")]),
+		list([staticRow("版本", view.version || "开发版"), staticRow("运行位置", tool + " · 本机")]),
 		div("foot",
 			h("strong", {}, "版权声明"),
 			h("p", {}, "本项目免费分享，仅供学习交流。严禁冒名倒卖或谎称获得官方授权。第三方销售由卖方自行负责，与项目作者及维护者无关。"),

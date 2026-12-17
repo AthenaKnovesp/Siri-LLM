@@ -74,13 +74,13 @@ export function diagnosticRows(view, backend) {
 		else rows.push(["OAuth 后端", backend ? "未就绪，请检查主配置" : "点刷新诊断检查"]);
 	}
 	const last = status.lastAccount;
-	rows.push(["账号名预览", status.accountName], ["上次账号响应", last ? last.name + SEP + last.when : "暂无记录"]);
+	rows.push(["账号名预览", status.accountName], ["上次账号响应", last ? last.name + "\n" + last.when : "暂无记录"]);
 	const timeout = history.find(item => item.metrics?.category?.endsWith("_timeout"));
 	const m = timeout?.metrics;
 	rows.push(["最近超时", m ? [timeout.when, timeout.model, stages[m.stage], timeout.seconds, reasons[m.category]].filter(Boolean).join(SEP) : "近期无记录"]);
 	for (const [task, title] of Object.entries({ chat: "对话", compose: "写作", vision: "识图" })) {
 		const cache = view.modes[task]?.cache;
-		rows.push([title + "目录", cache?.t ? cache.count + " 个" + SEP + new Date(cache.t).toLocaleString() : "未缓存"]);
+		rows.push([title + "目录", cache?.t ? cache.count + " 个\n" + new Date(cache.t).toLocaleString() : "未缓存"]);
 	}
 	const issues = [info.accountReadFailed && "账号读取失败", info.stateFailed && "统计读取失败", info.cacheFailed && "模型缓存读写失败", info.storageIssue && "上次记录失败 " + new Date(info.storageIssue).toLocaleString()];
 	const saved = history.find(item => item.metrics?.storage);
@@ -93,10 +93,14 @@ export function diagnosticRows(view, backend) {
 export function groupSummary(group) {
 	const task = { chat: "对话", compose: "写作", vision: "视觉询问", search: "视觉搜索", image: "绘图" };
 	const heading = [task[group.feature], group.label, group.model, ...[group.effort, group.speed].filter(Boolean).map(modeLabel)];
-	const summary = [group.total + " 次", "成功率 " + group.rate + "%", group.samples && "成功中位耗时 " + group.medianMs + " ms"];
-	if (group.counted) summary.push("模型调用 " + group.calls + " 次");
-	if (group.total > group.counted) summary.push("部分旧记录缺少调用次数");
-	if (group.imageCalls) summary.push("生成 " + group.imageCalls + " 次", "下载 " + group.downloadCalls + " 次");
+	const summary = [group.total + " 次", "成功率 " + group.rate + "%", group.samples && "耗时中位 " + Math.round(group.medianMs) + " ms"];
+	const calls = [];
+	if (group.counted) calls.push("模型调用 " + group.calls + " 次");
+	if (group.total > group.counted) calls.push("旧记录缺少调用次数");
+	if (group.imageCalls) calls.push("生成 " + group.imageCalls + " 次", "下载 " + group.downloadCalls + " 次");
+	const usage = [["inputTokens", "输入"], ["outputTokens", "输出"], ["reasoningTokens", "思考"], ["cachedTokens", "缓存命中"]]
+		.filter(([key]) => group.usage[key] != null).map(([key, label]) => label + " " + group.usage[key]);
 	const errors = Object.entries(group.failures).map(([key, count]) => (reasons[key] || stages[key] || "原因未知") + " " + count + " 次");
-	return [heading.filter(Boolean).join(SEP), summary.filter(Boolean).join(SEP), "已上报用量" + SEP + tokens(group.usage), ...errors].join("\n");
+	return [heading.filter(Boolean).join(SEP), summary.filter(Boolean).join(SEP), calls.join(SEP),
+		usage.length && "Token：" + usage.join(SEP), ...errors].filter(Boolean).join("\n");
 }
