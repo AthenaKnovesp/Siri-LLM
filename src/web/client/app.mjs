@@ -172,6 +172,12 @@ function mount(boot) {
 	const wait = text => div("row wait", h("span", { class: "spin" }), text);
 	const badge = (text, tone) => h("span", { class: "badge " + (tone || "") }, text);
 	const linkButton = (text, onclick) => h("button", { class: "link", onclick }, text);
+	const sheetHead = (title, actions) => h("div", {
+		class: "sheet-head",
+		onclick: () => {
+			if (document.activeElement?.tagName === "INPUT") document.activeElement.blur();
+		},
+	}, h("strong", {}, title), actions);
 
 	const button = ({ text, onclick, primary, danger, disabled, busy, glyph }) =>
 		h("button", {
@@ -657,7 +663,7 @@ function mount(boot) {
 			textRow({ title: custom ? info.modelTitle : "模型", name: modelName(item), placeholder: !item.oauth && item.model || "必填", after: item.format !== "azure" && linkButton("选择", () => pickModel()) }));
 		const title = ui.group ? ui.adding ? "添加模型" : "模型设置" : "配置供应商";
 		return div("mask bottom editor-mask", h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
-			div("sheet-head", h("strong", {}, title),
+			sheetHead(title,
 				div("editor-buttons", linkButton("取消", () => finishEditor(true)), linkButton("完成", () => finishEditor(false)))),
 			div("sheet-body", list(main), slot("modes"), slot("name"), slot("test"))));
 	};
@@ -1018,6 +1024,20 @@ function mount(boot) {
 		renderChrome();
 		renderPage();
 		if (typeof window !== "undefined") window.scrollTo(0, 0);
+	}
+
+	// 模型列表和弹窗各自滚动。键盘收起可能留下窗口偏移，切换输入框时要等新焦点确定。
+	const viewport = globalThis.window?.visualViewport;
+	if (viewport) {
+		const restore = event => {
+			if (ui.page !== "models" || !window.scrollY || viewport.scale !== 1) return;
+			// 键盘也可能在输入框仍有焦点时收起。
+			if (document.activeElement?.tagName === "INPUT" && !(event?.type === "resize" && Math.round(viewport.height) >= document.documentElement.clientHeight)) return;
+			if (window.getComputedStyle(document.body).position === "fixed") window.scrollTo(0, 0);
+		};
+		window.addEventListener("focusout", () => setTimeout(restore, 0));
+		window.addEventListener("scroll", restore);
+		viewport.addEventListener("resize", restore);
 	}
 
 	// ---------- 保存栏、提示、过期 ----------
@@ -1422,7 +1442,7 @@ function mount(boot) {
 				},
 			},
 			h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
-				div("sheet-head", h("strong", {}, title), action ? div("editor-buttons", close, action) : close), body),
+				sheetHead(title, action ? div("editor-buttons", close, action) : close), body),
 		);
 		layer.querySelector(".sheet-mask")?.remove();
 		layer.append(mask);

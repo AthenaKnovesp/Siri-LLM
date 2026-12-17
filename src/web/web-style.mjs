@@ -323,11 +323,12 @@ details[open]>summary .ic{transform:rotate(90deg)}
 .editor-mask .row.actions{padding-block:10px}
 .editor-mask .actions .btn{flex:0 1 auto;min-width:max-content;padding-inline:14px}
 body:has(.mask){overflow:hidden}
-/* 模型页在内部滚动，弹窗始终以页面原点定位，避免键盘收起时固定层与点击区域错位。 */
+/* 模型页和弹窗共用固定的外层。键盘引起的文档滚动不会把弹窗和背景一起推离屏幕。 */
 @media (max-width:899px),(pointer:coarse){
+body:has(.page[data-page=models]){position:fixed;inset:0}
 .shell:has(.page[data-page=models]){min-height:0;height:100dvh;overflow-y:auto}
 body:has(.mask.bottom) .shell{overflow-y:hidden}
-.mask.bottom{position:absolute;bottom:auto;height:100dvh}
+.mask.bottom{position:absolute}
 }
 .mask.center{align-items:center;padding:max(24px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}
 .dialog{width:100%;max-width:380px;max-height:100%;overflow:auto;overflow-wrap:anywhere;padding:22px;border-radius:30px}

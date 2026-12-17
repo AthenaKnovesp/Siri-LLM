@@ -570,6 +570,70 @@ test("未添加时显示空列表，弹窗可取消、完成和继续编辑，�
 	assert.deepEqual(levels(), ["思考 Low", "速度 默认"]);
 });
 
+test("移动端模型页失焦后清除窗口残留滚动，切换输入框、缩放和其他页面不受影响", async () => {
+	const viewport = Object.assign(new EventTarget(), { scale: 1 });
+	const browser = Object.assign(new EventTarget(), {
+		visualViewport: viewport, scrollY: 0,
+		scrollTo(x, y) { this.scrollY = y; },
+		getComputedStyle: () => ({ position: "fixed" }),
+	});
+	let doc;
+	const panel = await openPanel({ args: RELAY, runner: env => {
+		doc = env.document;
+		runClient(client, { ...env, window: browser });
+	} });
+	panel.openModel();
+	const shell = panel.app.querySelector(".shell");
+	const body = panel.section("模型供应商").querySelector(".sheet-body");
+	shell.scrollTop = 180;
+	body.scrollTop = 75;
+	browser.scrollY = 330;
+	doc.activeElement = panel.input("模型供应商", "配置名称");
+	browser.dispatchEvent(new Event("scroll"));
+	assert.equal(browser.scrollY, 330);
+	browser.dispatchEvent(new Event("focusout"));
+	doc.activeElement = panel.input("模型供应商", "模型");
+	await panel.settle();
+	assert.equal(browser.scrollY, 330, "切换输入框不移动页面");
+	doc.documentElement = { clientHeight: 720 };
+	viewport.height = 390;
+	viewport.dispatchEvent(new Event("resize"));
+	assert.equal(browser.scrollY, 330, "键盘仍在屏幕上");
+	viewport.height = 720;
+	viewport.dispatchEvent(new Event("resize"));
+	assert.equal(browser.scrollY, 0, "收起键盘但保留焦点时也能归位");
+	browser.scrollY = 330;
+	doc.activeElement.blur = () => {
+		doc.activeElement = null;
+		browser.dispatchEvent(new Event("focusout"));
+	};
+	panel.section("模型供应商").querySelector(".sheet-head").click();
+	await panel.settle();
+	assert.equal(doc.activeElement, null, "点击标题栏空白处收起键盘");
+	assert.equal(browser.scrollY, 0);
+	assert.equal(shell.scrollTop, 180);
+	assert.equal(body.scrollTop, 75);
+	browser.scrollY = 120;
+	viewport.dispatchEvent(new Event("resize"));
+	assert.equal(browser.scrollY, 0, "键盘动画结束后仍能归位");
+	browser.scrollY = 40;
+	browser.dispatchEvent(new Event("scroll"));
+	assert.equal(browser.scrollY, 0, "键盘收起后迟到的滚动也会复位");
+	viewport.scale = 2;
+	browser.scrollY = 80;
+	browser.dispatchEvent(new Event("scroll"));
+	assert.equal(browser.scrollY, 80);
+	viewport.scale = 1;
+	browser.getComputedStyle = () => ({ position: "static" });
+	browser.dispatchEvent(new Event("scroll"));
+	assert.equal(browser.scrollY, 80, "桌面宽屏正常滚动");
+	panel.go("设置");
+	browser.getComputedStyle = () => ({ position: "fixed" });
+	browser.scrollY = 130;
+	browser.dispatchEvent(new Event("scroll"));
+	assert.equal(browser.scrollY, 130);
+});
+
 test("键盘收起后不沿用过期的视口高度或坐标，清空名称仍可调档、测试、取消和完成", async t => {
 	const viewport = Object.assign(new EventTarget(), { pageTop: 90, height: 800 });
 	const browser = Object.assign(new EventTarget(), { visualViewport: viewport, scrollTo() {} });

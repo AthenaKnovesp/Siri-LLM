@@ -165,10 +165,12 @@ test("弹窗外层裁剪圆角，桌面列表滚动区与右边和底部保持�
 	assert.match(STYLE, /\.sheet-mask \.sheet-body\{margin:0 8px 16px 0;[^}]*scrollbar-width:thin/);
 });
 
-test("移动端模型页独立滚动，编辑器和模型列表按动态视口高度覆盖页面", () => {
+test("移动端模型页和弹窗共用固定外层，内容独立滚动", () => {
+	assert.match(STYLE, /body:has\(\.page\[data-page=models\]\)\{position:fixed;inset:0\}/);
 	assert.match(STYLE, /\.shell:has\(\.page\[data-page=models\]\)\{[^}]*height:100dvh;overflow-y:auto/);
 	assert.match(STYLE, /body:has\(\.mask\.bottom\) \.shell\{overflow-y:hidden/);
-	assert.match(STYLE, /\.mask\.bottom\{position:absolute;bottom:auto;height:100dvh/);
+	assert.match(STYLE, /\.mask\{position:fixed;inset:0;/);
+	assert.match(STYLE, /\.mask\.bottom\{position:absolute\}/);
 });
 
 test("供应商弹窗保留触控高度及底部安全区", () => {
