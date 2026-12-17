@@ -22,7 +22,7 @@ const account = {
 const saveAccounts = (...accounts) => qx.store.set("SiriLLMOAuthAccounts", JSON.stringify(accounts));
 const settings = { Provider: "openai", OpenAIAuthType: "chatgpt", OpenAIAccountId: account.id, OpenAIModel: "gpt-z" };
 const addGPT = panel => {
-	panel.cardButton(CARD, "添加服务商").click();
+	panel.cardButton(CARD, "添加供应商").click();
 	panel.button("GPT").click();
 	panel.button("ChatGPT 账号").click();
 };
@@ -30,11 +30,13 @@ const openChatGPTGroup = panel => {
 	const groups = panel.section(CARD).findAll(el => el.hasClass("provider-group") && el.querySelector(".l1").textContent === "ChatGPT");
 	assert.equal(groups.length, 1);
 	assert.doesNotMatch(groups[0].textContent, /gpt-/i);
+	assert.deepEqual(groups[0].findAll(el => el.hasClass("provider-account")).map(el => el.textContent), [account.label]);
 	groups[0].click();
+	assert.doesNotMatch(panel.sheet().textContent, /@example|ChatGPT ·/);
 	return panel.sheet().findAll(el => el.hasClass("provider"));
 };
 const addImage = panel => {
-	panel.cardButton(CARD, "添加服务商").click();
+	panel.cardButton(CARD, "添加供应商").click();
 	panel.button("GPT").click();
 	panel.type(panel.input(CARD, "模型"), "gpt-image-2");
 };
@@ -47,7 +49,7 @@ test("QX 账号名默认使用对话供应商和脱敏邮箱，设置页列出�
 	assert.match(panel.section("通用").textContent, /\{account\} ChatGPT 脱敏邮箱/);
 	const help = panel.section("通用").querySelector(".account-variables");
 	assert.deepEqual(help.children.slice(0, -1).map(line => [line.tagName, line.textContent]), [
-		["DIV", "{provider} 服务商"], ["DIV", "{account} ChatGPT 脱敏邮箱"],
+		["DIV", "{provider} 供应商"], ["DIV", "{account} ChatGPT 脱敏邮箱"],
 		["DIV", "{model} 模型"], ["DIV", "{balance} 余额"], ["DIV", "{status} 状态"],
 		["DIV", "{latency} 最近成功耗时"], ["DIV", "{count} 累计请求数"],
 	]);
@@ -164,12 +166,26 @@ test("QX GPT 副本按显示名称 ASCII 升序排列，传递 slug 和 Fast，�
 	assert.match(panel.value(CARD, "响应速度"), /Fast · 实测通过/);
 	panel.button("完成").click();
 	const entry = openChatGPTGroup(panel).find(el => el.getAttribute("data-id") === provider);
-	assert.equal(entry.querySelector(".l1").textContent, "ChatGPT · gpt-z");
-	assert.equal(entry.querySelector(".provider-account").textContent, account.label);
+	assert.equal(entry.querySelector(".l1").textContent, "gpt-z");
+	assert.equal(entry.querySelector(".provider-account"), null);
 	const meta = entry.querySelector(".provider-meta");
 	assert.equal(meta.querySelector(".provider-modes").textContent, "思考 默认速度 Fast");
 	assert.equal(meta.querySelector(".badge").textContent, "对话通过");
-	panel.button("取消").click();
+	entry.click();
+	const dialog = panel.section(CARD).querySelector(".editor-mask");
+	assert.equal(dialog.querySelector(".sheet-head").querySelector("strong").textContent, "模型设置");
+	assert.deepEqual(panel.labels(CARD), ["模型", "思考强度", "响应速度", "配置名称"]);
+	assert.doesNotMatch(dialog.textContent, /认证方式|管理账号|刷新账号|额度|API Key|hotmail/);
+	assert.equal(panel.input(CARD, "模型").value, "gpt-z");
+	assert.match(panel.value(CARD, "响应速度"), /Fast · 实测通过/);
+	panel.cardButton(CARD, "选择").click();
+	await panel.settle();
+	assert.deepEqual(panel.sheetItems(), ["First", "second"]);
+	assert.equal(panel.hasButton("多选"), false);
+	panel.button("second").click();
+	assert.equal(panel.input(CARD, "模型").value, "gpt-a");
+	panel.cardButton(CARD, "取消").click();
+	await panel.settle();
 	const options = task => panel.select("任务分配", task).children.map(item => item.value);
 	assert.ok(options("对话").includes(provider));
 	assert.ok(!options("绘图").includes(provider));
@@ -180,6 +196,28 @@ test("QX GPT 副本按显示名称 ASCII 升序排列，传递 slug 和 Fast，�
 	assert.equal(readSettings()[`Custom_${provider.slice(7)}_AccountSpeed`], "fast");
 	assert.equal(readSettings().OpenAIKey, "original-key");
 	assert.equal(readSettings()[`Custom_${provider.slice(7)}_AccountId`], account.id);
+});
+
+test("QX 二级添加模型沿用原 ChatGPT 账号，保留原型号和任务", async t => {
+	qx.reset();
+	saveAccounts(account);
+	unrefTimers(t);
+	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set: settings }) });
+	openChatGPTGroup(panel);
+	panel.button("添加模型").click();
+	assert.deepEqual(panel.labels(CARD), ["模型", "思考强度", "响应速度", "配置名称"]);
+	panel.type(panel.input(CARD, "模型"), "gpt-b");
+	panel.cardButton(CARD, "完成").click();
+	panel.button("保存").click();
+	await panel.settle();
+	const saved = readSettings();
+	const prefix = `Custom_${saved.CustomIds}_`;
+	assert.equal(saved[prefix + "AccountId"], account.id);
+	assert.equal(saved[prefix + "AuthType"], "chatgpt");
+	assert.equal(saved[prefix + "Model"], "gpt-b");
+	assert.equal(saved.OpenAIModel, "gpt-z");
+	assert.equal(saved.Provider, "openai");
+	assert.deepEqual(openChatGPTGroup(panel).map(row => row.querySelector(".l1").textContent), ["gpt-b", "gpt-z"]);
 });
 
 test("QX 多选 ChatGPT 模型只查询目录，保存后各配置共用账号并保留各自的 slug", async t => {
@@ -206,7 +244,7 @@ test("QX 多选 ChatGPT 模型只查询目录，保存后各配置共用账号�
 	assert.equal(panel.sheet(), null);
 	assert.equal(panel.section(CARD).querySelector(".editor-mask"), null);
 	const models = openChatGPTGroup(panel).map(el => el.querySelector(".l1").textContent);
-	assert.deepEqual(models.sort(), ["ChatGPT · gpt-a", "ChatGPT · gpt-z"]);
+	assert.deepEqual(models.sort(), ["gpt-a", "gpt-z"]);
 	panel.button("取消").click();
 	assert.deepEqual(readSettings(), original);
 	panel.button("保存").click();
@@ -346,7 +384,7 @@ test("QX 从普通模型列表选择绘图型号，查询和测试均使用独�
 		] : [{ b64_json: Buffer.from(fakePng(32, 32)).toString("base64") }] }),
 	}));
 	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set: settings }) });
-	panel.cardButton(CARD, "添加服务商").click();
+	panel.cardButton(CARD, "添加供应商").click();
 	panel.button("GPT").click();
 	panel.type(panel.input(CARD, "密钥"), "image-key");
 	panel.cardButton(CARD, "选择").click();

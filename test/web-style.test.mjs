@@ -140,7 +140,8 @@ test("模型搜索和筛选并排，能力图标靠右排列", () => {
 });
 
 test("设置列表截断长名称，选择器和概览支持换行、动态字体及安全区", () => {
-	assert.match(STYLE, /\.provider \.l1,\.provider p\.l2:not\(\.provider-account\)\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
+	assert.match(STYLE, /\.provider-group \.provider-account\{font-size:12px;font-weight:400;color:var\(--muted\)/);
+	assert.match(STYLE, /\.provider \.l1,\.provider p\.l2\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
 	assert.match(STYLE, /\.pick>\.grow,\.hero \.big,\.hero \.eyebrow\{overflow-wrap:anywhere;white-space:normal/);
 	assert.match(STYLE, /@supports \(font:-apple-system-body\)[\s\S]*font-size:max\(16px,1rem\)/);
 	assert.match(STYLE, /\.mask\.center\{[^}]+safe-area-inset-top[^}]+safe-area-inset-bottom/);

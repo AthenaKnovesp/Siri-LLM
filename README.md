@@ -56,9 +56,9 @@ QX 将长期凭据保存在 `$prefs`，其他脚本可能读取。使用前请�
 | [![iOS 千问扩展中的账号名与反馈入口](docs/screenshots/ios-qianwen.jpg)](docs/screenshots/ios-qianwen.jpg) | [![各项任务的模型、开关和请求统计](docs/screenshots/overview.png)](docs/screenshots/overview.png) | [![六份模型配置及对话、绘图、写作和识图的任务分配](docs/screenshots/models.png)](docs/screenshots/models.png) | [![等待时间、回答长度、账号名和日志等级](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
 
 <details>
-<summary>查看添加服务商、配置模型和编辑提示词的界面</summary>
+<summary>查看添加供应商、配置模型和编辑提示词的界面</summary>
 
-| 添加服务商 | 服务商配置 | 提示词 |
+| 添加供应商 | 供应商配置 | 提示词 |
 | :---: | :---: | :---: |
 | [![选择内置服务商、通用协议或常用服务](docs/screenshots/add-provider.png)](docs/screenshots/add-provider.png) | [![选择 ChatGPT 账号、模型、思考强度和响应速度，查看测试详情](docs/screenshots/configure.png)](docs/screenshots/configure.png) | [![查看 Siri 内置对话提示词或切换到自定义提示词](docs/screenshots/prompts.png)](docs/screenshots/prompts.png) |
 
@@ -83,8 +83,8 @@ ChatGPT 账号可判断绘图意图，出图需[另配支持绘图的 API Key �
 
 ### 模型与草稿
 
-- 「模型供应商」按品牌分组，ChatGPT 账号和 GPT API Key 分开列出，中转按地址分组。点开供应商可查看每个模型的档位和测试结果，单独编辑、测试或删除配置。
-- 添加服务商时，点模型旁的「选择 → 多选」，可用本次填写的地址和密钥为每个模型建立独立配置。分别设置档位、测试和分配任务。再次添加中转会保留原配置。
+- 「模型供应商」按品牌分组，ChatGPT 账号和 GPT API Key 分开列出，中转按地址分组。账号和中转地址脱敏显示在供应商名称下方。点开供应商可查看型号、档位和测试结果，点「添加模型」可沿用已有连接多选型号。点型号编辑模型设置，点「连接」修改账号或密钥。
+- 添加供应商时，点模型旁的「选择 → 多选」，可用本次填写的地址和密钥为每个模型建立独立配置。分别设置档位、测试和分配任务。再次添加中转会保留原配置。
 - 取消已测试的草稿不会替换原配置的测试资格。改名保留资格，换账号、密钥、地址、模型或实际请求参数需重新核对。保存期间新增的编辑保留为草稿。
 - 任务分配只提供兼容且通过相应测试的配置。各任务下拉框按显示名称的 ASCII 升序排列，「跟随对话」和「不画图」置顶。写作和识图可以跟随对话。关闭对话会暂停绘图并保留分配。只想停用绘图时选「不画图」。
 - 目录按显示名称的 ASCII 顺序排列，可按名称或请求 ID 搜索，「每系最新」用虚线标记同一规格的最新型号，旧型号仍可选。目录按账号、地址、协议与凭据隔离。刷新失败保留原列表和时间，Siri 正式请求无需另查目录。

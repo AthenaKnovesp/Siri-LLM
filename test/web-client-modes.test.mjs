@@ -30,7 +30,7 @@ test("Grok 默认显示预设 Low，手动改档不改变默认项，切换模�
 	choose(panel, "思考强度", "original");
 	await panel.settle();
 	assert.equal(panel.value(card, "思考强度"), "默认（Low）");
-	assert.equal(panel.input(card, "配置名称").attrs.placeholder, "Grok · grok-4.7");
+	assert.equal(panel.input(card, "配置名称").attrs.placeholder, "grok-4.7");
 	panel.type(panel.input(card, "模型"), "other-model");
 	panel.input(card, "模型").dispatch("change");
 	await panel.settle();
@@ -141,7 +141,7 @@ test("获取模型时取消选择后能切供应商，但需等同一面板的�
 	assert.match(panel.toast().textContent, /请稍后/);
 	callbacks[0](null, { status: 200 }, JSON.stringify({ data: [{ id: "alias", reasoning_efforts: ["low"] }] }));
 	await panel.settle();
-	panel.cardButton(card, "添加服务商").click();
+	panel.cardButton(card, "添加供应商").click();
 	panel.button("GPT").click();
 	assert.equal(panel.value(card, "供应商"), "GPT");
 	assert.doesNotMatch(option(panel, "思考强度", "low").textContent, /上游声明/);
@@ -209,7 +209,7 @@ test("按供应商选择独立档位，分配写作保留已有 Responses 接口
 	assert.doesNotMatch(panel.section("任务分配").textContent, /旧版设置/);
 	panel.choose(panel.select("任务分配", "写作"), "openai");
 	await panel.settle();
-	assert.equal(panel.value("任务分配", "对话"), "中转 · alias · Low · Fast");
+	assert.equal(panel.value("任务分配", "对话"), "alias · Low · Fast");
 	panel.button("保存").click();
 	await panel.settle();
 	assert.deepEqual(readSettings(), { RelayEffort: "low", ComposeProvider: "openai", OpenAISpeed: "standard" });
@@ -236,7 +236,7 @@ test("更换对话配置时，跟随对话的旧任务不带入旧模型与档�
 	await panel.settle();
 	assert.deepEqual(readSettings(), { Provider: "openai" });
 	assert.doesNotMatch(panel.section("任务分配").textContent, /legacy-eye/);
-	assert.match(panel.value("任务分配", "识图"), /Grok/);
+	assert.equal(panel.value("任务分配", "识图"), "grok-4.7");
 });
 
 test("中转切换账号和模型后自动识别规格，晚到的上一个账号能力不覆盖新草稿", async () => {

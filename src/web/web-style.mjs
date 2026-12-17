@@ -65,10 +65,12 @@ button.row{border:0;background:none;text-align:left}
 .row.pick:active,.row.tpl:active,.row:is(.provider,.provider-group):active{background:var(--soft)}
 .provider-item{display:flex;align-items:center}
 .row:is(.provider,.provider-group){min-width:0;gap:10px;padding:12px 8px 12px 18px}
+.edit-provider{min-height:44px;min-width:44px}
 .delete-provider{display:grid;place-items:center;flex:none;width:44px;height:44px;margin-right:6px;border:0;border-radius:12px;background:none;color:var(--bad)}
 .delete-provider:is(:hover,:active){background:var(--thin)}
 .row:is(.provider,.provider-group) .l1{font-size:15px}
-.provider-group .l2,.provider .l1,.provider p.l2:not(.provider-account){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.provider-group .provider-account{font-size:12px;font-weight:400;color:var(--muted)}
+.provider-group .l2,.provider .l1,.provider p.l2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pick>.grow,.hero .big,.hero .eyebrow{overflow-wrap:anywhere;white-space:normal}
 .provider-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:4px}
 .provider-meta .badge{margin-left:auto;padding-inline:8px}

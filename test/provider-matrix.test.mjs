@@ -47,7 +47,7 @@ function checkAuth(headers, format, id, local) {
 
 // 只替换上游 HTTP。每个入口使用独立存储，从面板添加配置，保存后用 Siri 脚本重读并追问。
 for (const { id, name, builtin, group, format, url, model } of [...brands, ...TEMPLATES]) {
-	test(`添加服务商 → 测试连接 → 分配任务 → Siri 追问：${name}（${format}）`, async t => {
+	test(`添加供应商 → 测试连接 → 分配任务 → Siri 追问：${name}（${format}）`, async t => {
 		const azure = format === "azure";
 		const local = group === "本机";
 		const base = url || (azure ? "https://example.openai.azure.com" : local ? "http://192.168.1.2:1234/v1" : "https://relay.test/v1");
@@ -61,7 +61,7 @@ for (const { id, name, builtin, group, format, url, model } of [...brands, ...TE
 		});
 
 		const panel = await openPanel();
-		panel.cardButton(CARD, "添加服务商").click();
+		panel.cardButton(CARD, "添加供应商").click();
 		if (builtin) panel.button(name).click();
 		else panel.pickTemplate(name);
 		await panel.settle();

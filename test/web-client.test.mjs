@@ -171,7 +171,7 @@ test("概览：未填密钥的可用中转正常列出模型，不标红", async
 test("概览：其他服务商有密钥时只提示检查，不代替用户切换", async () => {
 	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set: { ClaudeKey: "hidden-key" } }) });
 	assert.equal(panel.page(), "概览");
-	assert.match(panel.hero().querySelector(".banner").textContent, /其他服务商已填写密钥/);
+	assert.match(panel.hero().querySelector(".banner").textContent, /其他供应商已填写密钥/);
 	panel.button("模型设置").click();
 	assert.equal(panel.page(), "模型");
 	assert.equal(panel.value("模型供应商", "供应商"), "Grok");
@@ -205,7 +205,7 @@ test("概览：「统计数据」显示成功率（带进度条和颜色）、�
 	assert.equal(tiles["请求"].value, "3");
 	assert.equal(tiles["请求"].note, "已放行 1 次");
 	assert.equal(tiles["余额"].value, "—");
-	assert.equal(tiles["余额"].note, "这家服务商查不了");
+	assert.equal(tiles["余额"].note, "这家供应商查不了");
 	assert.equal(tiles["平均耗时"].value, "3.0 秒", "只算成功的：(2 秒 + 4 秒) ÷ 2");
 
 	const log = panel.log();
@@ -323,7 +323,7 @@ test("概览：接管草稿同步锁定分配、测试、提示词与账号名�
 	assert.equal(panel.input("通用", "账号名").value, "账号");
 	panel.go("模型");
 	assert.equal(panel.select("任务分配", "写作").disabled, false);
-	assert.match(panel.value("任务分配", "写作"), /Claude/);
+	assert.equal(panel.value("任务分配", "写作"), "claude-sonnet-5-5");
 	panel.go("提示词");
 	panel.expand("写作工具提示词");
 	assert.equal(panel.area("写作工具提示词").value, "写作草稿");
@@ -522,7 +522,7 @@ test("未添加时显示空列表，弹窗可取消、完成和继续编辑，�
 	const title = "模型供应商";
 	const card = () => panel.section(title);
 	const add = () => {
-		panel.cardButton(title, "添加服务商").click();
+		panel.cardButton(title, "添加供应商").click();
 		panel.button("GPT").click();
 	};
 	assert.ok(card().querySelector(".empty"));
@@ -538,7 +538,7 @@ test("未添加时显示空列表，弹窗可取消、完成和继续编辑，�
 	panel.type(panel.input(title, "模型"), "gpt-demo");
 	panel.choose(panel.select(title, "思考强度"), "high");
 	panel.choose(panel.select(title, "响应速度"), "fast");
-	assert.equal(panel.input(title, "配置名称").attrs.placeholder, "GPT · gpt-demo · High · Fast");
+	assert.equal(panel.input(title, "配置名称").attrs.placeholder, "gpt-demo · High · Fast");
 	panel.type(panel.input(title, "配置名称"), "日常");
 	panel.choose(panel.select(title, "思考强度"), "low");
 	assert.equal(panel.input(title, "配置名称").value, "日常");
@@ -552,7 +552,7 @@ test("未添加时显示空列表，弹窗可取消、完成和继续编辑，�
 	const entry = openOnlyProvider(panel);
 	assert.ok(entry.querySelector("svg"));
 	assert.equal(entry.querySelector(".l1").textContent, "日常");
-	assert.equal(entry.querySelector(".l2").textContent, "GPT · gpt-demo");
+	assert.equal(entry.querySelector(".l2").textContent, "gpt-demo");
 	const levels = () => panel.sheet().querySelector(".provider-modes").children.map(el => el.textContent);
 	assert.deepEqual(levels(), ["思考 Low", "速度 Fast"]);
 	assert.equal(entry.querySelector(".badge").textContent, "未测试");
@@ -561,13 +561,38 @@ test("未添加时显示空列表，弹窗可取消、完成和继续编辑，�
 	panel.type(panel.input(title, "配置名称"), "");
 	panel.choose(panel.select(title, "响应速度"), "original");
 	panel.cardButton(title, "完成").click();
-	assert.equal(openOnlyProvider(panel).querySelector(".l1").textContent, "GPT · gpt-demo");
+	assert.equal(openOnlyProvider(panel).querySelector(".l1").textContent, "gpt-demo");
 	assert.deepEqual(levels(), ["思考 Low", "速度 默认"]);
 	panel.sheet().click();
 	panel.button("保存").click();
 	await panel.settle();
-	assert.equal(openOnlyProvider(panel).querySelector(".l1").textContent, "GPT · gpt-demo");
+	assert.equal(openOnlyProvider(panel).querySelector(".l1").textContent, "gpt-demo");
 	assert.deepEqual(levels(), ["思考 Low", "速度 默认"]);
+});
+
+test("点模型只编辑型号、档位和名称，手填换型后仍用原中转地址和密钥，连接入口单独可用", async t => {
+	const panel = await openPanel({ args: { ...RELAY, RelayKey: "original-key" } });
+	const title = "模型供应商";
+	const sent = mockConnections(t);
+	openOnlyProvider(panel).click();
+	assert.deepEqual(panel.labels(title), ["模型", "思考强度", "响应速度", "配置名称"]);
+	assert.equal(panel.input(title, "模型").value, "m1");
+	panel.type(panel.input(title, "模型"), "m2");
+	await testConnection(panel);
+	assert.equal(sent[0].url, RELAY.RelayURL + "/chat/completions");
+	assert.equal(sent[0].headers.Authorization, "Bearer original-key");
+	assert.equal(JSON.parse(sent[0].body).model, "m2");
+	panel.cardButton(title, "完成").click();
+	panel.button("保存").click();
+	await panel.settle();
+	assert.deepEqual(readSettings(), { RelayModel: "m2" });
+	const connection = openOnlyProvider(panel).parent.querySelector(".edit-provider");
+	assert.equal(connection.textContent, "连接");
+	connection.click();
+	assert.equal(panel.input(title, "地址").value, "");
+	assert.match(panel.input(title, "地址").attrs.placeholder, /1\*{3}/);
+	assert.equal(panel.input(title, "密钥").attrs.placeholder, "已填写");
+	assert.equal(panel.input(title, "模型").value, "m2");
 });
 
 test("模型供应商默认只显示常用项，中转显示地址，切换编辑对象不会切换对话", async t => {
@@ -575,12 +600,13 @@ test("模型供应商默认只显示常用项，中转显示地址，切换编�
 	mockConnections(t);
 	const groups = panel.section("模型供应商").findAll(el => el.hasClass("provider-group"));
 	assert.deepEqual(groups.map(group => group.querySelector(".l1").textContent), ["Grok", "中转"]);
-	assert.equal(groups[1].querySelector(".l2").textContent, RELAY.RelayURL);
+	assert.match(groups[1].querySelector(".l2").textContent, /^http:\/\/1\*{3} · [a-f0-9]{6}$/);
 	const relayLabels = ["供应商", "地址", "密钥", "模型", "思考强度", "响应速度", "配置名称"];
 	assert.deepEqual(panel.labels("模型供应商"), relayLabels);
 	assert.equal(panel.section("任务分配").querySelector(".card-head").getAttribute("aria-expanded"), "true");
 	assert.deepEqual(panel.titles(), ["模型供应商", "任务分配"]);
-	assert.equal(panel.input("模型供应商", "地址").value, "http://127.0.0.1:1/v1");
+	assert.equal(panel.input("模型供应商", "地址").value, "");
+	assert.doesNotMatch(panel.dump(), /127\.0\.0\.1/);
 	assert.equal(panel.input("模型供应商", "模型").value, "m1");
 	assert.equal(panel.input("模型供应商", "模型").attrs.placeholder, "必填");
 	const editor = () => panel.section("模型供应商").querySelector(".editor-mask");
@@ -599,14 +625,14 @@ test("模型供应商默认只显示常用项，中转显示地址，切换编�
 	assert.equal(panel.value("模型供应商", "供应商"), "Grok");
 	assert.deepEqual(
 		panel.select("模型供应商", "供应商").children.map(option => option.textContent),
-		["Grok", "Claude", "GPT", "Gemini", "DeepSeek", "中转", "+ 添加服务商……"],
+		["Grok", "Claude", "GPT", "Gemini", "DeepSeek", "中转", "+ 添加供应商……"],
 	);
 	panel.expand("任务分配");
-	assert.equal(panel.value("任务分配", "对话"), "中转 · m1");
+	assert.equal(panel.value("任务分配", "对话"), "m1");
 	panel.choose(panel.select("任务分配", "对话"), "grok");
 	assert.equal(panel.barCount(), "1 项未保存");
 	panel.choose(panel.select("模型供应商", "供应商"), "relay");
-	assert.equal(panel.value("任务分配", "对话"), "Grok · grok-4.7");
+	assert.equal(panel.value("任务分配", "对话"), "grok-4.7");
 	panel.choose(panel.select("任务分配", "对话"), "relay");
 	assert.equal(panel.barShown(), false);
 	assert.deepEqual(panel.labels("模型供应商"), relayLabels);
@@ -621,9 +647,9 @@ test("内置供应商的配置名称常驻在响应速度下方，重命名即�
 	assert.deepEqual(options(), []);
 	assert.equal(panel.select("任务分配", "对话").disabled, true);
 	await testConnection(panel);
-	assert.deepEqual(options(), ["Grok · grok-4.7"]);
+	assert.deepEqual(options(), ["grok-4.7"]);
 	const input = panel.input(card, "配置名称");
-	assert.equal(input.attrs.placeholder, "Grok · grok-4.7");
+	assert.equal(input.attrs.placeholder, "grok-4.7");
 	panel.type(input, "日常问答");
 	assert.deepEqual(options(), ["日常问答"]);
 	assert.equal(panel.value("任务分配", "对话"), "日常问答");
@@ -725,6 +751,7 @@ test("密钥：已保存的只显示占位，不动它就不会提交，输入�
 test("密钥：同源路径调整保留草稿，换源立即清除，HTTP 地址提示明文风险", async () => {
 	const panel = await openPanel({ args: { ...RELAY, RelayURL: "https://example.test/v1", RelayKey: "saved" } });
 	const input = name => panel.input("模型供应商", name);
+	panel.type(input("地址"), "https://example.test/v1");
 	panel.type(input("密钥"), "new-secret");
 	panel.type(input("地址"), "https://EXAMPLE.test:443/v2");
 	assert.equal(input("密钥").value, "new-secret");
@@ -915,7 +942,7 @@ test("选择模型：弹出列表（按字母排序），可以搜索，点一�
 	const before = panel.calls.length;
 	panel.cardButton("模型供应商", "选择").click();
 	assert.ok(panel.sheet(), "马上弹出，先显示等待");
-	assert.match(panel.sheet().textContent, /正在向服务商获取模型列表/);
+	assert.match(panel.sheet().textContent, /正在向供应商获取模型列表/);
 	await panel.settle();
 
 	assert.deepEqual(panel.calls[before], { action: "models", url: "api/models", body: { values: { RelayKey: "key-for-listing" }, target: "chat", editingProvider: "relay" }, headers: panel.calls[before].headers, method: "POST", credentials: "omit" });
@@ -1039,7 +1066,7 @@ test("任务分配：检测与对应配置同组，折叠后重新展开保留�
 		["写作", "测试写作"],
 		["识图", "测试识图"],
 	]);
-	assert.equal(panel.value(title, "绘图"), "中转 · img");
+	assert.equal(panel.value(title, "绘图"), "img");
 	assert.equal(panel.row(title, "绘图").querySelector(".check-action").disabled, false);
 	assert.match(card.textContent, /含实际绘图，可能收费/);
 	panel.row(title, "对话").querySelector(".check-action").click();
@@ -1077,11 +1104,11 @@ test("绘图任务只列出目录声明能输出图片且已测试的双模模�
 	await panel.settle();
 	assert.deepEqual(options(), ["不画图"], "新选的双模模型还未测试");
 	await testConnection(panel);
-	assert.deepEqual(options(), ["不画图", "中转 · dual"]);
+	assert.deepEqual(options(), ["不画图", "dual"]);
 
 	panel.choose(panel.select("任务分配", "绘图"), "relay");
-	assert.equal(panel.value("任务分配", "绘图"), "中转 · dual");
-	assert.equal(panel.value("任务分配", "对话"), "中转 · dual");
+	assert.equal(panel.value("任务分配", "绘图"), "dual");
+	assert.equal(panel.value("任务分配", "对话"), "dual");
 	assert.equal(testButton().disabled, false);
 
 	assert.deepEqual(panel.labels("任务分配"), ["对话", "绘图", "写作", "识图"]);
@@ -1089,7 +1116,7 @@ test("绘图任务只列出目录声明能输出图片且已测试的双模模�
 	panel.choose(panel.select("模型供应商", "供应商"), "grok");
 	assert.equal(panel.hasRow("模型供应商", "绘图模型"), false);
 	assert.equal(panel.input("模型供应商", "密钥").attrs.placeholder, "已填写");
-	assert.equal(panel.value("任务分配", "对话"), "中转 · dual");
+	assert.equal(panel.value("任务分配", "对话"), "dual");
 	assert.equal(panel.hasButton("清除密钥"), false);
 
 	panel.choose(panel.select("任务分配", "绘图"), "");
@@ -1444,7 +1471,7 @@ test("维护：「恢复为模块参数」先确认，点取消什么都不做�
 
 	panel.cardButton("维护", "恢复为模块参数").click();
 	assert.equal(panel.dialog().querySelector("h3").textContent, "恢复为模块参数");
-	assert.match(panel.dialog().textContent, /清掉面板里保存的设置，改用 Surge 模块参数里填的值？\n自定义服务商会保留。/);
+	assert.match(panel.dialog().textContent, /清掉面板里保存的设置，改用 Surge 模块参数里填的值？\n自定义供应商会保留。/);
 	panel.answer("取消");
 	panel.cardButton("维护", "请求统计").click();
 	assert.match(panel.dialog().textContent, /清除累计请求次数/);

@@ -1,16 +1,60 @@
 import { isQX } from "../security/chatgpt.mjs";
 import { resolveConfig, resolveImageConfig } from "../config/config.mjs";
-import { customName, customProviderId, parseIds, parseProviderId } from "../config/custom.mjs";
+import { customName, customProviderId, parseBody, parseIds, parseProviderId } from "../config/custom.mjs";
+import { origin } from "../config/urls.mjs";
 import { isEnabled } from "../features/features.mjs";
 import { readState } from "../core/state.mjs";
 import { checkModes, modeContext } from "../models/mode-view.mjs";
 import { TASKS } from "../models/modes.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../config/providers.mjs";
-import { persistSettings, settingsSnapshot } from "../config/settings.mjs";
+import { loadArgs, persistSettings, settingsSnapshot } from "../config/settings.mjs";
 import { BLOCKED, ORIGIN_ERROR } from "../security/credentials.mjs";
 import { isSettingName, normalizeValues, validateBalanceSettings } from "../config/settings-rules.mjs";
-import { modeTarget, providerConfig, ApiError } from "./api-common.mjs";
+import { modeTarget, providerConfig, providerIds, ApiError } from "./api-common.mjs";
 import { buildView, connectionStatus } from "./view.mjs";
+
+// From 仅用于草稿。已保存的地址和凭据在本机复制，前端不能指定跨站目标或覆盖已有配置。
+function panelValues(raw, remove = []) {
+	const input = raw && typeof raw === "object" && !Array.isArray(raw) ? { ...raw } : raw;
+	const copies = [];
+	for (const name of Object.keys(input ?? {})) {
+		const match = /^Custom_([a-z0-9]{3,12})_From$/.exec(name);
+		if (!match) continue;
+		copies.push([match[1], input[name]]);
+		delete input[name];
+	}
+	const { values, errors } = normalizeValues(input);
+	if (errors.length) throw new ApiError(errors.map(item => item.error).join("\n"));
+	if (!copies.length) return values;
+	const saved = loadArgs(), sources = providerIds(saved), ids = parseIds(values.CustomIds);
+	for (const [id, from] of copies) {
+		const to = customName(id, "");
+		if (!ids.includes(id) || sources.includes(customProviderId(id)) || !sources.includes(from) || remove.some(name => name.startsWith(to))) {
+			throw new ApiError("无效的供应商连接。");
+		}
+		const prefix = PROVIDERS[from]?.arg ?? customName(parseProviderId(from), "");
+		const builtin = PROVIDERS[from] && from !== "relay" ? from : saved[prefix + "Builtin"];
+		if (saved[BLOCKED]?.has(from) || (values[to + "Builtin"] || "") !== (builtin || "") ||
+			saved[prefix + "AuthType"] === "chatgpt" || values[to + "AuthType"] === "chatgpt") throw new ApiError("供应商连接已变更。");
+		if (!builtin) {
+			const url = saved[prefix + "URL"];
+			if (url) values[to + "URL"] ??= url;
+			if (origin(values[to + "URL"]) !== origin(url)) throw new ApiError(ORIGIN_ERROR);
+		}
+		for (const field of ["Key", "Headers", "Body"]) {
+			const value = saved[prefix + field];
+			if (!value) continue;
+			if (field !== "Body") values[to + field] ??= value;
+			else {
+				const body = parseBody(value);
+				if (!body.ok) throw new ApiError(body.error);
+				delete body.value.model;
+				if (Object.keys(body.value).length) values[to + field] ??= JSON.stringify(body.value);
+			}
+		}
+	}
+	return values;
+}
 
 /**
  * 把面板里还没保存的修改盖在当前设置上，得到「现在保存会是什么样」的参数。
@@ -19,9 +63,7 @@ import { buildView, connectionStatus } from "./view.mjs";
  * @throws {ApiError} 草稿里有不合规矩的值时
  */
 export function draftArgs(values) {
-	const { values: clean, errors } = normalizeValues(values ?? {});
-	if (errors.length > 0) throw new ApiError(errors.map(item => item.error).join("\n"));
-	const { args } = settingsSnapshot({ set: clean });
+	const { args } = settingsSnapshot({ set: panelValues(values ?? {}) });
 	validateProviders(args);
 	return args;
 }
@@ -135,9 +177,8 @@ function validateAssignments(view, args, previous) {
  */
 export function save({ set = {}, remove = [], panel = false }) {
 	if (typeof panel !== "boolean") throw new ApiError("面板保存参数无效。");
-	const { values, errors } = normalizeValues(set);
-	if (errors.length > 0) throw new ApiError(errors.map(item => item.error).join("\n"));
 	if (!Array.isArray(remove) || remove.some(name => typeof name !== "string" || !isSettingName(name))) throw new ApiError("要恢复的设置项不对。");
+	const values = panelValues(set, remove);
 	const snapshot = settingsSnapshot({ set: values, remove }, true);
 	const { args, previous } = snapshot;
 	validateProviders(args);

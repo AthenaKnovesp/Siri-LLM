@@ -144,7 +144,8 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 - `Provider`、`ComposeProvider`、`VisionProvider`、`ImageProvider` 保存任务分配。编辑对象仅在前端记录，获取模型和测试时临时传入相应的配置。保存时发生档位冲突，接口返回 `providerId` 和可选的 `task`，用于定位错误。
 - 内置服务使用品牌参数前缀。新增配置使用 `Custom_<编号>_` 前缀，`Builtin` 指向官方预设，留空表示自定义服务。每份配置保存自己的 `Name`、`Model`、`Key`、`Effort`、`Speed` 和适用的 `ImageModel`。任务只引用配置，写作和识图留空时跟随对话。旧版全局档位、任务档位和任务模型覆盖不再参与解析。`original` 使用请求体、服务商预设或上游默认值。
 - 面板按品牌展示供应商，ChatGPT 账号与 GPT API Key 分组显示，中转按地址分组。点开供应商后按配置展示各模型的档位、测试结果及编辑和删除入口。分组仅用于展示，每份配置仍独立保存、测试和分配。
-- 添加服务商时多选模型，面板按模型生成独立草稿，沿用本次填写的地址和密钥。每份配置单独测试和分配，创建草稿不会自动调用模型。重复添加中转会使用新的自定义配置。品牌副本与自定义配置合计最多 20 份。
+- 已保存的中转地址只向面板返回脱敏标识。沿用已有连接添加模型时，草稿用 `Custom_<id>_From` 指定来源，脚本核对来源、新配置编号、品牌及地址同源性后在本地复制凭据。来源字段不持久化。
+- 添加供应商时多选模型，面板按模型生成独立草稿，沿用本次填写的地址和密钥。每份配置单独测试和分配，创建草稿不会自动调用模型。重复添加中转会使用新的自定义配置。品牌副本与自定义配置合计最多 20 份。
 - GPT API Key 默认使用 Responses，可选 Chat Completions。仅 QX 的 GPT 配置可使用 ChatGPT 账号，固定 Responses，速度独立读取 `AccountSpeed`，默认不指定，Fast 请求 `service_tier: "priority"`。其他官方服务用 API Key，自建接口可免密。
 - `state` 和 `model-capabilities` 返回 `targets` 中的实际目标，另给出连接通过的 `testedProviders`、支持图片输入的 `visionProviders`、按配置 ID 记录可出图型号和纯绘图标记的 `imageProviders`、能带工具的 `toolProviders` 和冲突原因 `toolIssues`。文字配置先核对本机 `connectionId`，再检查目标组合的档位。改名不改变连接指纹，清除统计保留测试记录。纯绘图配置单独核对绘图指纹。
 - `models` 返回 `models`、`hidden`、`cache` 及可选 `warning`。`model-capabilities` 接受草稿 `values`、任务 `target`（`chat`、`compose`、`vision`）及可选的 `editingProvider`。两者共享目录，`force: true` 手动刷新。能力接口的 `cacheOnly: true` 只读本机，不能同时强制刷新。`state.modes` 给出已保存配置的三项预览。

@@ -101,6 +101,59 @@ test("state：原品牌和别名分别返回，副本按任务读取独立配置
 	assert.deepEqual(view.modes.compose.preview, { format: "responses", tools: false, selectedEffort: "high", selectedSpeed: "fast", effort: "high", speed: "fast" });
 });
 
+test("新增模型：草稿沿用已保存的连接，保存时复制凭据并保留新型号，面板只返回脱敏地址", async () => {
+	fresh({});
+	const original = {
+		Provider: "relay", RelayURL: "https://relay-private.test/tenant", RelayKey: "secret-relay", RelayModel: "chat",
+		CustomIds: "abc", Custom_abc_URL: "https://relay-other.test/tenant", Custom_abc_Key: "secret-other", Custom_abc_Model: "old",
+		Custom_abc_Headers: "X-Project: secret-header", Custom_abc_Body: '{"model":"old","access_token":"secret-body","temperature":0.5}',
+	};
+	const initial = await api("save", { set: original });
+	const set = {
+		CustomIds: "abc,one,two", Custom_one_From: "relay", Custom_one_Model: "writer",
+		Custom_two_From: "custom:abc", Custom_two_Model: "reader",
+	};
+	const draft = await api("model-capabilities", { values: set, editingProvider: "custom:two", cacheOnly: true });
+	assert.equal(draft.model, "reader");
+	assert.deepEqual(readSettings(), original);
+	const saved = await api("save", { set, panel: true });
+	const state = await api("state");
+	for (const view of [initial, draft, saved, state]) {
+		assert.doesNotMatch(JSON.stringify(view), /relay-private|relay-other|tenant|secret-(?:relay|other|header|body)/);
+		assert.match(view.addresses.relay, /r\*{3}/);
+		assert.notEqual(view.addresses.relay, view.addresses["custom:abc"]);
+		if (view !== initial) {
+			assert.equal(view.addresses["custom:one"], view.addresses.relay);
+			assert.equal(view.addresses["custom:two"], view.addresses["custom:abc"]);
+		}
+	}
+	assert.deepEqual(readSettings(), {
+		...original, CustomIds: set.CustomIds,
+		Custom_one_Model: "writer", Custom_one_URL: original.RelayURL, Custom_one_Key: original.RelayKey,
+		Custom_two_Model: "reader", Custom_two_URL: original.Custom_abc_URL, Custom_two_Key: original.Custom_abc_Key,
+		Custom_two_Headers: original.Custom_abc_Headers, Custom_two_Body: '{"access_token":"secret-body","temperature":0.5}',
+	});
+});
+
+test("新增模型：草稿和保存均拒绝无效来源、已有目标、跨站及更换品牌，失败不写入", async () => {
+	fresh({});
+	const original = {
+		RelayURL: "https://relay-private.test/v1", RelayKey: "secret-relay", RelayModel: "chat",
+		CustomIds: "old", Custom_old_URL: "https://other.test", Custom_old_Key: "secret-old", Custom_old_Model: "existing",
+	};
+	await api("save", { set: original });
+	const copy = { CustomIds: "old,new", Custom_new_From: "relay", Custom_new_Model: "writer" };
+	for (const set of [
+		{ ...copy, Custom_new_From: "custom:missing" }, { ...copy, Custom_new_From: ["relay"] },
+		{ ...copy, CustomIds: "old" }, { CustomIds: "old", Custom_old_From: "relay" },
+		{ ...copy, Custom_new_URL: "https://other.test/v1" }, { ...copy, Custom_new_Builtin: "openai" },
+	]) {
+		await rejects(api("model-capabilities", { values: set, cacheOnly: true }), 400, /连接|地址/);
+		await rejects(api("save", { set }), 400, /连接|地址/);
+		assert.deepEqual(readSettings(), original);
+	}
+});
+
 test("save：内置副本只允许 GPT 手动指定两种官方格式，自定义服务商不受影响", async () => {
 	fresh({});
 	const save = (builtin, format) => api("save", { set: { CustomIds: "abc", Custom_abc_Builtin: builtin, Custom_abc_Format: format } });

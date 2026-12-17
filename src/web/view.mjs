@@ -7,7 +7,8 @@ import { DEFAULT_COMPOSE_PROMPT } from "../features/compose.mjs";
 import { TIMEOUT, defaultSystemPrompt, resolveConfig, resolveImageConfig } from "../config/config.mjs";
 import { USER_AGENT } from "../core/constants.mjs";
 import { CUSTOM_FIELDS, FORMATS, MAX_CUSTOM, TEMPLATES, customName, parseBody, parseHeaders, parseIds, parseProviderId } from "../config/custom.mjs";
-import { origin } from "../config/urls.mjs";
+import { digest } from "../security/digest.mjs";
+import { normalizeRelayURL, origin } from "../config/urls.mjs";
 import { time } from "../core/deps.mjs";
 import { describeFeatures } from "../features/features.mjs";
 import { configId } from "../llm/index.mjs";
@@ -205,7 +206,11 @@ export function connectionStatus(args, state, cache = {}) {
 	const { connections = [], imageTests = [] } = state;
 	const testedProviders = [], toolProviders = [], visionProviders = [], toolIssues = {};
 	const imageProviders = drawingModels(args, cache);
+	const addresses = {};
 	for (const id of providerIds(args)) {
+		const prefix = PROVIDERS[id]?.arg ?? customName(parseProviderId(id), "");
+		const url = normalizeRelayURL(args[prefix + "URL"] || "");
+		if (url) addresses[id] = origin(url).replace(/(\/\/.).*/, "$1***") + " · " + digest(url).slice(0, 6);
 		const saved = connections.filter(entry => entry.provider === id);
 		if (!saved.length && !imageTests.some(entry => entry.provider === id)) continue;
 		const cfg = providerConfig(args, id, cache);
@@ -228,7 +233,7 @@ export function connectionStatus(args, state, cache = {}) {
 		if (check.conflict || check.pending) toolIssues[id] = check.conflict || check.pending;
 		else toolProviders.push(id);
 	}
-	return { testedProviders, toolProviders, visionProviders, imageProviders, toolIssues };
+	return { testedProviders, toolProviders, visionProviders, imageProviders, addresses, toolIssues };
 }
 
 /**
@@ -243,7 +248,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache = {}) {
 	const secrets = {};
 	const describeValue = (name, value = "") => {
 		if (name.endsWith("Key")) secrets[name] = args[name] ? { hint: "" } : null;
-		else if (name.endsWith("URL") && !origin(args[name])) values[name] = "";
+		else if (name.endsWith("URL")) values[name] = "";
 		else values[name] = args[name] ?? value;
 	};
 	for (const [name, value] of Object.entries(ARGUMENT_DEFAULTS)) describeValue(name, value);

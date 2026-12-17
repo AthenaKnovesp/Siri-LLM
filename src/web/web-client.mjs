@@ -10,6 +10,7 @@ const { outputFiles } = buildSync({
 	target: "es2022",
 	charset: "utf8",
 	minifyWhitespace: true,
+	minifySyntax: true,
 	legalComments: "none",
 });
 export const client = `function client(boot){"use strict";${outputFiles[0].text}}`;

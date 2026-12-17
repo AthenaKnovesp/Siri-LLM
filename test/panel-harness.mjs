@@ -70,9 +70,9 @@ export async function openPanel({ args = {}, app: tool, seed, runner, transport 
 		const active = card.findAll(el => el.hasClass("provider-group") && current(el))[0];
 		if (active) {
 			active.click();
-			panel.sheet().findAll(el => el.hasClass("provider") && current(el))[0].click();
+			panel.sheet().findAll(el => el.hasClass("provider") && current(el))[0].parent.querySelector(".edit-provider").click();
 		} else {
-			panel.cardButton(title, "添加服务商").click();
+			panel.cardButton(title, "添加供应商").click();
 			panel.button("Grok").click();
 		}
 		return panel.section(title);
@@ -188,7 +188,7 @@ export async function openPanel({ args = {}, app: tool, seed, runner, transport 
 		// ---- 按钮、保存栏、提示、弹层 ----
 		/** 卡片里的按钮（几张卡片都有同名按钮时用它） */
 		cardButton(title, text) {
-			const found = (text === "添加服务商" ? panel.section(title) : form(title)).findAll(isButton(text))[0];
+			const found = (text === "添加供应商" ? panel.section(title) : form(title)).findAll(isButton(text))[0];
 			assert.ok(found, `卡片「${title}」里没有按钮「${text}」`);
 			return found;
 		},
@@ -206,7 +206,7 @@ export async function openPanel({ args = {}, app: tool, seed, runner, transport 
 		sheet: () => layer.querySelector(".sheet-mask"),
 		/** 弹层里能点的模型名 */
 		sheetItems: () => (layer.querySelector(".sheet-mask")?.findAll(element => element.hasClass("pick")) ?? []).map(element => element.textContent),
-		/** 添加服务商的模板列表：每一行的名字和说明 */
+		/** 添加供应商的模板列表：每一行的名字和说明 */
 		templateItems: () => (layer.querySelector(".sheet-mask")?.findAll(element => element.hasClass("tpl")) ?? []).map(element => [element.querySelector(".l1").textContent, element.querySelector(".l2").textContent]),
 		/** 点模板列表里的一项 */
 		pickTemplate(name) {

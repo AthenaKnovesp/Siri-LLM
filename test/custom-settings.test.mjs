@@ -257,7 +257,7 @@ test("save + state：保存的自定义服务商出现在 values 里，密钥只
 	assert.equal(view.values.CustomIds, ID);
 	assert.deepEqual(
 		["Name", "Format", "URL", "Model", "Vision", "UserAgent", "TokensField"].map(field => view.values[C(field)]),
-		["我的中转", "openai", "https://r.test/v1", "m1", "no", "UA/1", "max_completion_tokens"],
+		["我的中转", "openai", "", "m1", "no", "UA/1", "max_completion_tokens"],
 	);
 	assert.deepEqual(view.secrets[C("Key")], { hint: "" });
 	assert.ok(!(C("Key") in view.values));
