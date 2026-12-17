@@ -127,6 +127,7 @@ button.row{border:0;background:none;text-align:left}
 .page[data-page=settings] .legal-fields .value{white-space:normal;overflow:visible;text-overflow:clip}
 .performance-list{display:grid;gap:10px}
 .page[data-page=settings] .performance-list .check-body{margin:0;white-space:pre-line;overflow:visible;text-overflow:clip}
+.page[data-page=settings] .account-variables{font-size:.8rem;font-weight:400;white-space:pre-line;overflow:visible;text-overflow:clip}
 .value.good{color:var(--good)}
 .value.bad{color:var(--bad)}
 .row input,.search{display:block;flex:1;width:100%;min-width:0;height:44px;padding:0 14px;border:1px solid var(--line-strong);border-radius:14px;outline:0;background:var(--field);color:var(--text);font-size:16px;-webkit-appearance:none;appearance:none;transition:border-color .15s,box-shadow .15s}
