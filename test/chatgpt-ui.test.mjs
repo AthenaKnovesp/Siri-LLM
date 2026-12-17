@@ -38,6 +38,12 @@ test("QX 账号名默认使用对话供应商和脱敏邮箱，设置页列出�
 	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set: settings }) });
 	assert.equal(panel.input("通用", "账号名").value, "{provider} · {account} · {balance}");
 	assert.match(panel.section("通用").textContent, /\{account\} ChatGPT 脱敏邮箱/);
+	const help = panel.section("通用").querySelector(".account-variables");
+	assert.deepEqual(help.children.slice(0, -1).map(line => [line.tagName, line.textContent]), [
+		["DIV", "{provider} 服务商"], ["DIV", "{account} ChatGPT 脱敏邮箱"],
+		["DIV", "{model} 模型"], ["DIV", "{balance} 余额"], ["DIV", "{status} 状态"],
+		["DIV", "{latency} 最近成功耗时"], ["DIV", "{count} 累计请求数"],
+	]);
 });
 
 test("QX 登录只传短期票据，返回时刷新账号并保留草稿，取消不修改原配置", async () => {

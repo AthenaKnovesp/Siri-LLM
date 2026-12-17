@@ -868,8 +868,9 @@ function mount(boot) {
 		return card({ title: "通用" }, list([...rows, staticRow("说明", help)]),
 			div("row block", h("details", {},
 				h("summary", { class: "check-head" }, grow("账号名变量"), icon("chevron", 16)),
-				paragraph("hint check-body account-variables", variables.map(([key, text]) => key + " " + text).join("\n") +
-					"\n\n用 · 分隔，空项隐藏；在概览开启接管。"))));
+				div("hint check-body account-variables",
+					variables.map(([key, text]) => h("div", {}, key + " " + text)),
+					h("div", { class: "variable-usage" }, "用 · 分隔，空项隐藏；在概览开启接管。")))));
 	};
 
 	const maintenanceCard = () => {
