@@ -905,10 +905,7 @@ function mount(boot) {
 			div("list diagnostic-fields", diagnosticRows(view, backend).map(([name, value]) => staticRow(name, value))),
 			view.performance.length > 0 && div("row block", h("details", {},
 				h("summary", { class: "check-head" }, grow("近期模型表现"), icon("chevron", 16)),
-				list(view.performance.map(group => {
-					const [title, ...values] = groupSummary(group).split("\n");
-					return staticRow(title, values.join(SEP));
-				})))),
+				div("performance-list", view.performance.map(group => paragraph("hint check-body", groupSummary(group)))))),
 			actionRow(button({ text: "刷新诊断", busy: !!diagnosticRequest, onclick: refreshDiagnostics })),
 		);
 	};
@@ -917,9 +914,11 @@ function mount(boot) {
 		{ title: "关于" },
 		list([
 			staticRow("版本", view.version || "开发版"), staticRow("运行位置", tool + " · 本机"),
+		]),
+		div("list legal-fields",
 			staticRow("版权", "Copyright (c) 2026 baby (Yu9191)"), staticRow("许可", "MIT License"),
 			staticRow("声明", "免费分享，仅供学习交流。严禁冒名倒卖或虚假授权，第三方销售由卖方负责。"),
-		]),
+		),
 	);
 
 	// ---------- 应用壳：页面、头部、导航 ----------
