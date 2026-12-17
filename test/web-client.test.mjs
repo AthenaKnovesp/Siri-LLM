@@ -145,7 +145,7 @@ test("概览：账号记录和草稿不会替代已保存的任务模型", async
 	panel.type(panel.input("模型供应商", "模型"), "draft-model");
 	panel.go("概览");
 	assert.equal(panel.hero().querySelector(".big").textContent, "gpt-6-luna");
-	assert.doesNotMatch(panel.hero().textContent, /draft-model|Grok · 缺少密钥/);
+	assert.doesNotMatch(panel.hero().textContent, /draft-model|Grok · 缺少密钥|下方为已生效的模型/);
 	assert.equal(panel.hasButton("刷新记录"), false);
 	assert.equal(surge.calls.length, 0);
 	assert.equal(panel.input("模型供应商", "模型").value, "draft-model");

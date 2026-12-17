@@ -387,7 +387,6 @@ function mount(boot) {
 			onclick: () => runCheck(tasks, "overview") });
 		return card(
 			{ title: "任务模型", action: linkButton("模型设置", () => go("models")) },
-			changes() > 0 && paragraph("foot", "下方为已生效的模型，接管开关和测试使用当前草稿。"),
 			div("list hero", Object.entries(TASKS).map(taskRow)),
 			row(label("设置页账号名"), h("span", { class: "value" }, featureOn("account") ? "自定义格式" : "显示千问原账号"), featureSwitch("account")),
 			config.ok ? null : div("banner bad", icon("alert", 18), h("span", {}, item?.missing ? hint : hint + "请在「模型设置」中修改并保存。")),
