@@ -120,7 +120,7 @@ button.row{border:0;background:none;text-align:left}
 .page[data-page=settings] .row.chevron .value{width:100%;margin:0;text-align:right}
 .page[data-page=settings] .row input{text-align:right;text-overflow:ellipsis}
 .page[data-page=settings] :is(h2,.hint,.check-head .grow){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.page[data-page=settings] .row:is(.block,.actions,.reset){display:flex}
+.page[data-page=settings] .row:is(.actions,.reset){display:flex}
 .page[data-page=settings] .row.block{display:block}
 .page[data-page=settings] .cleanup-item>.ic{justify-self:end}
 .page[data-page=settings] .legal-fields .row{align-items:start;padding-block:12px}

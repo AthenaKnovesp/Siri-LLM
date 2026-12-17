@@ -865,7 +865,7 @@ function mount(boot) {
 			["{model}", "模型"], ["{balance}", "余额"], ["{status}", "状态"],
 			["{latency}", "最近成功耗时"], ["{count}", "累计请求数"],
 		].filter(Boolean);
-		return card({ title: "通用" }, div("list general-fields", rows, staticRow("说明", help)),
+		return card({ title: "通用" }, list([...rows, staticRow("说明", help)]),
 			div("row block", h("details", {},
 				h("summary", { class: "check-head" }, grow("账号名变量"), icon("chevron", 16)),
 				list(variables.map(([key, text]) => staticRow(key, text))),
@@ -902,7 +902,7 @@ function mount(boot) {
 		}, grow(h("h2", {}, "诊断")));
 		if (!open) return h("section", { class: "card" }, head);
 		return h("section", { class: "card open" }, head,
-			div("list diagnostic-fields", diagnosticRows(view, backend).map(([name, value]) => staticRow(name, value))),
+			list(diagnosticRows(view, backend).map(([name, value]) => staticRow(name, value))),
 			view.performance.length > 0 && div("row block", h("details", {},
 				h("summary", { class: "check-head" }, grow("近期模型表现"), icon("chevron", 16)),
 				div("performance-list", view.performance.map(group => paragraph("hint check-body", groupSummary(group)))))),

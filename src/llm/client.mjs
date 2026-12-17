@@ -59,7 +59,7 @@ export function parseResponse(status, body, contentType, secrets = [], mode, cha
 	if (status < 200 || status >= 300) throw responseError(status, body, secrets);
 	let reply;
 	if (chatgpt || /^\s*(?:data|event|id|retry)?:/.test(body)) {
-		reply = parseStream(body, secrets, mode, chatgpt);
+		reply = parseStream(body, mode, chatgpt);
 	} else {
 		let json;
 		try {
@@ -67,7 +67,7 @@ export function parseResponse(status, body, contentType, secrets = [], mode, cha
 		} catch {
 			throw notJsonError(status, body, contentType, ...secrets);
 		}
-		reply = extractReply(json, secrets);
+		reply = extractReply(json);
 		if (mode) readReport(mode, json);
 	}
 	const text = stripThinking(reply.text, reply.toolCalls.length);

@@ -86,7 +86,7 @@ function subscription(response) {
 }
 
 /** 先检查整个回答的完成事件，再交出正文或工具。工具分片结束不代表整个回答完成。 */
-export function parseStream(body, secrets, mode, chatgpt = false) {
+export function parseStream(body, mode, chatgpt = false) {
 	let text = "", refusal = "";
 	let protocol, finish, incomplete, finalReply, calls;
 	let ended = false, done = false;
