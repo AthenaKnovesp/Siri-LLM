@@ -139,6 +139,11 @@ test("模型搜索和筛选并排，能力图标靠右排列", () => {
 	assert.doesNotMatch(STYLE, /\.pick \.caps\{[^}]*(max-width|flex-wrap)/);
 });
 
+test("设置页各卡片表头统一高度，维护按钮保留 44px 触控区", () => {
+	assert.match(STYLE, /\.page\[data-page=settings\] :is\(\.card-head,\.row\)\{min-height:56px;padding-block:6px\}/);
+	assert.match(STYLE, /\.link\.cleanup\{min-height:44px/);
+});
+
 test("设置列表截断长名称，选择器和概览支持换行、动态字体及安全区", () => {
 	assert.match(STYLE, /\.provider-group \.provider-account\{font-size:12px;font-weight:400;color:var\(--muted\)/);
 	assert.match(STYLE, /\.provider \.l1,\.provider p\.l2\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);

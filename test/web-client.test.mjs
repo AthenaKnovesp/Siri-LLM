@@ -570,7 +570,7 @@ test("未添加时显示空列表，弹窗可取消、完成和继续编辑，�
 	assert.deepEqual(levels(), ["思考 Low", "速度 默认"]);
 });
 
-test("点模型只编辑型号、档位和名称，手填换型后仍用原中转地址和密钥，连接入口单独可用", async t => {
+test("点模型只编辑型号、档位和名称，手填换型后仍用原中转地址和密钥，取消返回二级列表", async t => {
 	const panel = await openPanel({ args: { ...RELAY, RelayKey: "original-key" } });
 	const title = "模型供应商";
 	const sent = mockConnections(t);
@@ -586,9 +586,18 @@ test("点模型只编辑型号、档位和名称，手填换型后仍用原中�
 	panel.button("保存").click();
 	await panel.settle();
 	assert.deepEqual(readSettings(), { RelayModel: "m2" });
-	const connection = openOnlyProvider(panel).parent.querySelector(".edit-provider");
-	assert.equal(connection.textContent, "连接");
-	connection.click();
+	const row = openOnlyProvider(panel);
+	assert.equal(row.parent.querySelector(".edit-provider"), null);
+	assert.doesNotMatch(panel.sheet().textContent, /连接/);
+	row.click();
+	panel.type(panel.input(title, "模型"), "discard");
+	panel.cardButton(title, "取消").click();
+	assert.equal(panel.sheet().querySelector(".provider").querySelector(".l1").textContent, "m2");
+	await panel.settle();
+	assert.equal(panel.sheet().querySelector(".badge").textContent, "对话通过");
+	assert.equal(panel.barShown(), false);
+	panel.button("取消").click();
+	assert.equal(panel.sheet(), null);
 	assert.equal(panel.input(title, "地址").value, "");
 	assert.match(panel.input(title, "地址").attrs.placeholder, /1\*{3}/);
 	assert.equal(panel.input(title, "密钥").attrs.placeholder, "已填写");
@@ -1486,6 +1495,7 @@ test("维护：「恢复为模块参数」先确认，点取消什么都不做�
 	await panel.settle();
 	assert.equal(panel.calls.at(-1).action, "reset");
 	assert.deepEqual(readSettings(), {});
+	panel.openModel();
 	assert.equal(panel.input("模型供应商", "模型").value, "module-model");
 	assert.equal(panel.barShown(), false, "草稿也清掉了");
 	assert.equal(panel.toast().textContent, "已恢复");
@@ -1544,7 +1554,7 @@ test("换页：草稿不会丢，标题和高亮的标签跟着变；只画当�
 	panel.type(panel.input("通用", "等待秒数"), "90");
 	assert.equal(panel.page(), "设置");
 	assert.equal(panel.app.querySelector("h1").textContent, "设置");
-	assert.deepEqual(panel.titles(), ["通用", "诊断", "维护", "关于"]);
+	assert.deepEqual(panel.titles(), ["通用", "维护", "诊断", "关于"]);
 	assert.equal(panel.app.findAll(element => element.tagName === "SECTION").length, 4);
 
 	panel.go("模型");

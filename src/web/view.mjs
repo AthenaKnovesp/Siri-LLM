@@ -206,11 +206,23 @@ export function connectionStatus(args, state, cache = {}) {
 	const { connections = [], imageTests = [] } = state;
 	const testedProviders = [], toolProviders = [], visionProviders = [], toolIssues = {};
 	const imageProviders = drawingModels(args, cache);
-	const addresses = {};
+	const addresses = {}, providerGroups = {}, groups = new Map();
 	for (const id of providerIds(args)) {
 		const prefix = PROVIDERS[id]?.arg ?? customName(parseProviderId(id), "");
 		const url = normalizeRelayURL(args[prefix + "URL"] || "");
-		if (url) addresses[id] = origin(url).replace(/(\/\/.).*/, "$1***") + " · " + digest(url).slice(0, 6);
+		// 只在本机比较连接。面板收到的分组编号来自配置 ID，不包含密钥或密钥摘要。
+		if (args[prefix + "AuthType"] !== "chatgpt" && (url || args[prefix + "Key"])) {
+			const headers = args[prefix + "Headers"], body = args[prefix + "Body"];
+			const credentials = requestSecrets({
+				key: args[prefix + "Key"] || "",
+				headers: headers && parseHeaders(headers).value,
+				body: body && parseBody(body).value,
+			}, true);
+			const group = JSON.stringify([args[prefix + "Builtin"] || (PROVIDERS[id] ? id : "relay"), url, ...credentials]);
+			if (!groups.has(group)) groups.set(group, digest(id + " " + url));
+			providerGroups[id] = groups.get(group);
+			if (url) addresses[id] = origin(url).replace(/(\/\/.).*/, "$1***") + " · " + providerGroups[id].slice(0, 6);
+		}
 		const saved = connections.filter(entry => entry.provider === id);
 		if (!saved.length && !imageTests.some(entry => entry.provider === id)) continue;
 		const cfg = providerConfig(args, id, cache);
@@ -233,7 +245,7 @@ export function connectionStatus(args, state, cache = {}) {
 		if (check.conflict || check.pending) toolIssues[id] = check.conflict || check.pending;
 		else toolProviders.push(id);
 	}
-	return { testedProviders, toolProviders, visionProviders, imageProviders, addresses, toolIssues };
+	return { testedProviders, toolProviders, visionProviders, imageProviders, addresses, providerGroups, toolIssues };
 }
 
 /**

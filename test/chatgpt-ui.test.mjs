@@ -323,6 +323,37 @@ test("QX 刷新后仅供应商保留测试状态，概览与任务分配清空�
 	assert.equal(restored.section("任务分配").querySelector(".check-feedback"), null);
 });
 
+test("QX 按账号分开显示 ChatGPT，直接添加和删除只影响当前账号下的模型", async t => {
+	qx.reset();
+	const other = { ...account, id: "c".repeat(32), sub: "other", label: "v***@example.org" };
+	saveAccounts(account, other);
+	unrefTimers(t);
+	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set: {
+		...settings, CustomIds: "second", Custom_second_Builtin: "openai", Custom_second_Model: "gpt-a",
+		Custom_second_AuthType: "chatgpt", Custom_second_AccountId: other.id,
+	} }) });
+	const groups = () => panel.section(CARD).findAll(el => el.hasClass("provider-group"));
+	const selectOther = () => groups().find(el => el.querySelector(".provider-account").textContent === other.label).click();
+	assert.equal(groups().length, 2);
+	selectOther();
+	assert.doesNotMatch(panel.sheet().textContent, /@example|gpt-z|连接/);
+	panel.button("添加模型").click();
+	panel.type(panel.input(CARD, "模型"), "gpt-b");
+	panel.cardButton(CARD, "完成").click();
+	panel.button("保存").click();
+	await panel.settle();
+	const id = readSettings().CustomIds.split(",")[1];
+	assert.equal(readSettings()[`Custom_${id}_AccountId`], other.id);
+	selectOther();
+	assert.deepEqual(panel.sheet().findAll(el => el.hasClass("provider")).map(el => el.querySelector(".l1").textContent), ["gpt-a", "gpt-b"]);
+	panel.button("删除").click();
+	panel.button("保存").click();
+	await panel.settle();
+	assert.deepEqual(readSettings(), settings);
+	assert.equal(openChatGPTGroup(panel)[0].querySelector(".l1").textContent, "gpt-z");
+	assert.equal(buildView().accounts.length, 2);
+});
+
 test("QX 多个 ChatGPT 账号配置均不出现在绘图下拉框，默认不画图", async () => {
 	qx.reset();
 	saveAccounts(account);
@@ -429,6 +460,8 @@ test("QX 旧 GPT 绘图配置切换账号模式后需重新选择绘图供应商
 	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({
 		set: { Provider: "openai", OpenAIKey: "original-key", ImageProvider: "openai", OpenAISpeed: "fast" },
 	}) });
+	panel.select(CARD, "供应商");
+	await panel.settle();
 	assert.equal(panel.value(CARD, "响应速度"), "Fast · 官方文档");
 	panel.button("ChatGPT 账号").click();
 	panel.choose(panel.select(CARD, "账号"), account.id);
@@ -439,6 +472,7 @@ test("QX 旧 GPT 绘图配置切换账号模式后需重新选择绘图供应商
 	assert.equal(panel.value("任务分配", "绘图"), "请选择独立绘图配置");
 	panel.button("放弃").click();
 	assert.match(panel.value("任务分配", "绘图"), /gpt-image/);
+	panel.openModel();
 	assert.equal(panel.value(CARD, "响应速度"), "Fast · 官方文档");
 	assert.equal(readSettings().OpenAIKey, "original-key");
 });

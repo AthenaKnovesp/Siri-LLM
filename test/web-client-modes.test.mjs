@@ -20,6 +20,7 @@ const option = (panel, label, value) => panel.select(card, label).children.find(
 
 test("Grok 默认显示预设 Low，手动改档不改变默认项，切换模型不沿用旧预设", async () => {
 	const panel = await openPanel({ args: { Provider: "grok", GrokKey: "key", GrokModel: "grok-4.7" } });
+	panel.openModel();
 	assert.equal(panel.value(card, "思考强度"), "默认（Low）");
 	assert.equal(panel.value(card, "响应速度"), "默认");
 	assert.equal(panel.hasRow(card, "预计发送"), false);
@@ -45,6 +46,7 @@ test("自定义参数的默认档位显示预设而非当前覆盖值", async ()
 		Custom_ab12cd_Body: JSON.stringify({ reasoning_effort: "medium", service_tier: "priority" }),
 		Custom_ab12cd_Speed: "standard",
 	} });
+	panel.openModel();
 	assert.equal(panel.value(card, "思考强度"), "默认（Medium）");
 	assert.equal(option(panel, "响应速度", "original").textContent, "默认（Fast）");
 	assert.equal(panel.value(card, "响应速度"), "Standard · 待验证");
@@ -61,6 +63,7 @@ test("模型、能力共享缓存，手动刷新更新选项，刷新失败保�
 		const model = { id: "alias", reasoning_efforts: n === 1 ? ["high"] : ["low"], service_tiers: ["priority", "default"] };
 		done(null, { status: 200 }, JSON.stringify({ data: [model, { id: "other" }] }));
 	});
+	panel.openModel();
 	assert.equal(option(panel, "思考强度", "high").textContent, "High · 待验证");
 	assert.equal(option(panel, "响应速度", "fast").textContent, "Fast · 待验证");
 	assert.equal(requests.length, 0);
@@ -95,6 +98,7 @@ test("模型、能力共享缓存，手动刷新更新选项，刷新失败保�
 	panel.answer("清除");
 	await panel.settle();
 	assert.equal(requests.length, 3);
+	panel.openModel();
 	assert.equal(panel.select(card, "思考强度").value, "high");
 	assert.equal(option(panel, "思考强度", "high").textContent, "High · 待验证");
 	panel.button("放弃").click();
@@ -151,6 +155,7 @@ test("获取模型时取消选择后能切供应商，但需等同一面板的�
 	panel.cardButton("维护", "模型缓存").click();
 	panel.answer("清除");
 	await panel.settle();
+	panel.openModel();
 	assert.equal(option(panel, "思考强度", "low").textContent, "Low · 待验证");
 	assert.equal(requests.length, 1);
 });
@@ -252,6 +257,7 @@ test("中转切换账号和模型后自动识别规格，晚到的上一个账�
 		return { status: 200, json: async () => data };
 	} });
 	const key = panel.input(card, "密钥");
+	await panel.settle();
 	panel.type(key, "old-key");
 	key.dispatch("change");
 	assert.equal(panel.net.pending, 1);
@@ -336,6 +342,7 @@ test("中转测试实际发送 None 和 Fast，未回报档位也能通过、分
 	panel.button("保存").click();
 	await panel.settle();
 	assert.deepEqual(readSettings(), { RelayEffort: "none", RelaySpeed: "fast", ComposeProvider: "relay" });
+	panel.openModel();
 	assert.equal(panel.value(card, "响应速度"), "Fast · 实测通过");
 	assert.equal(requests.length, 1);
 });

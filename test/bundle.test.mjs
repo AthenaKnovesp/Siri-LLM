@@ -232,7 +232,8 @@ test("设置面板（打包后）：入口直接跳到面板页；页面脚本�
 	assert.deepEqual(panel.tabNames(), ["概览", "模型", "提示词", "设置"]);
 	assert.deepEqual(panel.titles(), ["任务模型", "统计数据", "最近请求"]);
 	assert.ok(panel.calls.every(call => call.headers["X-Siri-Token"] === token), "页面脚本用的是入口跳转地址里的令牌");
-	assert.equal(panel.input("模型供应商", "密钥").attrs.placeholder, "已填写");
+	panel.openModel();
+	assert.equal(panel.hasRow("模型供应商", "密钥"), false);
 
 	panel.button("选择").click();
 	await panel.settle();
@@ -266,7 +267,7 @@ test("设置面板（打包后）：入口直接跳到面板页；页面脚本�
 	assert.deepEqual(JSON.parse(surge.store.get("SiriLLMSettings")), { RelayModel: "bundle-model-b" });
 	assert.equal(panel.hero().querySelector(".big").textContent, "bundle-model-b");
 	assert.equal(panel.value("关于", "版本"), version, "打包时把 package.json 里的版本号放进了面板");
-	assert.deepEqual(panel.titles(), ["通用", "诊断", "维护", "关于"]);
+	assert.deepEqual(panel.titles(), ["通用", "维护", "诊断", "关于"]);
 	assert.equal(panel.app.findAll(element => element.hasClass("slot")).length, 4, "设置页没有空白卡片");
 	assert.equal(panel.count("canvas"), 0);
 	assert.ok(!panel.dump().includes("bundle-secret-key"), "页面里没有密钥明文");

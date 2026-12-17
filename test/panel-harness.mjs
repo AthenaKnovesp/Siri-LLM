@@ -62,19 +62,26 @@ export async function openPanel({ args = {}, app: tool, seed, runner, transport 
 	const cards = () => app.findAll(element => element.tagName === "SECTION" && element.hasClass("card"));
 	const cardOf = title => cards().find(card => card.querySelector("h2")?.textContent === title);
 	const pick = (node, selector) => node.querySelector(selector)?.textContent ?? "";
-	// 供应商表单在弹窗里。优先进入当前配置，未添加时从内置服务开始。
+	const currentModel = () => {
+		const active = el => el.getAttribute("aria-current") === "true";
+		const group = panel.section("模型供应商").findAll(el => el.hasClass("provider-group") && active(el))[0];
+		if (!group) return;
+		group.click();
+		return panel.sheet().findAll(el => el.hasClass("provider") && active(el))[0];
+	};
+
+	// 需要完整表单的用例从添加供应商进入，再用供应商下拉框切换到已有配置。
 	const form = title => {
 		const card = panel.section(title);
 		if (title !== "模型供应商" || card.querySelector(".editor-mask")) return card;
-		const current = el => el.getAttribute("aria-current") === "true";
-		const active = card.findAll(el => el.hasClass("provider-group") && current(el))[0];
-		if (active) {
-			active.click();
-			panel.sheet().findAll(el => el.hasClass("provider") && current(el))[0].parent.querySelector(".edit-provider").click();
-		} else {
-			panel.cardButton(title, "添加供应商").click();
-			panel.button("Grok").click();
-		}
+		const model = currentModel();
+		if (model) panel.button("取消").click();
+		const used = card.findAll(el => el.hasClass("provider-group")).map(el => el.querySelector(".l1").textContent);
+		panel.cardButton(title, "添加供应商").click();
+		const available = ["Grok", "Claude", "Gemini", "DeepSeek", "中转", "GPT"].find(name =>
+			!used.includes(name) && !(name === "GPT" && used.includes("ChatGPT")));
+		panel.button(available).click();
+		if (model) panel.choose(panel.select(title, "供应商"), model.getAttribute("data-id"));
 		return panel.section(title);
 	};
 
@@ -90,6 +97,8 @@ export async function openPanel({ args = {}, app: tool, seed, runner, transport 
 				while (net.pending) await sleep(5);
 			}
 		},
+
+		openModel: () => currentModel().click(),
 
 		// ---- 页面和卡片 ----
 		/** 导航里的全部标签 */

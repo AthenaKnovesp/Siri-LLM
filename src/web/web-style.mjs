@@ -65,7 +65,6 @@ button.row{border:0;background:none;text-align:left}
 .row.pick:active,.row.tpl:active,.row:is(.provider,.provider-group):active{background:var(--soft)}
 .provider-item{display:flex;align-items:center}
 .row:is(.provider,.provider-group){min-width:0;gap:10px;padding:12px 8px 12px 18px}
-.edit-provider{min-height:44px;min-width:44px}
 .delete-provider{display:grid;place-items:center;flex:none;width:44px;height:44px;margin-right:6px;border:0;border-radius:12px;background:none;color:var(--bad)}
 .delete-provider:is(:hover,:active){background:var(--thin)}
 .row:is(.provider,.provider-group) .l1{font-size:15px}
@@ -119,7 +118,8 @@ button.row{border:0;background:none;text-align:left}
 .label{flex:none;font-weight:500}
 .row>.label{flex:0 0 7.2em}
 .value{flex:1;min-width:0;text-align:right;color:var(--muted);overflow-wrap:anywhere;white-space:pre-line}
-.page[data-page=settings] .row{display:grid;min-height:56px;padding-block:6px;grid-template-columns:minmax(0,min(6em,40%)) minmax(0,1fr)}
+.page[data-page=settings] :is(.card-head,.row){min-height:56px;padding-block:6px}
+.page[data-page=settings] .row{display:grid;grid-template-columns:minmax(0,min(6em,40%)) minmax(0,1fr)}
 .page[data-page=settings] .row>:is(.label,.value){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .page[data-page=settings] .row.chevron .value{width:100%;margin:0;text-align:right}
 .page[data-page=settings] .row input{text-align:right;text-overflow:ellipsis}
@@ -332,7 +332,7 @@ body:has(.mask){overflow:hidden}
 .sheet{display:flex;flex-direction:column;min-width:0;width:100%;max-width:560px;max-height:86%;overflow:hidden;border-radius:32px 32px 0 0}
 .sheet-head{position:relative;display:flex;flex:none;align-items:center;justify-content:space-between;padding:24px 20px 10px}
 .sheet-head::before{content:"";position:absolute;top:9px;left:50%;width:38px;height:5px;margin-left:-19px;border-radius:3px;background:var(--faint);opacity:.45}
-.sheet-head strong{font-size:17px}
+.sheet-head strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:17px}
 .sheet-body{min-height:0;padding:0 18px calc(18px + env(safe-area-inset-bottom));overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .sheet-note{padding:8px 0;font-size:14px;white-space:pre-line}
 .sheet-note.bad{color:var(--bad)}

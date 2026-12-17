@@ -38,7 +38,7 @@ function mount(boot) {
 	let editingId = "";
 	let tested = [];
 	let toolProviders = [];
-	let visionProviders = [], imageProviders = {}, addresses = {}, toolIssues = {}, targets;
+	let visionProviders = [], imageProviders = {}, addresses = {}, providerGroups = {}, toolIssues = {}, targets;
 	let imageOnlyPattern;
 	let modeInfo = null;
 	let modeRequest = null;
@@ -456,11 +456,12 @@ function mount(boot) {
 		}
 		ui.before = null;
 		renderPage();
+		if (cancel && ui.group) showModels(ui.group);
 		if (cancel || changes()) loadModes();
 	}
 
-	function switchEditor(id, adding = false, modelOnly = false) {
-		ui.modelOnly = modelOnly;
+	function switchEditor(id, adding = false, group) {
+		ui.group = group;
 		ui.adding = adding;
 		ui.before ??= { ...draft };
 		if (id === editingId) return renderOne("model");
@@ -489,36 +490,37 @@ function mount(boot) {
 			div("l2 provider-meta", modes, tested.includes(p.id) ? passedBadge(p) : badge("未测试")));
 	};
 	const passedBadge = item => badge(imageOnly(item) ? "绘图通过" : "对话通过", "good");
-	function showModels(group, choosing = false) {
-		const add = () => group.models.length === 1 ? addModel(group.models[0]) : showModels(group, true);
-		const open = (p, modelOnly) => {
+	function showModels(group) {
+		ui.sheet = group;
+		const open = p => {
 			closeSheet();
-			if (choosing) addModel(p);
-			else switchEditor(p.id, false, modelOnly);
+			switchEditor(p.id, false, group);
 		};
 		const rows = group.models.map(p => div("provider-item",
-			h("button", { class: "row provider", "data-id": p.id, "aria-current": p.id === editingId ? "true" : null, onclick: () => open(p, true) },
+			h("button", { class: "row provider", "data-id": p.id, "aria-current": p.id === editingId ? "true" : null, onclick: () => open(p) },
 				providerInfo(p), icon("chevron", 16)),
-			!choosing && h("button", { class: "link edit-provider", "aria-label": "连接设置 " + p.label, onclick: () => open(p, false) }, "连接"),
-			!choosing && h("button", { class: "delete-provider", "aria-label": "删除" + p.label, title: "删除", onclick: () => deleteProvider(p) }, icon("trash", 18))));
-		openSheet(choosing ? "选择连接" : group.label, null, !choosing && linkButton("添加模型", add)).append(list(rows));
+			h("button", { class: "delete-provider", "aria-label": "删除" + p.label, title: "删除", onclick: () => deleteProvider(p) }, icon("trash", 18))));
+		openSheet(group.label, null, [
+			h("button", { class: "link cleanup", "aria-label": "删除供应商", onclick: () => removeModels(group.models) }, "删除"),
+			linkButton("添加模型", () => addModel(group)),
+		]).append(list(rows));
 	}
 
 	const modelCard = () => {
 		const groups = new Map();
 		for (const p of configs().sort(byLabel)) {
 			const label = p.oauth ? "ChatGPT" : p.brand;
-			const url = addresses[p.id];
-			const key = label + SEP + (url || val(p.arg + "URL"));
-			if (!groups.has(key)) groups.set(key, { label, accounts: new Set(), models: [] });
-			const group = groups.get(key);
-			group.models.push(p);
-			if (p.oauth || url) group.accounts.add(p.oauth ? p.account?.label || "未登录" : url);
+			const source = providerGroups[p.id] ? p.id : val(p.arg + "From") || p.id;
+			const connection = providerGroups[source];
+			const key = JSON.stringify([label, p.oauth ? val(p.arg + "AccountId") : connection || [val(p.arg + "URL"), val(keyName(p))]]);
+			const account = p.oauth ? p.account?.label || "未登录" : addresses[source] || connection && "API Key" + SEP + connection.slice(0, 6);
+			if (!groups.has(key)) groups.set(key, { label, account, models: [] });
+			groups.get(key).models.push(p);
 		}
 		const rows = [...groups.values()].sort(byLabel).map(group => h("button", {
 			class: "row provider-group", "aria-current": group.models.some(p => p.id === editingId) ? "true" : null,
 			onclick: () => showModels(group),
-		}, brandChip(group.models[0]), grow(paragraph("l1", group.label), [...group.accounts].map(text => paragraph("l2 provider-account", text))),
+		}, brandChip(group.models[0]), grow(paragraph("l1", group.label), group.account && paragraph("l2 provider-account", group.account)),
 		badge(group.models.length + " 个模型"), icon("chevron", 16)));
 		return card({ title: "模型供应商", action: linkButton("添加供应商", openTemplates) },
 			rows.length ? list(rows) : paragraph("empty", "暂无供应商配置"), ui.before && editorDialog());
@@ -644,7 +646,7 @@ function mount(boot) {
 		const item = editor();
 		const custom = item.custom && !item.builtin;
 		const info = formatInfo(view, item.format);
-		const main = ui.modelOnly ? [] : [
+		const main = ui.group ? [] : [
 			slot("picker"),
 			...(canLogin(view, item) ? authRows(item) : credentialRows(item, custom ? info.urlPlaceholder : "https://example.com/v1")),
 			!item.oauth && (item.builtin || item.id) === "openai" && selectRow({
@@ -652,9 +654,9 @@ function mount(boot) {
 				options: choicesOf({ responses: "Responses", openai: "Chat Completions" }),
 			}),
 		];
-		main.push(item.oauth && !item.account?.active ? staticRow("模型", ui.modelOnly ? "请在连接中选择账号" : "请先登录并选择账号") :
+		main.push(item.oauth && !item.account?.active ? staticRow("模型", ui.group ? "请先登录账号" : "请先登录并选择账号") :
 			textRow({ title: custom ? info.modelTitle : "模型", name: modelName(item), placeholder: !item.oauth && item.model || "必填", after: item.format !== "azure" && linkButton("选择", () => pickModel()) }));
-		const title = ui.modelOnly ? ui.adding ? "添加模型" : "模型设置" : "配置供应商";
+		const title = ui.group ? ui.adding ? "添加模型" : "模型设置" : "配置供应商";
 		return div("mask bottom editor-mask", h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
 			div("sheet-head", h("strong", {}, title),
 				div("editor-buttons", linkButton("取消", () => finishEditor(true)), linkButton("完成", () => finishEditor(false)))),
@@ -942,7 +944,7 @@ function mount(boot) {
 		{ id: "overview", label: "概览", glyph: "home", cards: ["hero", "stats", "history"] },
 		{ id: "models", label: "模型", glyph: "cpu", cards: ["model", "tasks"] },
 		{ id: "prompts", label: "提示词", glyph: "text", cards: ["prompt:SystemPrompt", "prompt:ComposePrompt", "prompt:VisionPrompt"] },
-		{ id: "settings", label: "设置", glyph: "sliders", cards: ["general", "diagnostics", "maintenance", "about"] },
+		{ id: "settings", label: "设置", glyph: "sliders", cards: ["general", "maintenance", "diagnostics", "about"] },
 	];
 
 	const BUILDERS = { hero: heroCard, stats: statsCard, history: historyCard, model: modelCard, picker, name: nameRow, tasks: taskCard, modes: modeCard, test: testCard, general: generalCard, diagnostics: diagnosticsCard, maintenance: maintenanceCard, about: aboutCard };
@@ -1073,6 +1075,7 @@ function mount(boot) {
 		visionProviders = result.visionProviders || [];
 		imageProviders = result.imageProviders || {};
 		addresses = result.addresses || {};
+		providerGroups = result.providerGroups || {};
 		toolIssues = result.toolIssues || {};
 	}
 
@@ -1181,6 +1184,7 @@ function mount(boot) {
 			const changed = result.testedProviders.join() !== tested.join();
 			tested = result.testedProviders;
 			if (!ui.before) renderOne("model");
+			if (changed && ui.sheet?.models) showModels(ui.sheet);
 			renderOne("tasks");
 			if (changed || ui.before) renderOne("test");
 		}
@@ -1195,7 +1199,7 @@ function mount(boot) {
 
 	/** 只更新已保存的运行信息，保留草稿。 */
 	function applyRuntime(result) {
-		for (const key of ["status", "config", "stats", "history", "performance", "diagnostics", "accounts", "modes", "targets", "testedProviders", "toolProviders", "visionProviders", "imageProviders", "addresses", "toolIssues"]) {
+		for (const key of ["status", "config", "stats", "history", "performance", "diagnostics", "accounts", "modes", "targets", "testedProviders", "toolProviders", "visionProviders", "imageProviders", "addresses", "providerGroups", "toolIssues"]) {
 			if (Object.hasOwn(result, key)) view[key] = result[key];
 		}
 		if (!changes()) {
@@ -1566,12 +1570,12 @@ function mount(boot) {
 		return id;
 	}
 
-	function addModel(item) {
-		closeSheet();
+	function addModel(group) {
 		if (idsOf(val).length >= view.limits.custom) return toast("已达配置数量上限。", "bad");
+		closeSheet();
 		ui.before = { ...draft };
-		const id = appendModels(item, [""]);
-		switchEditor("custom:" + id, true, true);
+		const id = appendModels(group.models[0], [""]);
+		switchEditor("custom:" + id, true, group);
 	}
 
 	// 已保存的凭据只传来源编号，由本地接口核对后复制。
@@ -1623,24 +1627,33 @@ function mount(boot) {
 		});
 		const message = ["从面板删除「" + p.label + "」及其密钥？", impact.join("，"), "保存后生效，放弃可恢复。"].filter(Boolean).join("\n");
 		if (!(await ask("删除模型配置", message, { confirm: "删除", danger: true }))) return;
+		removeModels([p]);
+	}
+
+	function removeModels(models) {
+		if (saving) return toast("请等待当前保存完成。");
 		closeSheet();
-		for (const t of tasks) assign(t, t ? "" : base.id);
-		if (p.custom) {
-			for (const field of [...view.customFields, "From"]) delete draft[fieldName(p.cid, field)];
-			edit("CustomIds", idsOf(val).filter(other => other !== p.cid).join(","));
-		} else {
+		const ids = new Set(models.map(p => p.id));
+		for (const task of Object.keys(TASKS)) {
+			if (ids.has(val(task + "Provider"))) assign(task, task ? "" : view.providers[0].id);
+		}
+		for (const p of models) {
+			if (p.custom) {
+				for (const field of [...view.customFields, "From"]) delete draft[fieldName(p.cid, field)];
+				continue;
+			}
 			// 面板值覆盖模块参数，直接移除设置会使旧密钥重新生效。
 			const key = keyName(p);
 			edit(key, view.secrets[key] ? null : "");
 			for (const name of Object.keys(view.values)) {
 				if (name.startsWith(p.arg)) edit(name, name === modelName(p) ? p.model : name.endsWith("Format") ? p.id === "openai" ? "responses" : "openai" : "");
 			}
+			if (p.relay && view.addresses[p.id]) draft.RelayURL = "";
 		}
-		if (p.relay && view.addresses[p.id]) draft.RelayURL = "";
-		tested = tested.filter(id => id !== p.id);
+		edit("CustomIds", idsOf(val).filter(id => !ids.has("custom:" + id)).join(","));
+		tested = tested.filter(id => !ids.has(id));
 		editingId = provider().id;
 		finishEditor(false);
-		loadModes();
 	}
 
 	// ---------- 启动 ----------

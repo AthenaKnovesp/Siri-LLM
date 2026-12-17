@@ -45,7 +45,8 @@ const deleteButton = (panel, id) => providerRows(panel, id).parent.querySelector
 function openConfig(panel, id) {
 	const row = providerRows(panel, id);
 	assert.ok(row.click, "配置列表中缺少 " + id);
-	row.parent.querySelector(".edit-provider").click();
+	panel.button("取消").click();
+	panel.choose(panel.select(CARD, "供应商"), id);
 	assert.equal(panel.select(CARD, "供应商").value, id);
 }
 
@@ -366,9 +367,9 @@ test("供应商按品牌 ASCII 升序，二级配置改名后保留品牌顺序�
 	const gpt = PROVIDERS.openai.model;
 	assert.deepEqual(groups(panel).map(group => group.querySelector(".l1").textContent), ["Claude", "DeepSeek", "GPT", "Gemini", "Grok", "中转"]);
 	assert.deepEqual(configNames(panel), ["work 2", "1", gpt, "Work 2", "Work 10", "中转"]);
-	openConfig(panel, "grok");
+	panel.openModel();
 	panel.type(panel.input(CARD, "配置名称"), "Alpha");
-	finish(panel);
+	panel.cardButton(CARD, "完成").click();
 	const renamed = ["work 2", "1", gpt, "Work 2", "Alpha", "中转"];
 	assert.deepEqual(configNames(panel), renamed);
 	assert.equal(panel.value(TASKS, "对话"), "Alpha");
@@ -398,9 +399,10 @@ test("再次添加中转使用独立配置，同一地址的两个模型互不�
 	assign(panel, "写作", second);
 	panel.button("保存").click();
 	await panel.settle();
-	assert.equal(groups(panel).length, 1);
+	assert.equal(groups(panel).length, 2);
+	assert.notEqual(groups(panel)[0].querySelector(".l2").textContent, groups(panel)[1].querySelector(".l2").textContent);
 	assert.match(groups(panel)[0].querySelector(".l2").textContent, /^https:\/\/r\*\*\* · [a-f0-9]{6}$/);
-	assert.equal(groups(panel)[0].querySelector(".badge").textContent, "2 个模型");
+	assert.deepEqual(groups(panel).map(group => group.querySelector(".badge").textContent), ["1 个模型", "1 个模型"]);
 	assert.doesNotMatch(groups(panel)[0].textContent, /first|second|relay\.test/);
 	assert.deepEqual(configNames(panel), ["first", "second"]);
 	assert.equal(panel.value(TASKS, "对话"), "first");
@@ -428,6 +430,9 @@ test("二级添加模型沿用已保存的中转连接，取消不留草稿，�
 	panel.cardButton(CARD, "取消").click();
 	await panel.settle();
 	assert.equal(panel.barShown(), false);
+	assert.equal(panel.sheet().querySelector(".provider").querySelector(".l1").textContent, "first");
+	assert.equal(panel.sheet().findAll(el => el.hasClass("provider")).length, 1);
+	panel.button("取消").click();
 	assert.deepEqual(configNames(panel), ["first"]);
 	add();
 	panel.cardButton(CARD, "选择").click();
@@ -501,11 +506,10 @@ test("同一地址有多份配置时二级添加模型使用选中的密钥，�
 		Custom_second_URL: url, Custom_second_Key: "second-key", Custom_second_Model: "second",
 	} }) });
 	const requests = stubProvider(t);
-	assert.equal(groups(panel).length, 1);
-	groups(panel)[0].click();
+	assert.equal(groups(panel).length, 2);
+	groups(panel)[1].click();
 	panel.button("添加模型").click();
-	assert.match(panel.sheet().textContent, /选择连接/);
-	panel.sheet().findAll(row => row.getAttribute("data-id") === "custom:second")[0].click();
+	assert.equal(panel.sheet(), null);
 	panel.type(panel.input(CARD, "模型"), "third");
 	await verifyConnection(panel);
 	assert.equal(requests[0].headers.Authorization, "Bearer second-key");
@@ -749,6 +753,50 @@ test("自定义地址不合法时整批不保存，改正后能保存", async ()
 	panel.button("保存").click();
 	await panel.settle();
 	assert.equal(panel.toast().textContent, "已保存");
+});
+
+test("二级直接删除整个中转及新增草稿，重置相关任务，保留同址另一密钥的模型", async () => {
+	const url = "https://shared.test/v1";
+	const original = {
+		Provider: "custom:writer", ComposeProvider: "relay", VisionProvider: "custom:other", ImageProvider: "custom:writer", ImageModel: "old-img",
+		RelayURL: url, RelayKey: "first-key", RelayModel: "first",
+		CustomIds: "writer,other", Custom_writer_Template: "relay", Custom_writer_Format: "openai",
+		Custom_writer_Key: "first-key", Custom_writer_URL: url, Custom_writer_Model: "writer",
+		Custom_other_Template: "relay", Custom_other_Format: "openai",
+		Custom_other_Key: "second-key", Custom_other_URL: url, Custom_other_Model: "other",
+	};
+	const panel = await openPanel({ seed: () => saveSettings({ set: original }) });
+	for (const action of ["放弃", "保存"]) {
+		assert.equal(groups(panel).length, 2);
+		groups(panel).find(g => g.querySelector(".badge").textContent === "2 个模型").click();
+		assert.deepEqual(panel.sheet().querySelector(".sheet-head").findAll(el => el.tagName === "BUTTON").map(el => el.textContent), ["取消", "删除", "添加模型"]);
+		panel.button("添加模型").click();
+		assert.equal(panel.sheet(), null);
+		panel.type(panel.input(CARD, "模型"), "extra");
+		panel.cardButton(CARD, "完成").click();
+		await panel.settle();
+		groups(panel).find(g => g.querySelector(".badge").textContent === "3 个模型").click();
+		panel.button("删除").click();
+		assert.equal(panel.dialog(), null);
+		assert.equal(panel.sheet(), null);
+		await panel.settle();
+		assert.deepEqual(configNames(panel), ["other"]);
+		assert.equal(panel.value(TASKS, "对话"), "请选择");
+		assert.equal(panel.value(TASKS, "绘图"), "不画图");
+		assert.equal(panel.value(TASKS, "写作"), "跟随对话");
+		assert.equal(panel.value(TASKS, "识图"), "other");
+		assert.deepEqual(readSettings(), original);
+		panel.button(action).click();
+		await panel.settle();
+		assert.equal(panel.barShown(), false, panel.toast().textContent);
+	}
+	const saved = readSettings();
+	assert.equal(saved.CustomIds, "other");
+	assert.equal(saved.Custom_other_Key, "second-key");
+	assert.equal(saved.VisionProvider, "custom:other");
+	assert.equal(saved.ImageModel, "");
+	assert.doesNotMatch(JSON.stringify(saved), /first-key|Custom_writer|extra/);
+	assert.deepEqual(configNames(panel), ["other"]);
 });
 
 test("列表删除中转：单独确认、可撤销，保存后清除密钥和任务覆盖，保留其他供应商", async () => {
