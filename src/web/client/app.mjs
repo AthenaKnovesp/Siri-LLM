@@ -1,4 +1,4 @@
-import { fieldName, idsOf, formatInfo, canLogin, keyName, modelName, speedField, providerList, labelConfigs } from "./providers.mjs";
+import { fieldName, idsOf, formatInfo, protocolForURL, canLogin, keyName, modelName, speedField, providerList, labelConfigs } from "./providers.mjs";
 import { CHECKS, TASKS, checkTask, confirmation, taskId } from "./tasks.mjs";
 import { diagnosticRows, groupSummary, modeDiagnostics, modeLabel } from "./diagnostics.mjs";
 
@@ -500,6 +500,7 @@ function mount(boot) {
 	}
 
 	function switchEditor(id, adding = false, group, connection = false) {
+		ui.manualProtocol = false;
 		ui.connection = connection;
 		ui.group = group;
 		ui.adding = adding;
@@ -591,7 +592,24 @@ function mount(boot) {
 		}
 	};
 
-	function credentialRows(item, placeholder) {
+	function protocolRow() {
+		const item = editor();
+		const models = ui.connection ? ui.group.models : [item];
+		const mixed = models.some(p => (val(p.arg + "Format") || "openai") !== item.format);
+		const options = view.formats.map(format => format.id === "anthropic" ? { value: format.id, label: "Anthropic 兼容" } : option(format));
+		const controls = segmented(options, mixed ? null : item.format, format => {
+			ui.manualProtocol = true;
+			if (!mixed && format === item.format) return;
+			for (const p of models) edit(p.arg + "Format", format);
+			renderOne("model");
+			loadModes();
+		});
+		controls.setAttribute("aria-label", "调用协议");
+		return div("row block protocol", label("调用协议"), controls,
+			mixed && paragraph("hint", "当前模型使用不同协议，选择后将统一切换。"));
+	}
+
+	function credentialRows(item) {
 		const key = keyName(item);
 		const url = item.arg + "URL";
 		const source = val(item.arg + "From");
@@ -618,11 +636,25 @@ function mount(boot) {
 			if (view.secrets[savedKey] && draft[key] !== "") input.setAttribute("placeholder", next === masked ? "已填写" : "地址已变更，请重新填写");
 			warning.textContent = /^http:\/\//i.test((value || masked || "").trim()) ? "HTTP 明文传输可能泄露密钥和对话，建议使用 HTTPS。" : "";
 		};
-		const address = textRow({ title: "地址", name: url, placeholder: addresses[item.id] || placeholder, onedit: update });
+		const auto = ui.adding && !ui.group && (item.relay || ["relay", "blank-openai"].includes(val(item.arg + "Template")));
+		const address = textRow({
+			title: "地址", name: url, placeholder: addresses[item.id] || formatInfo(view, item.format).urlPlaceholder,
+			onedit: value => {
+				update(value);
+				if (!auto || ui.manualProtocol) return;
+				const format = protocolForURL(value);
+				if (!format || format === val(item.arg + "Format")) return;
+				edit(item.arg + "Format", format);
+				// 保留正在输入的地址框及密钥绑定，结束输入后再获取档位。
+				renderOne("protocol");
+				renderOne("modelInput");
+				renderOne("test");
+			},
+		});
 		// 新配置可能先填密钥，首次完整填写地址后再绑定来源。
 		address.querySelector("input").addEventListener("change", () => { bound = currentOrigin(); });
 		update(val(url));
-		return [address, secret, warning];
+		return [slot("protocol"), address, secret, warning];
 	}
 
 	// 只用 URL 片段传短期票据。
@@ -687,21 +719,25 @@ function mount(boot) {
 		];
 	}
 
+	const modelInput = () => {
+		const item = editor();
+		const info = formatInfo(view, item.format);
+		return item.oauth && !item.account?.active ? staticRow("模型", ui.group ? "请先登录账号" : "请先登录并选择账号") :
+			textRow({ title: info.modelTitle, name: modelName(item), placeholder: !item.oauth && item.model || "必填", after: item.format !== "azure" && linkButton("选择", () => pickModel()) });
+	};
+
 	const editorDialog = () => {
 		const item = editor();
-		const custom = item.custom && !item.builtin;
-		const info = formatInfo(view, item.format);
 		const main = ui.group ? [] : [
 			picker(),
-			...(canLogin(view, item) ? authRows(item) : credentialRows(item, custom ? info.urlPlaceholder : "https://example.com/v1")),
+			...(canLogin(view, item) ? authRows(item) : credentialRows(item)),
 			!item.oauth && (item.builtin || item.id) === "openai" && selectRow({
 				title: "接口格式", name: item.arg + "Format", fallback: "responses",
 				options: choicesOf({ responses: "Responses", openai: "Chat Completions" }),
 			}),
 		];
 		if (ui.connection) main.push(...credentialRows(item));
-		else main.push(item.oauth && !item.account?.active ? staticRow("模型", ui.group ? "请先登录账号" : "请先登录并选择账号") :
-			textRow({ title: custom ? info.modelTitle : "模型", name: modelName(item), placeholder: !item.oauth && item.model || "必填", after: item.format !== "azure" && linkButton("选择", () => pickModel()) }));
+		else main.push(slot("modelInput"));
 		const title = ui.connection ? "编辑供应商" : ui.group ? ui.adding ? "添加模型" : "模型设置" : "配置供应商";
 		return div("mask bottom editor-mask", h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
 			sheetHead(title,
@@ -796,7 +832,8 @@ function mount(boot) {
 		"已缓存 " + cache.count + " 个模型",
 		new Date(cache.t).toLocaleString("zh-CN", { hour12: false }),
 	].filter(Boolean).join(SEP) : "尚未缓存";
-	const MODE_STATUS = { unknown: "待验证", documented: "官方文档", declared: "上游声明", tested: "实测通过", downgraded: "实测通过", unsupported: "不支持" };
+	const MODE_STATUS = { unknown: "待验证", documented: "官方文档", declared: "上游声明", tested: "实测通过", downgraded: "实测通过",
+		unsupported: "不支持", rejected: "该组合已被拒绝", toolConflict: "与绘图工具冲突" };
 	const modeCard = () => {
 		const p = editor();
 		const model = manualImage(p);
@@ -807,7 +844,8 @@ function mount(boot) {
 			const options = [{ value: "original", label: preset ? "默认（" + modeLabel(preset) + "）" : "默认" }];
 			for (const { value, status } of modeInfo?.[field] || view.modeOptions[field].map(value => ({ value }))) {
 				if (suffix === "AccountSpeed" && value !== "fast") continue;
-				options.push({ value, label: [modeLabel(value), MODE_STATUS[status]].filter(Boolean).join(SEP), disabled: !status || status === "unsupported" });
+				options.push({ value, label: [modeLabel(value), MODE_STATUS[status]].filter(Boolean).join(SEP),
+					disabled: !status || ["unsupported", "rejected", "toolConflict"].includes(status) });
 			}
 			rows.push(selectRow({ title, name: p.arg + suffix, options, fallback: selectedMode(p, suffix) }));
 		}
@@ -1004,7 +1042,7 @@ function mount(boot) {
 		{ id: "settings", label: "设置", glyph: "sliders", cards: ["general", "maintenance", "diagnostics", "about"] },
 	];
 
-	const BUILDERS = { hero: heroCard, stats: statsCard, history: historyCard, model: modelCard, tasks: taskCard, modes: modeCard, test: testCard, general: generalCard, diagnostics: diagnosticsCard, maintenance: maintenanceCard, about: aboutCard };
+	const BUILDERS = { hero: heroCard, stats: statsCard, history: historyCard, model: modelCard, protocol: protocolRow, modelInput, tasks: taskCard, modes: modeCard, test: testCard, general: generalCard, diagnostics: diagnosticsCard, maintenance: maintenanceCard, about: aboutCard };
 
 	const build = id => {
 		if (id.startsWith("prompt:")) return promptCard(id.slice(7));

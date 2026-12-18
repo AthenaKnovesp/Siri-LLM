@@ -4,7 +4,7 @@ import { digest } from "../security/digest.mjs";
 import { bodyCredentials } from "../security/redact.mjs";
 import { UpstreamError } from "./errors.mjs";
 import { applyModes, connectionProfile, describeMode, requiresStream } from "../models/modes.mjs";
-import { DEFAULT_AZURE_VERSION, splitServiceURL } from "../config/urls.mjs";
+import { apiRoot, DEFAULT_AZURE_VERSION, splitServiceURL } from "../config/urls.mjs";
 export { isDashScopeChat } from "../models/modes.mjs";
 
 export const ANTHROPIC_VERSION = "2023-06-01";
@@ -22,20 +22,11 @@ export function endpoint(baseURL, path) {
 	return (base.endsWith(path) ? base : base + path) + query;
 }
 
-/**
- * 接口前缀。用户有时会把完整的接口地址（…/chat/completions、…/messages 或 …/responses）填进来，去掉末尾的接口路径，剩下的就是前缀。
- * @param {string} baseURL 用户填写的地址
- * @returns {string} 前缀，如 https://api.x.ai/v1
- */
-export function apiRoot(baseURL) {
-	const [base, query] = splitServiceURL(baseURL);
-	// 只允许去掉路径，不能把局域网主机名（如 https://chat/completions 里的 chat）当成路径。
-	return base.replace(/^([^/]+:\/\/[^/].*)\/(?:chat\/completions|messages|responses)$/, "$1") + query;
-}
+export { apiRoot };
 
 /**
  * 各家的认证请求头。Claude 格式用 x-api-key；第三方中转（中转和自定义服务商）对 Claude 格式的认证方式不一，两种都带上；
- * Azure OpenAI 用 api-key；其余用 Authorization: Bearer。
+ * Azure OpenAI 用 api-key，Gemini 原生接口用 x-goog-api-key，其余用 Authorization: Bearer。
  * @param {{format:string,provider:string,key:string,thirdParty?:boolean}} cfg 配置
  * @returns {Record<string, string>} 请求头（没有密钥时只有版本头或为空）
  */
@@ -49,6 +40,7 @@ export function authHeaders(cfg) {
 		return headers;
 	}
 	if (cfg.format === "azure") return cfg.key ? { "api-key": cfg.key } : {};
+	if (cfg.format === "gemini") return cfg.key ? { "x-goog-api-key": cfg.key } : {};
 	return cfg.key ? { Authorization: `Bearer ${cfg.key}` } : {};
 }
 
@@ -113,13 +105,21 @@ const azureEndpoint = (cfg, path) => `${cfg.baseURL.replace(/\/+$/, "")}/openai/
 /** 会话归属只需要实际地址、合并后的请求头，无须生成请求体。 */
 export function modelEndpoint(cfg, stream = false) {
 	const path = cfg.format === "anthropic" ? "/messages" : cfg.format === "responses" ? "/responses" : "/chat/completions";
-	const url = cfg.format === "azure" ? azureEndpoint(cfg, path) : endpoint(cfg.baseURL, path);
+	let url;
+	if (cfg.format === "azure") url = azureEndpoint(cfg, path);
+	else if (cfg.format === "gemini") {
+		const model = encodeURIComponent(cfg.model.replace(/^models\//, ""));
+		const [base, query] = splitServiceURL(apiRoot(cfg.baseURL));
+		const params = query ? query.slice(1).split("&").filter(pair => !pair.startsWith("alt=")) : [];
+		if (stream) params.push("alt=sse");
+		url = base + "/models/" + model + (stream ? ":streamGenerateContent" : ":generateContent") + (params.length ? "?" + params.join("&") : "");
+	} else url = endpoint(apiRoot(cfg.baseURL), path);
 	return { url, headers: requestHeaders(cfg, { "Content-Type": "application/json", ...(stream && { Accept: "text/event-stream" }) }) };
 }
 
 /**
  * 按配置构造发给模型的请求。流式响应也会合并后一次性返回给 Siri。
- * 接口格式有四种：openai（/chat/completions）、responses（/responses）、anthropic（/messages）、azure（Azure OpenAI 的部署地址）。
+ * 支持 OpenAI Chat、Responses、Claude Messages、Gemini 原生接口和 Azure OpenAI。
  * 先合并自定义服务商的额外参数，再应用面板指定的思考和速度。诊断只读取最终请求。
  * @param {object} cfg resolveConfig 的成功结果
  * @param {string} system 系统提示词
@@ -139,11 +139,28 @@ export function buildRequest(cfg, system, messages, { maxTokens = cfg.maxTokens,
 		// ChatGPT 套餐要求本地函数置于命名空间内。面板测试和 Siri 的工具白名单仍按函数名匹配。
 		if (chatgpt && final.tools) final.tools = [{ type: "namespace", name: "siri", description: "Siri tools", tools: final.tools }];
 		const request = modelEndpoint(cfg, final.stream === true);
+		if (cfg.format === "gemini") {
+			// Gemini 由请求路径指定型号和流式方法。
+			delete final.stream;
+			delete final.model;
+		}
 		if ((cfg.builtin || cfg.provider) === "claude" && cfg.baseURL === PROVIDERS.claude.baseURL && cfg.model === "claude-opus-5" && final.speed === "fast") {
 			request.headers["anthropic-beta"] = "fast-mode-2026-02-01";
 		}
 		return { ...request, body: JSON.stringify(final) };
 	};
+	if (cfg.format === "gemini") {
+		const body = {
+			systemInstruction: { parts: [{ text: system }] },
+			contents: messages.map(m => ({
+				role: m.role === "assistant" ? "model" : "user",
+				parts: m.parts.map(p => p.type === "text" ? { text: p.text } : { inlineData: { mimeType: p.mime, data: p.data } }),
+			})),
+		};
+		if (maxTokens) body.generationConfig = { maxOutputTokens: maxTokens };
+		if (tools?.length) body.tools = [{ functionDeclarations: tools.map(t => ({ name: t.name, description: t.description, parametersJsonSchema: t.parameters })) }];
+		return finish(body);
+	}
 	if (cfg.format === "anthropic") {
 		const body = {
 			model: cfg.model,

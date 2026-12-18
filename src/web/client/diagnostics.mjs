@@ -2,7 +2,7 @@ import { downgraded } from "../../models/levels.mjs";
 
 const SEP = " · ";
 export const modeLabel = value => !value || value === "original" ? "默认" : value === "xhigh" ? "XHigh" : value[0].toUpperCase() + value.slice(1);
-const apiLabel = format => ({ openai: "Chat Completions", responses: "Responses", anthropic: "Claude Messages", azure: "Azure OpenAI" })[format];
+const apiLabel = format => ({ openai: "Chat Completions", responses: "Responses", anthropic: "Claude Messages", gemini: "Gemini 原生", azure: "Azure OpenAI" })[format];
 const auth = { chatgpt: "ChatGPT 账号", apikey: "API Key", custom: "自定义认证或无密钥" };
 const stages = { input: "请求解析", config: "检查配置", auth: "账号授权", network: "模型网络请求", response: "回答解析", image: "生成图片", download: "下载图片", delivery: "本机交付" };
 const storage = { photo: "照片", session: "会话", verification: "档位验证", test: "测试资格", image: "旧图片清理", cache: "模型缓存" };

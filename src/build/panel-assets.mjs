@@ -43,13 +43,16 @@ function pool(source, browser = false) {
 	function visit(node, parent) {
 		if (!node?.type || node.type === "TaggedTemplateExpression") return;
 		const template = node.type === "TemplateElement";
-		const text = template ? node.value.cooked : node.type === "Literal" && parent.key !== node && !parent.directive ? node.value : null;
+		const member = node.type === "Identifier" && parent.type === "MemberExpression" && !parent.computed && parent.property === node;
+		const text = member ? node.name : template ? node.value.cooked : node.type === "Literal" && parent.key !== node && !parent.directive ? node.value : null;
 		if (typeof text === "string") {
 			const nonAscii = /[^\x00-\x7f]/.test(text);
 			const repeated = !template && text.length >= 6;
 			if (repeated || (browser ? !template && nonAscii : nonAscii && JSON.stringify(text).length >= (template ? 7 : 4))) {
 				counts.set(text, (counts.get(text) || 0) + 1);
-				edits.push({ start: node.start, end: node.end, text, template });
+				// obj.field → obj[key]，可选链保留 ?.。只复用字段名，不改变对象结构和取值时机。
+				const start = member && !parent.optional ? node.start - 1 : node.start;
+				edits.push({ start, end: node.end, text, template, member });
 			}
 		}
 		for (const child of Object.values(node)) {
@@ -62,11 +65,12 @@ function pool(source, browser = false) {
 	const longLabel = text => text.length >= 3 && text.replace(/[\x00-\x7f]/g, "").length >= text.length * 0.8;
 	const texts = new Map();
 	let code = "", offset = 0;
-	for (const { start, end, text, template } of edits.sort((a, b) => a.start - b.start)) {
+	for (const { start, end, text, template, member } of edits.sort((a, b) => a.start - b.start)) {
+		if (member && (text.length - 3) * counts.get(text) <= text.length + 5) continue;
 		if (counts.get(text) < 2 && (browser ? !longLabel(text) : !/[^\x00-\x7f]/.test(text))) continue;
 		if (!texts.has(text)) texts.set(text, texts.size);
-		const lookup = browser ? `panelLabel${texts.get(text)}` : `panelText[${texts.get(text)}]`;
-		code += source.slice(offset, start) + (template ? "${" + lookup + "}" : " " + lookup + " ");
+		const lookup = `panelLabel${texts.get(text)}`;
+		code += source.slice(offset, start) + (member ? "[" + lookup + "]" : template ? "${" + lookup + "}" : " " + lookup + " ");
 		offset = end;
 	}
 	code += source.slice(offset);
@@ -81,7 +85,8 @@ function pool(source, browser = false) {
 		labels.push(`[${names.join(",")}]="${values.join("-")}".split("-").map(s=>s.replace(/..../g,v=>String.fromCharCode(parseInt(v,16))))`);
 		return `function client(boot){"use strict";const ${labels.join(",")};(${code})(boot)}`;
 	}
-	return `const panelText = JSON.parse(${packed(JSON.stringify([...texts.keys()]))});\n${code}`;
+	const names = [...texts.values()].map(i => "panelLabel" + i);
+	return `const [${names.join(",")}] = JSON.parse(${packed(JSON.stringify([...texts.keys()]))});\n${code}`;
 }
 
 export const panelAssets = {

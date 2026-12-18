@@ -10,11 +10,11 @@ export class UpstreamError extends Error {
 	}
 }
 
-const EFFORT_FIELD = /\b(?:reasoning(?!\s+models?\b)(?:[._]effort)?|thinking(?!\s+models?\b)(?:\.type)?|enable_thinking|output_config\.effort|effort)\b|\u601d\u8003|\u63a8\u7406\u5f3a\u5ea6/i;
-const SPEED_FIELD = /\b(?:service_tier|speed)\b|\u901f\u5ea6\u6863\u4f4d/i;
+const EFFORT_FIELD = /\b(?:reasoning(?!\s+models?\b)(?:[._]effort)?|thinking(?!\s+models?\b)(?:\.type|_?(?:level|budget))?|enable_thinking|output_config\.effort|effort)\b|\u601d\u8003|\u63a8\u7406\u5f3a\u5ea6/i;
+const SPEED_FIELD = /\b(?:service_?tier|speed)\b|\u901f\u5ea6\u6863\u4f4d/i;
 const PARAMETER_CODE = /^(?:unsupported|invalid|unknown|unrecognized)_(?:parameter|value)$/;
 const REJECTED = /unsupported|unknown|unrecognized|invalid|not (?:supported|available|allowed|permitted)|does(?: not|n't) support|must be|incompatible|\u4e0d\u652f\u6301|\u4e0d\u53ef\u7528|\u4e0d\u517c\u5bb9|\u65e0\u6548|\u4e0d\u5141\u8bb8/i;
-const FIELD = /^(?:reasoning_effort|reasoning|reasoning\.effort|thinking|thinking\.type|enable_thinking|output_config\.effort|service_tier|speed|tools|functions|model|stream|temperature|max_tokens|max_output_tokens|max_completion_tokens|input|instructions|tool_choice)$/;
+const FIELD = /^(?:reasoning_effort|reasoning|reasoning\.effort|thinking|thinking\.type|thinkingLevel|thinkingBudget|thinking_level|thinking_budget|enable_thinking|output_config\.effort|service_tier|serviceTier|speed|tools|functions|model|stream|temperature|max_tokens|max_output_tokens|max_completion_tokens|input|instructions|tool_choice)$/;
 const STREAM_REQUIRED = /enable_thinking (?:must be set to false for non-streaming calls|only support stream call)|this model only support stream mode|current user api does not support http call/i;
 
 // 有些服务只在错误描述里提及档位。仅匹配与拒绝原因相邻的字段。

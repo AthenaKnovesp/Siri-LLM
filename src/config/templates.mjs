@@ -1,4 +1,4 @@
-import { DASHSCOPE_ROOT } from "./urls.mjs";
+import { DASHSCOPE_ROOT, GEMINI_ROOT } from "./urls.mjs";
 
 // 请求和账号脚本仅需要缺省名称。地址示例、说明和分组只在面板里使用。
 export const TEMPLATE_NAMES = {
@@ -51,6 +51,13 @@ export const FORMATS = [
 		urlPlaceholder: "https://example.com/v1",
 		modelTitle: "模型",
 		note: "请求发到 /messages。",
+	},
+	{
+		id: "gemini",
+		label: "Gemini 原生",
+		urlPlaceholder: GEMINI_ROOT,
+		modelTitle: "模型",
+		note: "请求发到 /models/{模型}:generateContent。",
 	},
 	{
 		id: "azure",

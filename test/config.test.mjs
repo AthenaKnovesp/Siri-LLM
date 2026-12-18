@@ -166,7 +166,7 @@ test("resolveConfig：中转的地址规范化、格式、可以不填密钥", (
 	assert.match(resolveConfig({ Provider: "relay", RelayModel: "m" }).error, /RelayURL/);
 	assert.match(resolveConfig({ Provider: "relay", RelayURL: "example.com/v1", RelayModel: "m" }).error, /http/);
 	assert.match(resolveConfig({ Provider: "relay", RelayURL: "https://a.com" }).error, /RelayModel/);
-	assert.match(resolveConfig({ Provider: "relay", RelayURL: "https://a.com", RelayModel: "m", RelayFormat: "gemini" }).error, /RelayFormat/);
+	assert.match(resolveConfig({ Provider: "relay", RelayURL: "https://a.com", RelayModel: "m", RelayFormat: "invalid" }).error, /RelayFormat/);
 });
 
 test("resolveConfig：超时限定在 10~110 秒，MaxTokens / Policy / SystemPrompt / AccountText", () => {

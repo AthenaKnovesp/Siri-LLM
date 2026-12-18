@@ -40,6 +40,9 @@ export function buildModelsRequest(source) {
 	}
 	const [base, query] = splitServiceURL(root);
 	let url = base + "/models" + query;
+	if (source.format === "gemini" && !query.slice(1).split("&").some(pair => queryName(pair) === "pageSize")) {
+		url += (query ? "&" : "?") + "pageSize=" + MAX_MODELS;
+	}
 	if (source.format === "anthropic") {
 		const hasLimit = query.slice(1).split("&").some(pair => queryName(pair) === "limit");
 		if (!hasLimit) url += query ? "&limit=1000" : "?limit=1000";
@@ -108,16 +111,16 @@ function modelCapabilities(item, deepseek) {
 	if (supported !== undefined) result.thinking = supported;
 	if (thinking?.types?.adaptive?.supported === false) result.adaptive = false;
 	const effort = levels(raw, EFFORTS);
-	if (supported === false) result.effort = [];
+	if (supported === false) result.effort = disabled === true ? ["none"] : [];
 	else if (effort.values) {
 		const values = effort.values;
 		if ((disabled === true || (deepseek && Array.isArray(active) && values.length)) && !values.includes("none")) values.unshift("none");
 		result.effort = disabled === false ? values.filter(value => value !== "none") : values;
-	} else {
-		const excluded = effort.excluded ?? [];
-		if (disabled === false && !excluded.includes("none")) excluded.push("none");
-		if (excluded.length) result.unsupportedEffort = excluded;
-	}
+	} else if (disabled === true) result.canDisable = true;
+	// 关闭思考是独立能力。即使同时提供了开启后的强度列表，也要保留明确的否定声明。
+	const excluded = effort.excluded ?? [];
+	if (disabled === false && !excluded.includes("none")) excluded.push("none");
+	if (excluded.length) result.unsupportedEffort = excluded;
 	const speed = levels(tiers, SPEEDS, normalizeSpeed);
 	if (speed.values) result.speed = speed.values;
 	if (speed.wire?.fast === "priority") result.priority = true;
@@ -207,7 +210,7 @@ async function fetchCatalog(source, timeout) {
 	if (source.format === "azure") throw new UpstreamError("Azure OpenAI 没法列出部署，请直接填部署名称。");
 	const request = buildModelsRequest(source);
 	const { url, headers } = request;
-	const native = (source.builtin ?? source.provider) === "gemini" && url.startsWith(`${GEMINI_ROOT}/models?`);
+	const native = source.format === "gemini" || (source.builtin ?? source.provider) === "gemini" && url.startsWith(`${GEMINI_ROOT}/models?`);
 	const started = Date.now();
 	const secrets = requestSecrets(source);
 	const chatgpt = source.authType === "chatgpt";

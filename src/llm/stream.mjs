@@ -1,5 +1,5 @@
 import { UpstreamError, replyError } from "./errors.mjs";
-import { chatFinished, chatText, checkReplyError, claudeFinished, extractReply, incompleteReason, partial, readReport, replyText, toolCall } from "./response.mjs";
+import { chatFinished, chatText, checkReplyError, claudeFinished, extractReply, geminiChunk, geminiReply, incompleteReason, partial, readReport, replyText, toolCall } from "./response.mjs";
 
 const eventProtocol = type => type && (type.startsWith("response.") ? "responses" : /^(?:message|content_block)_/.test(type) && "claude");
 
@@ -89,6 +89,7 @@ function subscription(response) {
 export function parseStream(body, mode, chatgpt = false) {
 	let text = "", refusal = "";
 	let protocol, finish, incomplete, finalReply, calls;
+	const geminiCalls = [];
 	let ended = false, done = false;
 	let multiple = false, implicit = false, implicitTool = false;
 	const at = index => {
@@ -115,15 +116,18 @@ export function parseStream(body, mode, chatgpt = false) {
 		const type = item.type;
 		if (done || type !== undefined && typeof type !== "string") throw new UpstreamError("上游 SSE 事件格式错误。");
 		const named = eventProtocol(type);
-		if (named && item.choices) throw new UpstreamError("上游 SSE 混用了不同的接口格式。");
-		const kind = named || item.choices && "chat";
+		const gemini = item.candidates !== undefined || item.promptFeedback;
+		if (named && item.choices || gemini && (named || item.choices)) throw new UpstreamError("上游 SSE 混用了不同的接口格式。");
+		const kind = named || item.choices && "chat" || gemini && "gemini";
+		const chunk = gemini ? geminiChunk(item) : undefined;
 		if (kind) {
 			if (protocol && kind !== protocol || ended) throw new UpstreamError("上游 SSE 事件顺序错误。");
 			protocol = kind;
 		}
-		if (item.choices?.length) {
-			if (!choice || item.choices.length > 1) multiple = true;
-			else if (choice.index === undefined) implicit = true;
+		const choices = gemini ? item.candidates : item.choices;
+		if (choices?.length) {
+			if (!(chunk?.choice || choice) || choices.length > 1) multiple = true;
+			else if (choices[0].index === undefined) implicit = true;
 			if (multiple && implicit) throw new UpstreamError("上游候选回答序号错误。");
 		}
 		if (kind === "responses") {
@@ -134,6 +138,14 @@ export function parseStream(body, mode, chatgpt = false) {
 			if (type === "message_start" && item.message) readReport(mode, item.message);
 			else if ((type === "response.completed" || type === "response.incomplete") && item.response) readReport(mode, item.response);
 			else readReport(mode, item);
+		}
+		if (protocol === "gemini") {
+			if (!chunk?.choice) continue;
+			if (finish) throw new UpstreamError("上游 SSE 事件顺序错误。");
+			text += chunk.text;
+			for (const call of chunk.calls) geminiCalls.push(call);
+			finish = chunk.finish;
+			continue;
 		}
 		if (finish && (choice?.message || choice?.delta?.content || choice?.delta?.tool_calls || type?.startsWith("content_block_"))) incomplete ??= finish;
 		const reason = type === "message_delta" ? item.delta?.stop_reason : type === "message_stop" ? item.stop_reason : choice?.finish_reason;
@@ -216,6 +228,7 @@ export function parseStream(body, mode, chatgpt = false) {
 	if (chatgpt && (!finalReply || incomplete)) {
 		throw Object.assign(new UpstreamError("未收到完整的 ChatGPT 回答。"), { category: incomplete === "incomplete" ? "truncated" : "interrupted" });
 	}
+	if (protocol === "gemini") return geminiReply(text, geminiCalls, incomplete ? undefined : finish);
 	if (refusal) return partial(refusal, "refusal");
 	if (incomplete || !ended || protocol === "chat" && !chatFinished(finish, calls?.size) || protocol === "claude" && !claudeFinished(finish, calls?.size)) {
 		return partial(text, incomplete || finish, calls?.size);

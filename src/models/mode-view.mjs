@@ -16,7 +16,7 @@ export const supportsVision = (cfg, caps) => cfg.vision !== false && (cfg.forceV
 
 // 显示名称与 HTTP 参数分别处理。只为声明其他拼写的中转改变发送值。
 export function wireConfig(cfg, { caps }) {
-	if (cfg.thirdParty && cfg.format !== "anthropic") {
+	if (cfg.thirdParty && cfg.format !== "anthropic" && cfg.format !== "gemini") {
 		if (cfg.speed === "fast" && caps.priority) return { ...cfg, wireSpeed: "priority" };
 		if (cfg.speed === "standard" && caps.standard) return { ...cfg, wireSpeed: "standard" };
 	}
@@ -34,17 +34,23 @@ function levelStatus(cfg, { caps, official }, last, field, value, wireSpeed) {
 	const effort = field === "effort";
 	if (effort && value !== "none" && cfg.format === "anthropic" && caps.adaptive === false) return "unsupported";
 	const denied = effort ? caps.unsupportedEffort : caps.unsupportedSpeed;
-	if (denied?.includes(value) || caps[field] && !caps[field].includes(value) ||
-		official[field] && !official[field].includes(value) || last?.accepted === false) return "unsupported";
+	if (denied?.includes(value)) return "unsupported";
+	// Claude 的 effort 只列出开启后的强度，是否接受 disabled 由 thinking.types 单独声明。
+	const disabled = effort && value === "none" && cfg.format === "anthropic";
+	const declared = caps[field]?.includes(value) || disabled && caps.canDisable;
+	const documented = official[field]?.includes(value);
+	if (caps[field] && !declared && !(disabled && documented) ||
+		official[field] && !documented && !(disabled && declared)) return "unsupported";
+	if (last?.accepted === false) return "rejected";
 	// 按实际发送的组合验证。上游回执只用于展示实际档位。
 	if (last?.accepted) return downgraded(field, value, effort ? last.reportedEffort : last.reportedSpeed) ? "downgraded" : "tested";
-	if (caps[field]) {
-		if (!effort && cfg.thirdParty && cfg.format !== "anthropic" &&
+	if (declared) {
+		if (!effort && cfg.thirdParty && cfg.format !== "anthropic" && cfg.format !== "gemini" &&
 			((value === "fast" && !!caps.priority !== (wireSpeed === "priority")) ||
 			(value === "standard" && !!caps.standard !== (wireSpeed === "standard")))) return "unknown";
 		return "declared";
 	}
-	return official[field] ? "documented" : "unknown";
+	return documented ? "documented" : "unknown";
 }
 
 // 保存、试测、任务分配与 Siri 对同一个最终请求做判断，只有主动试测可发送待验证组合。
@@ -80,9 +86,11 @@ export function modeView(cfg, target, catalog, cache) {
 	const status = (field, value) => {
 		const trial = { ...cfg, [field]: value };
 		const sent = preview(trial, tools, context);
-		if (sent.tools && context.caps.tools === false) return "unsupported";
-		if (modeRestriction(trial, { tools: field === "effort" && sent.tools, [field]: value })) return "unsupported";
-		return levelStatus(cfg, context, matchingVerification(context, sent), field, value, sent.wireSpeed);
+		if (modeRestriction(trial, { [field]: value })) return "unsupported";
+		const status = levelStatus(cfg, context, matchingVerification(context, sent), field, value, sent.wireSpeed);
+		if (status !== "unsupported" && sent.tools && (context.caps.tools === false ||
+			field === "effort" && modeRestriction(trial, { tools: true, effort: value }))) return "toolConflict";
+		return status;
 	};
 	const options = (field, values) => values.map(value => ({ value, status: status(field, value) }));
 	return {

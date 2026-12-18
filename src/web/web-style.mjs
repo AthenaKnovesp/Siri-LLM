@@ -281,6 +281,8 @@ overflow:auto;overscroll-behavior:contain;padding:6px;border:1px solid var(--lin
 .segmented{display:flex;flex:1;padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--thin)}
 .segmented button{flex:1;height:34px;border:0;border-radius:999px;background:none;color:var(--muted);font-size:13px;font-weight:600;transition:background-color .15s}
 .segmented button[aria-pressed=true]{background:var(--soft);color:var(--link)}
+.protocol .segmented{flex-wrap:wrap;margin-top:6px;border-radius:14px}
+.protocol .segmented button{flex:auto;height:40px;padding-inline:8px;border-radius:11px;white-space:nowrap}
 
 .result .meta{display:block;font-size:13px;font-weight:600}
 .result summary{display:flex;align-items:center;gap:4px;min-height:44px;margin-block:-6px;color:var(--link);font-size:13px;cursor:pointer}

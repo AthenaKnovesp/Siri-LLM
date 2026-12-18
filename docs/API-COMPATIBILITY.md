@@ -1,6 +1,6 @@
 # 模型接口与兼容性
 
-核对日期为 2026 年 12 月 17 日。下表记录 Siri-LLM 的[内置预设](../src/config/providers.mjs)和当日查阅的官方资料。默认型号用于首次配置，已有配置继续使用用户选定的请求 ID。账号权限、可选型号和实际计费以服务商为准。**Fast、Ultrafast 和图片生成可能增加费用。**
+核对日期为 2026 年 12 月 18 日。下表记录 Siri-LLM 的[内置预设](../src/config/providers.mjs)和当日查阅的官方资料。默认型号用于首次配置，已有配置继续使用用户选定的请求 ID。账号权限、可选型号和实际计费以服务商为准。**Fast、Ultrafast 和图片生成可能增加费用。**
 
 ## 对话、写作和识图
 
@@ -13,12 +13,21 @@
 | DeepSeek · [`deepseek-flash`](https://api-docs.deepseek.com/quick_start/pricing/) | `POST /v1/chat/completions`。Flash 支持图片，`deepseek-v4-pro` 只使用文字输入。 | [开启思考并使用工具](https://api-docs.deepseek.com/guides/thinking_mode/)需要回传历史思考内容。项目不保存该内容，因此带绘图工具时要求 `thinking.type=disabled`。内置 Flash、V4 Flash、V4 Pro 预设关闭思考。 |
 | Grok · [`grok-4.7`](https://docs.grok.com/developers/models/grok-4.7) | 使用 [Chat Completions](https://docs.grok.com/developers/rest-api-reference/inference/chat-completions) `/v1/chat/completions`，按需发送 `max_completion_tokens`。 | 4.3、4.5、4.6、4.7 的项目预设均为 `reasoning_effort=low`。可选[推理强度](https://docs.grok.com/developers/model-capabilities/text/reasoning)按具体型号区分。4.7 支持图片输入，绘图另用图片模型。 |
 
+## 关闭思考
+
+「模型设置」和「添加模型」共用以下规则。None 会显式请求关闭思考。默认沿用原配置或上游行为，Minimal 仍允许思考。
+
+- OpenAI 的 [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)、[GPT-6 Sol 和 GPT-6.1 Terra](https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra) 支持 None。Terra 使用工具时需要 Responses。GPT-6 Astra、GPT-6.1 Sol、[GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) 和 Astra、[GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) 不提供 None。只按模型页列出的完整快照匹配，例如 [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini) 的 `gpt-5.4-mini-2026-03-17`。
+- [Claude 目录](https://platform.claude.com/docs/en/models/overview)单独声明 `thinking.types.disabled.supported`。即使模型没有可调节的思考强度，也可能允许发送 `thinking.type=disabled`。选择 None 时移除 `output_config.effort`，避免与高强度冲突。
+- [DeepSeek 目录](https://api-docs.deepseek.com/api/list-models/)的 `effort.supported_levels` 仅列出开启后的强度。关闭时发送 `thinking.type=disabled`。[Grok 4.3 及其别名](https://docs.grok.com/developers/models/grok-4.3)接受 `reasoning_effort=none`，Grok 4.5 至 4.7 不接受。
+- [Gemini 思考设置](https://ai.google.dev/gemini-api/docs/thinking)中，2.5 Flash-Lite 可以关闭，3 和 4 系列无法关闭。2.5 Pro 与 Flash 的旧 ID 已由 Google [转到替代型号](https://ai.google.dev/gemini-api/docs/deprecations)，服务端可能调整实际行为。
+
 ## 响应速度与档位校验
 
-- [OpenAI Fast](https://developers.openai.com/api/docs/guides/fast-mode) 使用 `service_tier=fast`。项目只对 Responses 中明确支持 [Ultrafast](https://developers.openai.com/api/docs/guides/ultrafast-mode) 的 `gpt-6-astra`、`gpt-6.1-sol`、`gpt-6.2-astra` 和 `gpt-6.2-sol` 提供该预设。ChatGPT 套餐只提供默认和 Fast，选择 Fast 时发送 `priority`，单独核对账号目录和试测结果。
+- [OpenAI Fast](https://developers.openai.com/api/docs/guides/fast-mode) 使用 `service_tier=fast`，按[定价表](https://developers.openai.com/api/docs/pricing)区分支持型号。项目只对 Responses 中明确支持 [Ultrafast](https://developers.openai.com/api/docs/guides/ultrafast-mode) 的 `gpt-6-astra`、`gpt-6.1-sol`、`gpt-6.2-astra` 和 `gpt-6.2-sol` 提供该预设。ChatGPT 套餐只提供默认和 Fast，选择 Fast 时发送 `priority`，单独核对账号目录和试测结果。
 - [Claude Fast](https://platform.claude.com/docs/en/build-with-claude/fast-mode) 使用 `speed=fast`，按支持范围匹配 Fable 5.2、Mythos 5.2、Opus 5.5 和 Opus 5。Opus 5 还要发送 `anthropic-beta: fast-mode-2026-02-01`。从 `usage.speed` 读取实际速度。
 - [Grok](https://docs.grok.com/developers/advanced-api-usage/priority-processing) 与 [Gemini](https://ai.google.dev/gemini-api/docs/priority-inference#supported-models) 的 Fast 发送 `service_tier=priority`。两者选择 Standard 时分别发送 `default` 和 `standard`。保留默认设置时不额外请求加速。
-- [官方档位](../src/models/official.mjs)只用于匹配的内置 API 地址、协议和完整型号。目录明确拒绝、上游明确拒绝过的参数组合以及工具冲突在本机拦截。中转同名型号不能借用官方资格，未知档位可手动试测。带工具与不带工具分别验证。
+- [官方档位](../src/models/official.mjs)只用于匹配的内置 API 或 Google 原生入口、协议和完整型号。目录明确拒绝、上游明确拒绝过的参数组合以及工具冲突在本机拦截。中转同名型号不能借用官方资格，未知档位可手动试测。带工具与不带工具分别验证。
 - 测试成功即验证实际发送的思考强度和速度组合。上游未回报档位、降档或回报其他值均不影响通过，后续仍按所选档位发送。详情保留可识别的回执，未回报时无法确认实际档位。
 
 ## 自定义接口与本地服务
@@ -27,7 +36,8 @@
 | --- | --- |
 | [Azure OpenAI](https://learn.microsoft.com/en-us/azure/foundry/openai/reference?view=foundry-classic) | 模型栏填部署名。使用资源根地址和 `/openai/deployments/{deployment}/chat/completions?api-version=2024-10-21`，部署名单独编码，保留用户明确指定的 API 版本。凭据放在 `api-key` 请求头。 |
 | 阿里云百炼 | 官方兼容入口为 `https://dashscope.aliyuncs.com/compatible-mode/v1`。按[思考与流式要求](https://help.aliyun.com/zh/model-studio/deep-thinking)对 `qwen3.5-27b`、`qwen3.5-122b-a10b` 默认开启流式，显式关闭时拦截。开启 `enable_thinking` 时按[工具调用限制](https://help.aliyun.com/zh/model-studio/qwen-function-calling)避免强制指定工具。 |
-| 自定义中转 | 兼容 Chat、Responses 和 Messages。已填完整接口路径时避免重复追加，保留查询参数。自定义头按名称忽略大小写覆盖默认值。最终 `stream` 必须是布尔值，流式默认使用 `Accept: text/event-stream`，其余默认接收 JSON，保留用户显式指定的合法头。 |
+| [Gemini 原生](https://ai.google.dev/api/generate-content) | 用 `x-goog-api-key` 访问 [模型目录](https://ai.google.dev/api/models)和 `/models/{模型}:generateContent`。流式使用 `:streamGenerateContent?alt=sse`。思考使用 `generationConfig.thinkingConfig`，2.5 按[兼容接口映射](https://ai.google.dev/gemini-api/docs/openai#thinking)发送预算，None 为 0。3 和 4 系列使用大写 `thinkingLevel`。响应速度用顶层 `serviceTier` 的 `standard` 或 `priority`。 |
+| 自定义中转 | 可切换 Chat、Responses、Messages、Gemini 原生和 Azure OpenAI。已填完整接口路径时避免重复追加，保留查询参数。自定义头按名称忽略大小写覆盖默认值。最终 `stream` 必须是布尔值，流式默认使用 `Accept: text/event-stream`，其余默认接收 JSON，保留用户显式指定的合法头。 |
 | [Ollama](https://docs.ollama.com/api/openai-compatibility)、[LM Studio](https://lmstudio.ai/docs/developer/openai-compat/chat-completions) | 继续使用现有 OpenAI 兼容路径 `/v1/chat/completions`，常用端口分别为 11434 和 1234。地址需能从运行脚本的设备访问，模型 ID 按本地服务填写。 |
 
 ## 回答完整性与工具
@@ -36,6 +46,7 @@
 | --- | --- | --- |
 | [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events) | 必须收到符合内容的 `finish_reason` 和 `[DONE]`。纯文字用 `stop`，工具调用用 `tool_calls`。允许结束原因之后有空 `choices` 的用量帧。 | `prompt_tokens`、`completion_tokens`、`completion_tokens_details.reasoning_tokens`、`prompt_tokens_details.cached_tokens`。[DeepSeek 缓存命中](https://api-docs.deepseek.com/guides/kv_cache)还可读取 `prompt_cache_hit_tokens`。 |
 | [Responses](https://developers.openai.com/api/docs/guides/streaming-responses) | 等到 `response.completed`，以最终输出为准，不能单凭 `response.output_item.done` 或参数分片执行绘图。订阅账号还要求最终响应状态为 `completed` 且输出结构有效。 | 从[最终响应](https://developers.openai.com/api/reference/resources/responses/methods/create)读取 `input_tokens`、`output_tokens`、`output_tokens_details.reasoning_tokens` 和 `input_tokens_details.cached_tokens`。 |
+| [Gemini 原生](https://ai.google.dev/api/generate-content) | 首个候选以 `finishReason=STOP` 完成。忽略思考内容和签名。 | `usageMetadata` 中的 `promptTokenCount`、`candidatesTokenCount`、`thoughtsTokenCount`、`cachedContentTokenCount`、`serviceTier`。 |
 | [Claude Messages](https://platform.claude.com/docs/en/build-with-claude/streaming) | 必须收到 `message_stop`，工具块还要完整结束。检查 [`stop_reason`](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)，达到长度上限或上下文窗口上限时按截断处理。 | 输入量包含 `input_tokens`、`cache_creation_input_tokens` 和 `cache_read_input_tokens`，命中量只取[缓存读取量](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)。输出量取最终累计的 `output_tokens`。 |
 
 普通非流式 JSON 兼容省略结束原因的中转。明确的错误事件优先，截断和中断只能在允许显示部分正文的任务中保留已有文字，不能执行绘图、写入正常会话或通过测试。只返回思考内容、工具参数无效或缺少绘图描述均不能通过。用量只记录上游可靠的非负整数，零值保留，缺失值视为未知。上游原始错误只在内存中分类，对外提供受控中文提示、状态码和必要的已知字段。

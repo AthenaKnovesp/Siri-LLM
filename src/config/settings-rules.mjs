@@ -99,16 +99,17 @@ const RULES = {
 		const name = resolveProviderName(raw);
 		return name ? ok(name) : fail(`不认识的服务商：${raw.trim()}`);
 	},
-	RelayURL: raw => {
+	RelayURL: (raw, format) => {
 		const line = singleLine(raw, "中转地址", LIMIT.url);
 		if (line.error || !line.value) return line;
 		const url = normalizeRelayURL(line.value);
-		return url && !/\s/.test(url) ? ok(url) : fail("中转地址要以 http:// 或 https:// 开头，不能含账号、认证参数或 URL 片段。");
+		if (!url || /\s/.test(url)) return fail("中转地址要以 http:// 或 https:// 开头，不能含账号、认证参数或 URL 片段。");
+		return ["azure", "gemini"].includes(format) ? line : ok(url);
 	},
 	RelayFormat: raw => {
 		const text = raw.trim().toLowerCase();
 		if (!text) return ok("");
-		return ["openai", "anthropic", "claude"].includes(text) ? ok(text === "openai" ? "openai" : "anthropic") : fail("接口格式只能选 OpenAI 或 Claude。");
+		return text === "claude" ? ok("anthropic") : CUSTOM_RULES.Format(text);
 	},
 	ImageProvider: raw => {
 		if (!raw.trim()) return ok("");
@@ -257,18 +258,20 @@ export const isSettingName = name => ruleOf(name) !== undefined;
 /**
  * 校验并整理面板提交的一批设置。
  * @param {unknown} values 名称 → 用户填的文字
+ * @param {string} [relayFormat] 未同时提交协议时，沿用已保存的中转协议整理地址
  * @returns {{values:Record<string,string>,errors:{name:string,error:string}[]}} 整理后的值；有任何错误时 errors 不为空（调用方应当整批拒绝）
  */
-export function normalizeValues(values) {
+export function normalizeValues(values, relayFormat = "") {
 	const result = {};
 	const errors = [];
 	if (!values || typeof values !== "object" || Array.isArray(values)) return { values: result, errors: [{ name: "", error: "提交的内容格式不对。" }] };
+	if (typeof values.RelayFormat === "string") relayFormat = values.RelayFormat.trim().toLowerCase();
 	for (const [name, raw] of Object.entries(values)) {
 		const rule = ruleOf(name);
 		if (!rule) errors.push({ name, error: `不认识的设置项：${name}` });
 		else if (typeof raw !== "string" && typeof raw !== "number") errors.push({ name, error: "填的内容不是文字。" });
 		else {
-			const out = rule(String(raw));
+			const out = rule(String(raw), relayFormat);
 			if (out.error) errors.push({ name, error: out.error });
 			else result[name] = out.value;
 		}

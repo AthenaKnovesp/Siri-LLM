@@ -22,8 +22,10 @@ const GROK = { Provider: "grok", GrokKey: "xai-abcdefghijkl" };
 const testedGrok = () => recordTest({ ok: true, ms: 10, provider: "grok", connectionId: configId(resolveConfig(GROK), { connectionOnly: true }) });
 const CARD = "模型供应商";
 const TASKS = "任务分配";
-const MAIN_FIELDS = ["供应商", "地址", "密钥", "模型", "思考强度", "响应速度"];
-const BUILTIN_FIELDS = MAIN_FIELDS.filter(name => name !== "地址");
+const MAIN_FIELDS = ["供应商", "调用协议", "地址", "密钥", "模型", "思考强度", "响应速度"];
+const BUILTIN_FIELDS = MAIN_FIELDS.filter(name => !["调用协议", "地址"].includes(name));
+const protocolButtons = panel => panel.row(CARD, "调用协议").querySelector(".segmented").children;
+const selectedProtocol = panel => protocolButtons(panel).find(button => button.getAttribute("aria-pressed") === "true")?.value;
 const ADD = "__add__";
 const GROK_NAME = PROVIDERS.grok.model;
 const groups = panel => panel.section(CARD).findAll(element => element.hasClass("provider-group"));
@@ -535,7 +537,7 @@ test("二级编辑只更新当前供应商的连接，合并引用并保留各�
 	const edit = () => {
 		providerRows(panel, "relay");
 		panel.button("编辑").click();
-		assert.deepEqual(panel.labels(CARD), ["地址", "密钥"]);
+		assert.deepEqual(panel.labels(CARD), ["调用协议", "地址", "密钥"]);
 		assert.equal(panel.input(CARD, "密钥").value, "");
 		assert.equal(panel.input(CARD, "地址").value, "");
 	};
@@ -943,7 +945,7 @@ test("同一家官方服务可保存多份配置，对话和写作按型号和�
 	assert.equal(readSettings().OpenAIKey, "");
 });
 
-test("接口格式由模板决定，Azure 只填部署名，Claude 和 Responses 可选模型", async () => {
+test("供应商模板预选调用协议，Azure 只填部署名，Claude 和 Responses 可选模型", async () => {
 	const panel = await openPanel({ args: GROK });
 	panel.go("模型");
 	for (const [template, format, url] of [
@@ -953,16 +955,115 @@ test("接口格式由模板决定，Azure 只填部署名，Claude 和 Responses
 	]) {
 		await addFrom(panel, template);
 		const azure = format === "azure";
+		assert.equal(selectedProtocol(panel), format);
 		assert.equal(panel.input(CARD, "地址").attrs.placeholder, url);
 		assert.equal(panel.hasRow(CARD, "部署名"), azure);
 		assert.equal(panel.hasRow(CARD, "模型"), !azure);
 		assert.equal(panel.hasButton("选择"), !azure);
 		assert.equal(panel.hasRow(CARD, "接口格式"), false);
+		panel.type(panel.input(CARD, "地址"), "https://example.com/v1/chat/completions");
+		assert.equal(selectedProtocol(panel), format);
 		const id = finish(panel).slice("custom:".length);
 		panel.button("保存").click();
 		await panel.settle();
 		assert.equal(field(id, "Format"), format);
 	}
+});
+
+test("新增通用供应商根据地址预选协议，手选优先，切换不打断输入或跨站沿用密钥", async () => {
+	const panel = await openPanel({ args: GROK });
+	await addFrom(panel, "OpenAI 兼容");
+	assert.deepEqual(protocolButtons(panel).map(button => button.textContent),
+		["OpenAI 兼容", "OpenAI Responses", "Anthropic 兼容", "Gemini 原生", "Azure OpenAI"]);
+	const address = panel.input(CARD, "地址");
+	panel.type(panel.input(CARD, "模型"), "demo");
+	for (const [url, format] of [
+		["https://api.openai.com/v1", "responses"],
+		["https://example.test/v1/messages/?x=y", "anthropic"],
+		["https://example.test/v1/responses", "responses"],
+		["https://example.test/v1?path=/messages", "openai"],
+		["https://api.anthropic.com/v1", "anthropic"],
+		["https://example.test/openai/deployments/demo/chat/completions", "azure"],
+		["https://example.test/models/demo:generateContent", "gemini"],
+		["https://example.openai.azure.com", "azure"],
+		["https://generativelanguage.googleapis.com/v1beta/openai", "openai"],
+		["https://generativelanguage.googleapis.com/v1beta", "gemini"],
+	]) {
+		panel.type(address, url);
+		assert.equal(panel.input(CARD, "地址"), address);
+		assert.equal(selectedProtocol(panel), format, url);
+		assert.equal(panel.input(CARD, format === "azure" ? "部署名" : "模型").value, "demo");
+		assert.equal(panel.hasButton("选择"), format !== "azure");
+	}
+	panel.type(panel.input(CARD, "密钥"), "draft-token");
+	panel.cardButton(CARD, "Gemini 原生").click();
+	panel.type(address, "https://generativelanguage.googleapis.com/v1beta/openai");
+	assert.equal(selectedProtocol(panel), "gemini");
+	panel.cardButton(CARD, "OpenAI Responses").click();
+	await panel.settle();
+	assert.equal(panel.input(CARD, "地址").value, "https://generativelanguage.googleapis.com/v1beta/openai");
+	assert.equal(panel.input(CARD, "密钥").value, "draft-token");
+	panel.type(panel.input(CARD, "地址"), "https://other.test/v1/messages");
+	assert.equal(panel.input(CARD, "密钥").value, "");
+	assert.equal(selectedProtocol(panel), "responses");
+});
+
+test("中转手选协议后重新计算档位，已测连接失效，新请求和保存均使用所选协议", async t => {
+	const panel = await openPanel({ args: GROK });
+	const requests = stubProvider(t);
+	panel.cardButton(CARD, "添加供应商").click();
+	panel.button("中转").click();
+	panel.type(panel.input(CARD, "地址"), "https://relay.test/v1/messages");
+	assert.equal(selectedProtocol(panel), "anthropic");
+	panel.type(panel.input(CARD, "地址"), "https://relay.test/v1");
+	panel.type(panel.input(CARD, "模型"), "demo");
+	await verifyConnection(panel);
+	assert.equal(requests[0].url, "https://relay.test/v1/chat/completions");
+	panel.cardButton(CARD, "Anthropic 兼容").click();
+	await panel.settle();
+	assert.equal(panel.section(CARD).querySelector(".result"), null);
+	assert.equal(panel.select(CARD, "思考强度").children.find(item => item.value === "minimal").disabled, true);
+	await verifyConnection(panel);
+	assert.equal(requests[1].url, "https://relay.test/v1/messages");
+	panel.cardButton(CARD, "OpenAI Responses").click();
+	await panel.settle();
+	assert.equal(panel.select(CARD, "思考强度").children.find(item => item.value === "minimal").disabled, false);
+	await verifyConnection(panel);
+	assert.equal(requests[2].url, "https://relay.test/v1/responses");
+	finish(panel);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(readSettings().RelayFormat, "responses");
+});
+
+test("编辑供应商时保留混合协议，手选后统一整组，取消可撤销，新增模型继承新协议", async () => {
+	const original = {
+		...GROK, RelayURL: "https://api.example/v1", RelayKey: "saved-key", RelayModel: "first",
+		CustomIds: "second", Custom_second_Template: "relay", Custom_second_URL: "https://api.example/v1",
+		Custom_second_Key: "saved-key", Custom_second_Model: "second", Custom_second_Format: "anthropic",
+	};
+	const panel = await openPanel({ seed: () => saveSettings({ set: original }) });
+	providerRows(panel, "relay");
+	panel.button("编辑").click();
+	assert.equal(selectedProtocol(panel), undefined);
+	panel.cardButton(CARD, "Gemini 原生").click();
+	assert.equal(selectedProtocol(panel), "gemini");
+	panel.cardButton(CARD, "取消").click();
+	assert.equal(panel.barShown(), false);
+	panel.button("编辑").click();
+	assert.equal(selectedProtocol(panel), undefined);
+	panel.cardButton(CARD, "Gemini 原生").click();
+	panel.cardButton(CARD, "完成").click();
+	await panel.settle();
+	providerRows(panel, "relay");
+	panel.button("添加模型").click();
+	panel.type(panel.input(CARD, "模型"), "third");
+	panel.cardButton(CARD, "完成").click();
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(panel.barShown(), false, panel.toast().textContent);
+	assert.deepEqual([readSettings().RelayFormat, field("second", "Format"), field(savedId(), "Format")], ["gemini", "gemini", "gemini"]);
+	assert.doesNotMatch(panel.dump() + JSON.stringify(panel.calls), /saved-key|api\.example/);
 });
 
 test("本机模板（Ollama）：地址是空的，要自己填电脑的局域网地址；格式是 OpenAI 兼容，密钥不用填", async () => {

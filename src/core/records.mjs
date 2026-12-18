@@ -15,7 +15,7 @@ const metrics = {
 	stage: stages, category: categories, storage: ["session", "photo", "verification", "image", "test", "cache"],
 };
 const modes = {
-	format: ["openai", "anthropic", "responses", "azure"], finishReason: ["refused", "interrupted", "truncated"],
+	format: ["openai", "anthropic", "responses", "gemini", "azure"], finishReason: ["refused", "interrupted", "truncated"],
 	effort: EFFORTS, selectedEffort: EFFORTS, reportedEffort: EFFORTS,
 	speed: SPEEDS, selectedSpeed: SPEEDS, reportedSpeed: SPEEDS, wireSpeed: ["priority", "standard"],
 };

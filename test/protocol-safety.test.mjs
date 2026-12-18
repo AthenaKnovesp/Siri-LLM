@@ -62,7 +62,7 @@ test("正文和绘图参数均拦截独立 Cookie、认证子字段、自定义�
 });
 
 test("最终 stream 决定 Accept，显式自定义头保留且只发一份", () => {
-	for (const format of ["openai", "responses", "anthropic", "azure"]) {
+	for (const format of ["openai", "responses", "anthropic", "gemini", "azure"]) {
 		for (const stream of [true, false]) {
 			const cfg = config({ format, body: { stream } });
 			assert.equal(buildRequest(cfg, "", []).headers.Accept, stream ? "text/event-stream" : "application/json");
@@ -75,7 +75,7 @@ test("最终 stream 决定 Accept，显式自定义头保留且只发一份", ()
 });
 
 test("高级参数不能为无授权任务注入工具，允许绘图时只保留校验过的内置定义", () => {
-	for (const format of ["openai", "responses", "anthropic", "azure"]) {
+	for (const format of ["openai", "responses", "anthropic", "gemini", "azure"]) {
 		const cfg = config({ format });
 		const read = (body, tools) => JSON.parse(buildRequest({ ...cfg, body }, "", [], { tools }).body);
 		const tools = read({}, [IMAGE_TOOL]).tools;
@@ -95,7 +95,8 @@ test("目录明确禁止工具时预览、试测与正式调用都拦截，未�
 	assert.ok(saveCatalog(cfg, catalog(false)));
 	const view = modeView(cfg, "tools", cachedCatalog(cfg));
 	assert.match(view.conflict, /不支持工具/);
-	assert.ok([...view.effort, ...view.speed].every(item => item.status === "unsupported"));
+	assert.equal(view.effort.find(item => item.value === "none").status, "toolConflict");
+	assert.ok([...view.effort, ...view.speed].every(item => ["toolConflict", "unsupported"].includes(item.status)));
 	assert.equal(checkModes(cfg, false).conflict, undefined);
 	const seen = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, JSON.stringify({ choices: [{ message: draw({ prompt: "a duck" }) }] })));
 	assert.equal((await testCapability(cfg, "tools")).ok, false);

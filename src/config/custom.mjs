@@ -11,7 +11,7 @@
  */
 
 import { TEMPLATE_NAMES } from "./templates.mjs";
-import { normalizeAzureURL, normalizeRelayURL, origin } from "./urls.mjs";
+import { serviceTarget, origin } from "./urls.mjs";
 
 export { FORMATS, TEMPLATES } from "./templates.mjs";
 
@@ -25,7 +25,7 @@ const ID = /^[a-z0-9]{3,12}$/;
 export const CUSTOM_FIELDS = ["Builtin", "AuthType", "AccountId", "AccountSpeed", "Template", "Format", "URL", "Key", "Model", "Effort", "Speed", "ImageModel", "DrawModel", "Profile", "Vision", "UserAgent", "Headers", "Body", "TokensField", "BalanceURL", "BalancePath"];
 const FIELD_NAME = new RegExp(`^Custom_([a-z0-9]{3,12})_(${CUSTOM_FIELDS.join("|")})$`);
 
-const FORMAT_IDS = ["openai", "responses", "anthropic", "azure"];
+export const FORMAT_IDS = ["openai", "responses", "anthropic", "gemini", "azure"];
 
 export const customName = (id, field) => `Custom_${id}_${field}`;
 
@@ -134,9 +134,11 @@ export function parseBody(raw) {
 	for (const key of ["enable_thinking", "stream"]) {
 		if (value[key] !== undefined && typeof value[key] !== "boolean") return { ok: false, error: key + " 必须是布尔值。" };
 	}
-	for (const field of ["reasoning", "output_config"]) {
+	for (const field of ["reasoning", "output_config", "generationConfig"]) {
 		if (field in value && (!value[field] || typeof value[field] !== "object" || Array.isArray(value[field]))) return { ok: false, error: field + " 必须是 JSON 对象。" };
 	}
+	const thinking = value.generationConfig?.thinkingConfig;
+	if (thinking !== undefined && (!thinking || typeof thinking !== "object" || Array.isArray(thinking))) return { ok: false, error: "thinkingConfig 必须是 JSON 对象。" };
 	const unsafe = Object.keys(value).find(key => UNSAFE_KEYS.includes(key));
 	return unsafe ? { ok: false, error: `额外请求体参数里不能用 ${unsafe}。` } : { ok: true, value };
 }
@@ -188,7 +190,7 @@ export function resolveCustom(args, id) {
 	if (!profile.exists) return failed(undefined, "找不到这个自定义服务商，可能已经删掉了。请在设置面板的「模型」页重新选一家。");
 	if (profile.headerError || profile.bodyError) return failed("请求参数有误", profile.headerError || profile.bodyError);
 	const azure = profile.format === "azure";
-	const target = azure ? normalizeAzureURL(profile.url) : { baseURL: normalizeRelayURL(profile.url), apiVersion: undefined };
+	const target = serviceTarget(profile.url, profile.format);
 	if (!target?.baseURL) return failed("地址有误", `${profile.name} 的地址没填，或不是以 http:// 或 https:// 开头。`);
 	if (!profile.model) return failed(azure ? "缺少部署名" : "缺少模型", `${profile.name} 的${azure ? "部署名" : "模型名称"}没填。`);
 	const { balance } = parseBalance(args, id);

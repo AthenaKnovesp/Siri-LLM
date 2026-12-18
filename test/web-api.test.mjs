@@ -695,7 +695,7 @@ test("models：官方目录只有 ID 时按精确型号补全能力，未知用�
 	assert.equal(result.cache.status, "cached");
 	assert.deepEqual(result.features, {
 		"chat-latest": ["vision", "tools"],
-		"gpt-4o-mini-2024-07-18": ["vision", "tools"],
+		"gpt-4o-mini-2024-07-18": ["vision", "tools", "fast"],
 		"gpt-5.5": ["vision", "thinking", "tools", "fast"],
 		"gpt-image-2": ["image"],
 	});

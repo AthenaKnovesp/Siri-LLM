@@ -23,7 +23,7 @@ function panelValues(raw, remove = []) {
 		copies.push([match[1], input[name]]);
 		delete input[name];
 	}
-	const { values, errors } = normalizeValues(input);
+	const { values, errors } = normalizeValues(input, input?.RelayURL && loadArgs().RelayFormat);
 	if (errors.length) {
 		const { name } = errors[0];
 		const custom = parseCustomName(name);
@@ -98,10 +98,12 @@ function validateProviders(args) {
 
 /** 已分配的供应商按任务校验，其他供应商按普通连接校验。旧缓存失效不应影响无关的设置。 */
 function validateModes(args, previous, changed, cache, view) {
+	const draw = resolveProviderName(args.ImageProvider);
 	const imageId = parseProviderId(args.ImageProvider);
-	if (imageId && ["ImageProvider", customName(imageId, "Builtin"), customName(imageId, "Format")].some(key => changed.has(key))) {
-		const builtin = args[customName(imageId, "Builtin")];
-		const format = args[customName(imageId, "Format")] || "openai";
+	const imagePrefix = imageId ? customName(imageId, "") : PROVIDERS[draw]?.arg;
+	if ((imageId || imagePrefix === "Relay") && ["ImageProvider", imagePrefix + "Builtin", imagePrefix + "Format"].some(key => changed.has(key))) {
+		const builtin = args[imagePrefix + "Builtin"];
+		const format = args[imagePrefix + "Format"] || "openai";
 		const supportsImage = builtin ? PROVIDERS[builtin]?.image : ["openai", "responses"].includes(format);
 		if (!supportsImage) throw new ApiError("所选配置不支持绘图，请在任务分配中更换绘图供应商或选择「不画图」。", 400, args.ImageProvider, "image");
 	}
@@ -112,8 +114,6 @@ function validateModes(args, previous, changed, cache, view) {
 	for (const [id, { arg }] of Object.entries(PROVIDERS)) track(id, arg);
 	for (const id of parseIds(args.CustomIds)) track(customProviderId(id), customName(id, ""));
 
-	const draw = resolveProviderName(args.ImageProvider);
-	const imagePrefix = imageId ? customName(imageId, "") : PROVIDERS[draw]?.arg;
 	if (imagePrefix && args[imagePrefix + "AuthType"] === "chatgpt") {
 		throw new ApiError("请为绘图选择独立配置或不画图。", 400, draw, "image");
 	}

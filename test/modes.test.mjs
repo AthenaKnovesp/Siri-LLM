@@ -248,6 +248,69 @@ test("官方档位只用于完全匹配的 API 和协议，工具模式单独限
 	assert.equal(surge.calls.length, 0);
 });
 
+test("Claude 目录把关闭思考与开启后的强度分开声明，显式拒绝仍然生效", async t => {
+	surge.reset();
+	const values = { Provider: "claude", ClaudeKey: "test-key", ClaudeEffort: "none" };
+	const types = supported => ({ disabled: { supported } });
+	const data = [
+		{ id: "legacy", capabilities: { thinking: { supported: false, types: types(true) }, effort: { supported: false } } },
+		{ id: "partial", capabilities: { thinking: { types: types(true) } } },
+		{ id: "bad", capabilities: { thinking: { types: types("true") } } },
+		{ id: "claude-opus-5", capabilities: { effort: { high: { supported: true } } } },
+		{ id: "claude-sonnet-5", capabilities: { thinking: { types: types(false) }, effort: { low: { supported: true } } } },
+	];
+	stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify({ data })));
+	await api("models", { values });
+	const preview = ClaudeModel => api("model-capabilities", { values: { ...values, ClaudeModel }, cacheOnly: true });
+	for (const [id, none, high] of [
+		["legacy", "declared", "unsupported"], ["partial", "declared", "unknown"], ["bad", "unknown", "unknown"],
+		["claude-opus-5", "documented", "declared"], ["claude-sonnet-5", "unsupported", "unsupported"],
+	]) {
+		const view = await preview(id);
+		assert.deepEqual([option(view.effort, "none"), option(view.effort, "high")], [none, high], id);
+	}
+	const saved = await api("save", { set: { ...values, ClaudeModel: "legacy" } });
+	assert.equal(saved.modes.chat.preview.effort, "none");
+	await assert.rejects(api("save", { set: { ClaudeModel: "claude-sonnet-5" } }), /不支持.*none/);
+});
+
+test("官方型号和已公布的快照按接口给出思考和响应档位，未知快照不套用", async () => {
+	surge.reset();
+	for (const [provider, arg, model, none, standard, fast] of [
+		["openai", "OpenAI", "gpt-5.4-mini-2026-03-17", true, true, true],
+		["openai", "OpenAI", "gpt-5.4-nano", true, true, false],
+		["openai", "OpenAI", "gpt-5.3-codex", false, true, true],
+		["openai", "OpenAI", "gpt-6.1-terra", true, true, true],
+		["openai", "OpenAI", "gpt-6.2-sol", false, true, true],
+		["claude", "Claude", "claude-haiku-4-5-20251001", true, true, false],
+		["claude", "Claude", "claude-sonnet-5-5", false, true, false],
+		["claude", "Claude", "claude-opus-5", true, true, true],
+		["deepseek", "DeepSeek", "deepseek-v4-flash-vision-exp", true, false, false],
+		["grok", "Grok", "grok-4.3-latest", true, true, true],
+		["grok", "Grok", "grok-4.7-latest", false, true, true],
+		["gemini", "Gemini", "gemini-2.5-flash-lite", true, true, true],
+		["gemini", "Gemini", "gemini-3.8-flash", false, true, true],
+	]) {
+		const values = { Provider: provider, [arg + "Key"]: "test-key", [arg + "Model"]: model };
+		const view = await api("model-capabilities", { values, cacheOnly: true });
+		assert.deepEqual([option(view.effort, "none"), option(view.speed, "standard"), option(view.speed, "fast")],
+			[none, standard, fast].map(ok => ok ? "documented" : "unsupported"), model);
+	}
+	const values = { Provider: "openai", OpenAIKey: "test-key", OpenAIModel: "gpt-5.4-mini-2099-01-01" };
+	assert.equal(option((await api("model-capabilities", { values, cacheOnly: true })).effort, "none"), "unknown");
+});
+
+test("上游拒绝 None 和 Fast 的组合时不误报单项不支持，切换速度后可保存", async () => {
+	surge.reset();
+	const values = { Provider: "openai", OpenAIKey: "test-key", OpenAIEffort: "none", OpenAISpeed: "fast" };
+	saveVerification(resolveConfig(values), { tools: false, effort: "none", speed: "fast", accepted: false });
+	const view = await api("model-capabilities", { values, cacheOnly: true });
+	assert.deepEqual([option(view.effort, "none"), option(view.speed, "fast")], ["rejected", "rejected"]);
+	await assert.rejects(api("save", { set: values }), /拒绝/);
+	const saved = await api("save", { set: { ...values, OpenAISpeed: "standard" } });
+	assert.equal(option(saved.modes.chat.effort, "none"), "documented");
+});
+
 test("Grok 和 Gemini 官方接口使用 priority 请求 Fast，标准速度分别使用 default 和 standard", async () => {
 	surge.reset();
 	const preview = values => api("model-capabilities", { values, cacheOnly: true });
@@ -386,4 +449,122 @@ test("同一配置的旧测试晚返回时不覆盖新连接和档位回执", as
 	assert.deepEqual(view.testedProviders, ["relay"]);
 	assert.equal(view.modes.chat.verification.reportedSpeed, "fast");
 	assert.equal(JSON.parse(surge.store.get("SiriLLM")).test.ok, true);
+});
+
+test("Gemini 原生目录按 pageToken 翻页，两个模型的关闭思考和速度按实际协议发送", async t => {
+	surge.reset();
+	setInput();
+	const values = {
+		Provider: "relay", RelayURL: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+		RelayFormat: "gemini", RelayKey: "test-key", RelayModel: "gemini-2.5-flash-lite", RelayEffort: "none", RelaySpeed: "fast",
+	};
+	const gets = stubHttp(t, "get", (_, done, n) => done(null, { status: 200 }, JSON.stringify({
+		models: [{ name: "models/" + (n === 1 ? values.RelayModel : "gemini-4-neon"), thinking: true }],
+		...(n === 1 && { nextPageToken: "next/1" }),
+	})));
+	const root = "https://generativelanguage.googleapis.com/v1beta/models";
+	const full = { ...values, RelayURL: root + "/old:streamGenerateContent?alt=sse" };
+	assert.equal(resolveConfig(full).baseURL, "https://generativelanguage.googleapis.com/v1beta");
+	const compatible = resolveConfig({ ...full, RelayFormat: "openai" });
+	assert.equal(buildRequest(compatible, "", []).url, "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+	assert.deepEqual((await api("models", { values })).models, [values.RelayModel, "gemini-4-neon"]);
+	assert.deepEqual(gets.map(item => item.url), [root + "?pageSize=500", root + "?pageSize=500&pageToken=next%2F1"]);
+	assert.ok(gets.every(item => item.headers["x-goog-api-key"] === values.RelayKey && !item.headers.Authorization));
+	const preview = extra => api("model-capabilities", { values: { ...values, ...extra }, cacheOnly: true });
+	assert.equal(option((await preview()).effort, "none"), "documented");
+	assert.equal(option((await preview({ RelayModel: "gemini-4-neon" })).effort, "none"), "unsupported");
+	assert.equal(option((await preview({ RelayURL: "https://proxy.test/v1beta" })).effort, "none"), "unknown");
+	const requests = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, JSON.stringify({
+		candidates: [{ content: { parts: [{ text: "pong" }] }, finishReason: "STOP" }],
+	})));
+	const saved = await api("save", { set: values });
+	assert.equal(saved.modes.chat.preview.effort, "none");
+	assert.equal((await api("test", {})).ok, true);
+	await callModel(resolveConfig(values), []);
+	for (const { url, body } of requests) {
+		assert.equal(url, root + "/" + values.RelayModel + ":generateContent");
+		const sent = JSON.parse(body);
+		assert.deepEqual(sent.generationConfig.thinkingConfig, { thinkingBudget: 0 });
+		assert.equal(sent.serviceTier, "priority");
+	}
+	assert.equal(requests.length, 2);
+	const neon = { ...values, RelayModel: "gemini-4-neon", RelayEffort: "xhigh", RelaySpeed: "standard" };
+	assert.deepEqual(body(neon).generationConfig.thinkingConfig, { thinkingLevel: "XHIGH" });
+	assert.equal(body(neon).serviceTier, "standard");
+	await assert.rejects(api("save", { set: { RelayModel: neon.RelayModel } }), /不支持.*none/);
+});
+
+test("切换中转协议更新地址与认证，已分配绘图不能切换到不支持绘图的协议", async () => {
+	surge.reset();
+	setInput();
+	const azure = { ...relay, RelayURL: "https://res.openai.azure.com", RelayFormat: "azure" };
+	await api("save", { set: azure });
+	const request = buildRequest(resolveConfig(readSettings()), "", []);
+	assert.equal(request.url, azure.RelayURL + "/openai/deployments/m/chat/completions?api-version=2024-10-21");
+	assert.equal(request.headers["api-key"], azure.RelayKey);
+	await api("save", { set: { RelayURL: "https://second.openai.azure.com", RelayKey: "new-key" } });
+	assert.equal(resolveConfig(readSettings()).baseURL, "https://second.openai.azure.com");
+	await api("save", { set: { ...relay, RelayFormat: "responses", ImageProvider: "relay", RelayImageModel: "draw" } });
+	assert.equal(buildRequest(resolveConfig(readSettings()), "", []).url, relay.RelayURL + "/responses");
+	await assert.rejects(api("save", { set: { RelayFormat: "gemini" } }), /不支持绘图/);
+});
+
+test("Gemini 原生思考和响应的高级参数校验，显式选项保留其他生成参数", async () => {
+	surge.reset();
+	setInput();
+	const select = body => ({ ...custom, Custom_abc_Format: "gemini", Custom_abc_Body: JSON.stringify(body) });
+	for (const invalid of [
+		{ generationConfig: [] }, { generationConfig: { thinkingConfig: "high" } },
+		{ serviceTier: "fast" }, { reasoning_effort: "low" }, { service_tier: "default" },
+		...[{ thinkingLevel: 1 }, { thinkingBudget: "0" }, { thinkingLevel: "HIGH", thinkingBudget: 0 }]
+			.map(thinkingConfig => ({ generationConfig: { thinkingConfig } })),
+	]) await assert.rejects(api("save", { set: select(invalid) }), /JSON 对象|无效/);
+	const args = select({ generationConfig: { temperature: 0.2, thinkingConfig: { thinkingBudget: 0, includeThoughts: false } } });
+	assert.deepEqual(body({ ...args, Custom_abc_Effort: "high" }).generationConfig,
+		{ temperature: 0.2, thinkingConfig: { thinkingLevel: "HIGH", includeThoughts: false } });
+});
+
+test("模型设置和添加模型都能选择 None，保存后按各自的请求型号和速度发送", async t => {
+	const { openPanel } = await import("./panel-harness.mjs");
+	const panel = await openPanel({ args: { Provider: "openai", OpenAIKey: "test-key", OpenAIModel: "gpt-6-luna" } });
+	const requests = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, JSON.stringify({
+		status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "pong" }] }],
+	})));
+	const card = "模型供应商";
+	const choice = (label, value) => panel.select(card, label).children.find(item => item.value === value);
+	panel.openModel();
+	for (const speed of ["standard", "fast"]) {
+		if (speed === "fast") {
+			panel.section(card).querySelector(".provider-group").click();
+			panel.button("添加模型").click();
+			const model = panel.input(card, "模型");
+			panel.type(model, "gpt-6.2-sol");
+			model.dispatch("change");
+			await panel.settle();
+			assert.match(choice("思考强度", "none").textContent, /不支持/);
+			panel.type(model, "gpt-5.4-mini-2026-03-17");
+			model.dispatch("change");
+		}
+		await panel.settle();
+		for (const [label, value] of [["思考强度", "none"], ["响应速度", speed]]) {
+			const option = choice(label, value);
+			assert.match(option.textContent, /官方文档/);
+			assert.ok(!option.disabled);
+			panel.choose(panel.select(card, label), value);
+			await panel.settle();
+		}
+		panel.cardButton(card, "测试连接").click();
+		await panel.settle();
+		panel.cardButton(card, "完成").click();
+		await panel.settle();
+	}
+	panel.button("保存").click();
+	await panel.settle();
+	const saved = readSettings();
+	assert.deepEqual([saved.OpenAIEffort, saved.OpenAISpeed, saved[`Custom_${saved.CustomIds}_Effort`], saved[`Custom_${saved.CustomIds}_Speed`]],
+		["none", "standard", "none", "fast"]);
+	assert.deepEqual(requests.map(item => {
+		const sent = JSON.parse(item.body);
+		return [sent.model, sent.reasoning.effort, sent.service_tier];
+	}), [["gpt-6-luna", "none", "default"], ["gpt-5.4-mini-2026-03-17", "none", "fast"]]);
 });

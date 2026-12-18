@@ -712,7 +712,7 @@ test("模型供应商默认只显示常用项，中转显示地址，切换编�
 	const groups = panel.section("模型供应商").findAll(el => el.hasClass("provider-group"));
 	assert.deepEqual(groups.map(group => group.querySelector(".l1").textContent), ["Grok", "中转"]);
 	assert.match(groups[1].querySelector(".l2").textContent, /^http:\/\/1\*{3} · [a-f0-9]{6}$/);
-	const relayLabels = ["供应商", "地址", "密钥", "模型", "思考强度", "响应速度"];
+	const relayLabels = ["供应商", "调用协议", "地址", "密钥", "模型", "思考强度", "响应速度"];
 	assert.deepEqual(panel.labels("模型供应商"), relayLabels);
 	assert.equal(panel.section("任务分配").querySelector(".card-head").getAttribute("aria-expanded"), "true");
 	assert.deepEqual(panel.titles(), ["模型供应商", "任务分配"]);

@@ -116,7 +116,8 @@ test("CustomIds：整理成小写、去重、逗号隔开；编号不对、超�
 test("自定义服务商的各项设置：格式、地址、密钥、模型、识图、User-Agent、长度字段的规则", () => {
 	assert.deepEqual(check(C("Format"), " Azure "), { value: "azure" });
 	assert.deepEqual(check(C("Format"), ""), { value: "" });
-	assert.match(check(C("Format"), "gemini").error, /接口格式只能选：OpenAI 兼容、OpenAI Responses、Claude 格式、Azure OpenAI/);
+	assert.deepEqual(check(C("Format"), "gemini"), { value: "gemini" });
+	assert.match(check(C("Format"), "invalid").error, /接口格式只能选：OpenAI 兼容、OpenAI Responses、Claude 格式、Gemini 原生、Azure OpenAI/);
 	assert.deepEqual(check(C("URL"), " https://a.test/v1 "), { value: "https://a.test/v1" });
 	assert.deepEqual(check(C("URL"), "https://r.openai.azure.com?api-version=2025-01-01"), { value: "https://r.openai.azure.com?api-version=2025-01-01" });
 	assert.deepEqual(check(C("URL"), ""), { value: "" });
@@ -239,7 +240,7 @@ test("state：没有自定义服务商时 CustomIds 是空的、没有 Custom_ �
 	assert.ok(!Object.keys(view.secrets).some(name => name.startsWith("Custom_")));
 	assert.deepEqual(
 		view.formats.map(item => item.id),
-		["openai", "responses", "anthropic", "azure"],
+		["openai", "responses", "anthropic", "gemini", "azure"],
 	);
 	assert.deepEqual(view.templates, TEMPLATES);
 	assert.equal(view.defaults.userAgent, USER_AGENT);
@@ -268,7 +269,7 @@ test("save + state：保存的自定义服务商出现在 values 里，密钥只
 
 test("save：自定义服务商的设置有一项不合规矩就整批不保存，原因都说清楚", async () => {
 	fresh({ Provider: "grok", GrokKey: "xai-abcdefghijkl" });
-	await assert.rejects(api("save", { set: draft({ URL: "ftp://x", Headers: "坏掉", Format: "gemini" }) }), error => error instanceof ApiError && error.status === 400 && /服务商地址要以 http/.test(error.message) && /额外请求头第 1 行/.test(error.message) && /接口格式只能选/.test(error.message));
+	await assert.rejects(api("save", { set: draft({ URL: "ftp://x", Headers: "坏掉", Format: "invalid" }) }), error => error instanceof ApiError && error.status === 400 && /服务商地址要以 http/.test(error.message) && /额外请求头第 1 行/.test(error.message) && /接口格式只能选/.test(error.message));
 	assert.deepEqual(readSettings(), {});
 	await assert.rejects(api("save", { set: { [C("Nope")]: "x" } }), /不认识的设置项/);
 	await assert.rejects(api("save", { set: draft({ Name: "旧名称" }) }), /不认识的设置项：Custom_ab12cd_Name/);

@@ -76,12 +76,13 @@ function validLevels(values, allowed) {
 
 function validCapabilities(item) {
 	if (!item || typeof item !== "object" || Array.isArray(item)) return false;
-	if (Object.keys(item).some(key => !["created", "thinking", "vision", "tools", "image", "imageOnly", "priority", "standard", "adaptive", "effort", "speed", "unsupportedEffort", "unsupportedSpeed"].includes(key))) return false;
+	if (Object.keys(item).some(key => !["created", "thinking", "canDisable", "vision", "tools", "image", "imageOnly", "priority", "standard", "adaptive", "effort", "speed", "unsupportedEffort", "unsupportedSpeed"].includes(key))) return false;
 	if (item.created !== undefined && !validCreated(item.created)) return false;
 	for (const key of ["thinking", "vision", "tools", "image", "imageOnly", "priority", "standard"]) {
 		if (item[key] !== undefined && typeof item[key] !== "boolean") return false;
 	}
 	if (item.adaptive !== undefined && item.adaptive !== false) return false;
+	if (item.canDisable !== undefined && item.canDisable !== true) return false;
 	return validLevels(item.effort, EFFORTS) && validLevels(item.speed, SPEEDS) &&
 		validLevels(item.unsupportedEffort, EFFORTS) && validLevels(item.unsupportedSpeed, SPEEDS);
 }

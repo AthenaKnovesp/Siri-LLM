@@ -94,7 +94,7 @@ test("readCustom：没填的项用默认值；格式、识图、长度字段认�
 	);
 	assert.deepEqual(full, { id: "ab12cd", exists: true, name: "中转", format: "responses", url: "https://x.test/v1", key: "sk-1", model: "m1", vision: "no", userAgent: "Claude-Code/1.0", headers: { "X-A": "1" }, body: { a: 1 }, tokensField: "max_completion_tokens" });
 
-	const odd = readCustom(profile({ Format: "gemini", Vision: "maybe", TokensField: "max_foo", Headers: "坏掉", Body: "{坏掉}" }), "ab12cd");
+	const odd = readCustom(profile({ Format: "invalid", Vision: "maybe", TokensField: "max_foo", Headers: "坏掉", Body: "{坏掉}" }), "ab12cd");
 	assert.deepEqual([odd.format, odd.vision, odd.tokensField, odd.headers, odd.body], ["openai", "auto", "", {}, {}]);
 
 	assert.match(odd.bodyError, /JSON/);
@@ -194,10 +194,10 @@ test("normalizeRelayURL 搬到了 urls.mjs，config.mjs 里仍然能取到同一
 	assert.equal(normalizeRelayURL("https://a.test"), "https://a.test/v1");
 });
 
-test("FORMATS：四种接口格式，每种有名字、地址示例、模型一栏的叫法和说明（一句一行）", () => {
+test("FORMATS：五种接口格式，每种有名字、地址示例、模型一栏的叫法和说明（一句一行）", () => {
 	assert.deepEqual(
 		FORMATS.map(item => item.id),
-		["openai", "responses", "anthropic", "azure"],
+		["openai", "responses", "anthropic", "gemini", "azure"],
 	);
 	for (const item of FORMATS) {
 		assert.ok(item.label && item.urlPlaceholder.startsWith("https://") && item.modelTitle && item.note, item.id);

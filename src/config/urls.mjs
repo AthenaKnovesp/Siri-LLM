@@ -8,7 +8,7 @@ export const DEFAULT_AZURE_VERSION = "2024-10-21";
 /** 百炼模板与流式请求共用的 OpenAI 兼容接口前缀。 */
 export const DASHSCOPE_ROOT = "https://dashscope.aliyuncs.com/compatible-mode/v1";
 
-/** Gemini 原生接口的地址前缀（画图用 :generateContent） */
+/** Gemini 原生接口的地址前缀 */
 export const GEMINI_ROOT = "https://generativelanguage.googleapis.com/v1beta";
 
 /**
@@ -35,6 +35,34 @@ export function normalizeRelayURL(raw) {
 	if (!origin(raw.trim())) return "";
 	const [base, query] = splitServiceURL(raw);
 	return (/^https?:\/\/[^/]+$/i.test(base) ? base + "/v1" : base) + query;
+}
+
+/**
+ * 去掉完整地址末尾的接口路径，让模型列表、切换协议和更换模型共用同一前缀。
+ * @param {string} baseURL 用户填写的地址
+ * @returns {string} 前缀，如 https://api.x.ai/v1
+ */
+export function apiRoot(baseURL) {
+	const [base, query] = splitServiceURL(baseURL);
+	// 只允许去掉路径，不能把局域网主机名（如 https://chat/completions 里的 chat）当成路径。
+	const root = base.replace(/^([^/]+:\/\/[^/].*)\/(?:chat\/completions|messages|responses|models\/[^/]+:(?:generateContent|streamGenerateContent))$/, "$1");
+	if (root !== base && base.endsWith(":streamGenerateContent") && query) {
+		const params = query.slice(1).split("&").filter(pair => pair !== "alt=sse");
+		return root + (params.length ? "?" + params.join("&") : "");
+	}
+	return root + query;
+}
+
+// Google 的两个对话入口共用版本前缀，切换时保留地址中的其他查询参数。
+export function serviceTarget(raw, format) {
+	if (format === "azure") return normalizeAzureURL(raw);
+	if (format !== "gemini" && format !== "openai") return { baseURL: normalizeRelayURL(raw) };
+	if (!origin(raw.trim())) return null;
+	const [base, query] = splitServiceURL(apiRoot(raw));
+	if (format === "openai") return { baseURL: base === GEMINI_ROOT ? base + "/openai" + query : normalizeRelayURL(raw) };
+	// 只有裸域名需要补版本。中转商提供的完整接口可能直接挂在根路径。
+	const root = /^https?:\/\/[^/]+$/i.test(splitServiceURL(raw)[0]) ? base + "/v1beta" : base.replace(/\/v1beta\/openai$/, "/v1beta");
+	return { baseURL: root + query };
 }
 
 /**

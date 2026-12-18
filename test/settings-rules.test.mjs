@@ -108,7 +108,8 @@ test("接口格式：claude 归一成 anthropic；乱填拒绝", () => {
 	assert.deepEqual(check("RelayFormat", "claude"), { value: "anthropic" });
 	assert.deepEqual(check("RelayFormat", "anthropic"), { value: "anthropic" });
 	assert.deepEqual(check("RelayFormat", ""), { value: "" });
-	assert.match(check("RelayFormat", "gemini").error, /只能选 OpenAI 或 Claude/);
+	for (const format of ["gemini", "responses", "azure"]) assert.deepEqual(check("RelayFormat", format), { value: format });
+	assert.match(check("RelayFormat", "invalid").error, /接口格式只能选/);
 });
 
 test("绘图服务商：只收能画图的，空值表示不画图", () => {

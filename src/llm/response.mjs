@@ -54,9 +54,17 @@ export function readReport(mode, item) {
 	const effort = item.thinking?.type === "disabled" ? "none" : item.reasoning_effort ?? item.reasoning?.effort ?? item.output_config?.effort;
 	if (effort && EFFORTS.includes(effort)) mode.reportedEffort = effort;
 	const usage = item.usage;
-	const tier = usage?.speed ?? item.speed ?? item.service_tier;
+	const metadata = item.usageMetadata;
+	const tier = metadata?.serviceTier ?? usage?.speed ?? item.speed ?? item.service_tier;
 	const speed = tier && normalizeSpeed(tier);
 	if (speed) mode.reportedSpeed = speed;
+	if (metadata) {
+		if (count(metadata.promptTokenCount)) mode.inputTokens = metadata.promptTokenCount;
+		if (count(metadata.candidatesTokenCount)) mode.outputTokens = metadata.candidatesTokenCount;
+		if (count(metadata.thoughtsTokenCount)) mode.reasoningTokens = metadata.thoughtsTokenCount;
+		if (count(metadata.cachedContentTokenCount)) mode.cachedTokens = metadata.cachedContentTokenCount;
+		return;
+	}
 	if (!usage) return;
 	const reasoning = usage.completion_tokens_details?.reasoning_tokens ?? usage.output_tokens_details?.reasoning_tokens ?? usage.reasoning_tokens;
 	const cached = usage.prompt_tokens_details?.cached_tokens ?? usage.input_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens ?? usage.cache_read_input_tokens;
@@ -133,6 +141,39 @@ function firstChoice(choices) {
 	return first;
 }
 
+// Gemini 的 JSON 和 SSE 均返回候选内容。只消费首个候选的公开部分，思考摘要和签名不进入回答。
+export function geminiChunk(item) {
+	const choice = firstChoice(item.candidates);
+	const finish = choice?.finishReason;
+	if (finish !== undefined && (typeof finish !== "string" || !finish.trim())) throw new UpstreamError("上游返回的结束原因格式错误。");
+	if (item.promptFeedback?.blockReason || ["SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION", "ESCALATION"].includes(finish)) {
+		throw Object.assign(new UpstreamError("上游拒绝了请求。"), { category: "refused" });
+	}
+	const content = choice?.content;
+	if (content !== undefined && (!content || typeof content !== "object" || Array.isArray(content) || content.role !== undefined && content.role !== "model")) throw new UpstreamError("上游返回的回答格式错误。");
+	const parts = content?.parts === undefined ? [] : content.parts;
+	if (!Array.isArray(parts)) throw new UpstreamError("上游返回的正文格式错误。");
+	const calls = [];
+	let text = "";
+	for (const part of parts) {
+		if (!part || typeof part !== "object" || Array.isArray(part) || part.thought !== undefined && typeof part.thought !== "boolean" ||
+			part.functionCall !== undefined && part.text !== undefined) throw new UpstreamError("上游返回的正文格式错误。");
+		if (part.thought) continue;
+		if (part.text !== undefined) text += replyText(part.text);
+		if (part.functionCall !== undefined) calls.push(part.functionCall);
+	}
+	return { text, calls, finish, choice };
+}
+
+export function geminiReply(text, calls, finish) {
+	if (finish !== "STOP") return partial(text, ["MAX_TOKENS", "CONTINUATION"].includes(finish) ? "length" : "interrupted", calls.length);
+	const toolCalls = calls.map(call => {
+		if (!call?.args || typeof call.args !== "object" || Array.isArray(call.args)) throw new UpstreamError("上游工具调用格式错误。");
+		return toolCall(call.name, call.args);
+	});
+	return { text, toolCalls, complete: true };
+}
+
 /** 中转的错误事件可能同时包含正常格式的 delta，必须先检查错误。 */
 export function checkReplyError(json) {
 	if (json.type === "error" || json.error || json.type === "response.failed" || json.status === "failed" || json.response?.error || json.response?.status === "failed") {
@@ -149,6 +190,10 @@ export function checkReplyError(json) {
 export function extractReply(json) {
 	if (!json || typeof json !== "object" || Array.isArray(json)) throw new UpstreamError("上游返回的回答格式错误。");
 	const choice = checkReplyError(json);
+	if (json.candidates !== undefined || json.promptFeedback) {
+		const { text, calls, finish } = geminiChunk(json);
+		return geminiReply(text, calls, incompleteReason(json) ? undefined : finish);
+	}
 	if (Array.isArray(json.output)) return extractResponses(json);
 	const incomplete = incompleteReason(json);
 	if (Array.isArray(json.content)) {

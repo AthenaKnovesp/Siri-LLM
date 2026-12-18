@@ -1,12 +1,12 @@
 import { accountScope, accountNeedsConsent, isQX } from "../security/chatgpt.mjs";
 import { BLOCKED, ORIGIN_ERROR } from "../security/credentials.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "../features/compose.mjs";
-import { customName, customProviderId, parseIds, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
+import { FORMAT_IDS, customName, customProviderId, parseIds, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
 import { TASKS, modelProfile, PROFILES, EFFORTS, SPEEDS } from "../models/modes.mjs";
 import { isImageOnlyModel } from "../models/image-only.mjs";
 import { DEFAULT_VISION_PROMPT } from "../features/vision.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "./providers.mjs";
-import { isGeminiURL, normalizeRelayURL } from "./urls.mjs";
+import { isGeminiURL, normalizeRelayURL, serviceTarget } from "./urls.mjs";
 
 export { normalizeRelayURL };
 
@@ -127,7 +127,7 @@ function resolveImage(args) {
 
 	const { prefix, preset, key, identity } = account;
 	if (text(prefix + "AuthType") === "chatgpt") return { ok: false, error: "ChatGPT 账号不支持直接绘图，请单独选择绘图配置。" };
-	if (name === "relay" && !["", "openai"].includes(text("RelayFormat").toLowerCase())) {
+	if (name === "relay" && !["", "openai", "responses"].includes(text("RelayFormat").toLowerCase())) {
 		return { ok: false, ...identity, error: "此中转接口格式不能画图，请选择 OpenAI 兼容的绘图配置。" };
 	}
 	const selected = text(prefix + "Model");
@@ -208,13 +208,15 @@ function resolveBuiltin({ prefix, preset, key, identity }, text, catalog, cache)
 	let format = name === "openai" && text(prefix + "Format") === "openai" ? "openai" : preset.format;
 	const body = format === "responses" ? {} : preset.body?.(model) ?? {};
 
-	let baseURL = preset.baseURL;
+	let baseURL = preset.baseURL, apiVersion;
 	if (name === "relay") {
-		baseURL = normalizeRelayURL(text("RelayURL"));
-		if (!baseURL) return failed("地址有误", "中转地址（RelayURL）没填，或不是以 http:// 或 https:// 开头。");
 		const raw = text("RelayFormat").toLowerCase() || "openai";
-		if (!["openai", "anthropic", "claude"].includes(raw)) return failed("格式有误", `RelayFormat 只能填 openai 或 anthropic，现在是「${raw}」。`);
-		format = raw === "openai" ? "openai" : "anthropic";
+		format = raw === "claude" ? "anthropic" : raw;
+		if (!FORMAT_IDS.includes(format)) return failed("格式有误", "RelayFormat 只能填 " + FORMAT_IDS.join("、") + "。");
+		const target = serviceTarget(text("RelayURL"), format);
+		if (!target?.baseURL) return failed("地址有误", "中转地址（RelayURL）没填，或不是以 http:// 或 https:// 开头。");
+		({ baseURL, apiVersion } = target);
+		if (format === "azure" && !model) return failed("缺少部署名", "中转的部署名没填。");
 	}
 	if (!model) return failed("缺少模型", `${identity.label} 的模型名称（${prefix}Model）没填。`);
 	// 自己部署的中转可能不需要密钥，只有官方服务商必须填
@@ -224,6 +226,7 @@ function resolveBuiltin({ prefix, preset, key, identity }, text, catalog, cache)
 		...identity,
 		format,
 		baseURL,
+		...(apiVersion && { apiVersion }),
 		key,
 		model,
 		vision: preset.vision && !preset.textOnly?.test(model),
