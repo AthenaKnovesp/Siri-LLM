@@ -103,6 +103,8 @@ function reason(status, code, message, param, rejected) {
 	if (code === "rate_limit_exceeded" || code === "rate_limit_error" || /rate[ _-]limit|too many requests|\u9650\u6d41/i.test(message)) return "请求频率受限，请稍后再试。";
 	if (/organization must be verified/i.test(message)) return "请先完成组织验证。";
 	if (/content_filter|safety|\u5185\u5bb9\u88ab\u62e6\u622a/i.test(message)) return "内容被拦截。";
+	// 型号本身可能包含 image 或 vision，先区分未知模型和未知模型参数。
+	if (code === "unknown_model" || /\bunknown\s+model\b(?!\s+(?:param(?:eter)?|field|argument)s?\b)/i.test(message)) return "无法识别该模型。请核对模型名称，大小写可能有误。";
 	if ((!param || param === "tools" || param === "functions") && toolError(message)) return "模型不支持工具调用。";
 	if (rejected && param && param !== "other") return "不支持或无效的参数 " + param + "。";
 	if ([400, 415, 422].includes(status) && IMAGE.test(message)) return "图片输入不受支持或格式有误。";

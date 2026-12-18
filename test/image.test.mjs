@@ -96,6 +96,22 @@ test("parseImageResponse：各种出错情形都给出中文原因", () => {
 	assert.throws(() => parseImageResponse(204, ""), /上游返回 204，但内容是空的。/);
 });
 
+test("绘图模型名含 image 时，未知模型提示核对大小写，不回显上游候选列表", () => {
+	const message = 'invalid params, unknown model "minimax-h3-image", must be one of MiniMax-H3-Image, MiniMax-H3-Image-Highspeed (2013)';
+	for (const error of [
+		{ type: "bad_request_error", message },
+		{ code: "unknown_model", message: "minimax-h3-image" },
+		{ message: "Unknown model: vision-1", param: "model" },
+	]) {
+		assert.throws(() => parseImageResponse(400, JSON.stringify({ error })), {
+			status: 400, message: "上游返回 400：无法识别该模型。请核对模型名称，大小写可能有误。",
+		});
+	}
+	const parameter = { param: "stream", message: "Unknown model parameter: stream" };
+	assert.throws(() => parseImageResponse(400, JSON.stringify({ error: parameter })), /不支持或无效的参数 stream/);
+	assert.throws(() => parseImageResponse(400, "Invalid image input"), /图片输入不受支持或格式有误/);
+});
+
 test("绘图 429：明确余额耗尽才提示充值，限流和未知错误保留脱敏说明", () => {
 	for (const error of [
 		{ message: "You have no credits remaining. Add credits to continue using the API at https://example.test/billing" },
