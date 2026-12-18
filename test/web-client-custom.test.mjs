@@ -24,8 +24,8 @@ const CARD = "模型供应商";
 const TASKS = "任务分配";
 const MAIN_FIELDS = ["供应商", "调用协议", "地址", "密钥", "模型", "思考强度", "响应速度"];
 const BUILTIN_FIELDS = MAIN_FIELDS.filter(name => !["调用协议", "地址"].includes(name));
-const protocolButtons = panel => panel.row(CARD, "调用协议").querySelector(".segmented").children;
-const selectedProtocol = panel => protocolButtons(panel).find(button => button.getAttribute("aria-pressed") === "true")?.value;
+const protocolSelect = panel => panel.select(CARD, "调用协议");
+const selectedProtocol = panel => protocolSelect(panel).value;
 const ADD = "__add__";
 const GROK_NAME = PROVIDERS.grok.model;
 const groups = panel => panel.section(CARD).findAll(element => element.hasClass("provider-group"));
@@ -973,7 +973,9 @@ test("供应商模板预选调用协议，Azure 只填部署名，Claude 和 Res
 test("新增通用供应商根据地址预选协议，手选优先，切换不打断输入或跨站沿用密钥", async () => {
 	const panel = await openPanel({ args: GROK });
 	await addFrom(panel, "OpenAI 兼容");
-	assert.deepEqual(protocolButtons(panel).map(button => button.textContent),
+	assert.equal(panel.row(CARD, "调用协议").className, panel.row(CARD, "思考强度").className);
+	assert.equal(panel.value(CARD, "调用协议"), "OpenAI 兼容");
+	assert.deepEqual(protocolSelect(panel).children.map(option => option.textContent),
 		["OpenAI 兼容", "OpenAI Responses", "Anthropic 兼容", "Gemini 原生", "Azure OpenAI"]);
 	const address = panel.input(CARD, "地址");
 	panel.type(panel.input(CARD, "模型"), "demo");
@@ -996,10 +998,12 @@ test("新增通用供应商根据地址预选协议，手选优先，切换不�
 		assert.equal(panel.hasButton("选择"), format !== "azure");
 	}
 	panel.type(panel.input(CARD, "密钥"), "draft-token");
-	panel.cardButton(CARD, "Gemini 原生").click();
-	panel.type(address, "https://generativelanguage.googleapis.com/v1beta/openai");
+	assert.equal(panel.value(CARD, "调用协议"), "Gemini 原生");
+	panel.choose(protocolSelect(panel), "openai");
+	panel.choose(protocolSelect(panel), "gemini");
+	panel.type(panel.input(CARD, "地址"), "https://generativelanguage.googleapis.com/v1beta/openai");
 	assert.equal(selectedProtocol(panel), "gemini");
-	panel.cardButton(CARD, "OpenAI Responses").click();
+	panel.choose(protocolSelect(panel), "responses");
 	await panel.settle();
 	assert.equal(panel.input(CARD, "地址").value, "https://generativelanguage.googleapis.com/v1beta/openai");
 	assert.equal(panel.input(CARD, "密钥").value, "draft-token");
@@ -1019,13 +1023,13 @@ test("中转手选协议后重新计算档位，已测连接失效，新请求�
 	panel.type(panel.input(CARD, "模型"), "demo");
 	await verifyConnection(panel);
 	assert.equal(requests[0].url, "https://relay.test/v1/chat/completions");
-	panel.cardButton(CARD, "Anthropic 兼容").click();
+	panel.choose(protocolSelect(panel), "anthropic");
 	await panel.settle();
 	assert.equal(panel.section(CARD).querySelector(".result"), null);
 	assert.equal(panel.select(CARD, "思考强度").children.find(item => item.value === "minimal").disabled, true);
 	await verifyConnection(panel);
 	assert.equal(requests[1].url, "https://relay.test/v1/messages");
-	panel.cardButton(CARD, "OpenAI Responses").click();
+	panel.choose(protocolSelect(panel), "responses");
 	await panel.settle();
 	assert.equal(panel.select(CARD, "思考强度").children.find(item => item.value === "minimal").disabled, false);
 	await verifyConnection(panel);
@@ -1045,14 +1049,16 @@ test("编辑供应商时保留混合协议，手选后统一整组，取消可�
 	const panel = await openPanel({ seed: () => saveSettings({ set: original }) });
 	providerRows(panel, "relay");
 	panel.button("编辑").click();
-	assert.equal(selectedProtocol(panel), undefined);
-	panel.cardButton(CARD, "Gemini 原生").click();
+	assert.equal(selectedProtocol(panel), "");
+	assert.equal(panel.value(CARD, "调用协议"), "多种协议，选择后统一");
+	assert.equal(protocolSelect(panel).children[0].disabled, true);
+	panel.choose(protocolSelect(panel), "gemini");
 	assert.equal(selectedProtocol(panel), "gemini");
 	panel.cardButton(CARD, "取消").click();
 	assert.equal(panel.barShown(), false);
 	panel.button("编辑").click();
-	assert.equal(selectedProtocol(panel), undefined);
-	panel.cardButton(CARD, "Gemini 原生").click();
+	assert.equal(selectedProtocol(panel), "");
+	panel.choose(protocolSelect(panel), "gemini");
 	panel.cardButton(CARD, "完成").click();
 	await panel.settle();
 	providerRows(panel, "relay");

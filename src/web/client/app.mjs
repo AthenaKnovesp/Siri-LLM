@@ -597,16 +597,18 @@ function mount(boot) {
 		const models = ui.connection ? ui.group.models : [item];
 		const mixed = models.some(p => (val(p.arg + "Format") || "openai") !== item.format);
 		const options = view.formats.map(format => format.id === "anthropic" ? { value: format.id, label: "Anthropic 兼容" } : option(format));
-		const controls = segmented(options, mixed ? null : item.format, format => {
-			ui.manualProtocol = true;
-			if (!mixed && format === item.format) return;
-			for (const p of models) edit(p.arg + "Format", format);
-			renderOne("model");
-			loadModes();
+		if (mixed) options.unshift({ value: "", label: "多种协议，选择后统一", disabled: true });
+		return selectRow({
+			title: "调用协议", current: mixed ? "" : item.format, options,
+			intercept: format => {
+				if (!format) return true;
+				ui.manualProtocol = true;
+				for (const p of models) edit(p.arg + "Format", format);
+				renderOne("model");
+				loadModes();
+				return true;
+			},
 		});
-		controls.setAttribute("aria-label", "调用协议");
-		return div("row block protocol", label("调用协议"), controls,
-			mixed && paragraph("hint", "当前模型使用不同协议，选择后将统一切换。"));
 	}
 
 	function credentialRows(item) {
