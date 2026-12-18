@@ -62,19 +62,15 @@ export function modeDiagnostics(m, image = false) {
 }
 
 export function diagnosticRows(view, backend) {
-	const { diagnostics: info, status, accounts, history, version } = view;
+	const { diagnostics: info, accounts, history, version } = view;
 	const rows = [["面板版本", (version || "开发版") + SEP + info.platform]];
 	const showVersion = (name, value) => rows.push([name, !value ? "暂无记录" : value + (version && version !== value ? "，版本不一致，请更新" : "")]);
 	showVersion("请求脚本", info.requestVersion);
 	showVersion("账号脚本", info.accountVersion);
 	if (accounts) {
-		const labels = accounts.map(a => a.label + SEP + (a.paused ? "用量暂停" : a.active ? "已授权" : "需重新授权"));
-		rows.push(["ChatGPT", labels.length ? labels.join(SEP) : "未登录"]);
 		if (backend?.ready) showVersion("OAuth 已就绪", backend.version);
 		else rows.push(["OAuth 后端", backend ? "未就绪，请检查主配置" : "点刷新诊断检查"]);
 	}
-	const last = status.lastAccount;
-	rows.push(["账号名预览", status.accountName], ["上次账号响应", last ? last.name + SEP + last.when : "暂无记录"]);
 	const timeout = history.find(item => item.metrics?.category?.endsWith("_timeout"));
 	const m = timeout?.metrics;
 	rows.push(["最近超时", m ? [timeout.when, timeout.model, stages[m.stage], timeout.seconds, reasons[m.category]].filter(Boolean).join(SEP) : "近期无记录"]);

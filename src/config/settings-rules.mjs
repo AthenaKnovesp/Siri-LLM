@@ -94,6 +94,7 @@ const RULES = {
 	OpenAIAccountSpeed: choice("账号响应速度", ["original", "fast"]),
 	OpenAIFormat: choice("GPT 接口", ["openai", "responses"]),
 	RelayProfile: choice("模型规格", PROFILES),
+	RelayDisplayName: raw => /[\u0085\u2028\u2029]/.test(raw) ? fail("中转名称里不能有换行或特殊字符。") : singleLine(raw, "中转名称", LIMIT.line),
 	Provider: raw => {
 		if (!raw.trim()) return ok("");
 		const name = resolveProviderName(raw);
@@ -180,6 +181,7 @@ const CUSTOM_RULES = {
 	Profile: RULES.RelayProfile,
 	Builtin: choice("内置服务商", DUPLICABLE_PROVIDERS),
 	Template: value => !value || Object.hasOwn(TEMPLATE_NAMES, value) ? ok(value) : fail("服务商模板无效。"),
+	DisplayName: RULES.RelayDisplayName,
 	Effort: effort,
 	Speed: speed,
 	ImageModel: RULES.ImageModel,

@@ -585,7 +585,7 @@ test("QX 的 Luna 请求 Fast 收到 Standard 时，响应速度保留 Fast，�
 	assert.equal(readSettings().OpenAIAccountSpeed, "fast");
 });
 
-test("QX 诊断默认折叠，仅主动刷新时检查本机后端，保留草稿并标明用量暂停与版本", async t => {
+test("QX 诊断默认折叠，隐藏账号详情，刷新时保留草稿并检查本机后端与版本", async t => {
 	qx.reset();
 	saveAccounts({ ...account, paused: true });
 	const calls = [];
@@ -604,18 +604,15 @@ test("QX 诊断默认折叠，仅主动刷新时检查本机后端，保留草�
 	panel.type(panel.input("通用", "等待秒数"), "97");
 	const section = panel.expand("诊断");
 	assert.deepEqual(calls, []);
-	assert.match(section.textContent, /用量暂停/);
-	const accountRow = panel.row("诊断", "ChatGPT");
-	assert.ok(!accountRow.hasClass("diagnostic-detail"));
-	assert.match(accountRow.querySelector(".value").textContent, / · 用量暂停/);
-	assert.ok(!panel.row("诊断", "上次账号响应").hasClass("diagnostic-detail"));
-	assert.match(section.textContent, /上次名称/);
+	const removed = /ChatGPT|用量暂停|账号名预览|上次账号响应|上次名称/;
+	assert.doesNotMatch(section.textContent, removed);
 	assert.match(section.textContent, /宿主网络超时/);
 	assert.match(section.textContent, /1\.2\.1.*1\.2\.2/);
 	panel.cardButton("诊断", "刷新诊断").click();
 	await panel.settle();
 	assert.deepEqual(calls, ["http://127.0.0.1:9999/siri-llm/oauth/status"]);
 	assert.equal(panel.value("诊断", "OAuth 已就绪"), "1.2.3");
+	assert.doesNotMatch(panel.section("诊断").textContent, removed);
 	assert.equal(panel.input("通用", "等待秒数").value, "97");
 	assert.ok(panel.barShown());
 	assert.doesNotMatch(panel.section("诊断").textContent, /mock-access-token|mock-refresh-token|clientId|undefined/);

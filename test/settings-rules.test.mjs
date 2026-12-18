@@ -23,7 +23,7 @@ test("三种提示词和面板均按 Unicode 码点计数", () => {
 test("固定规则覆盖模块参数及面板独有的服务商和任务设置", () => {
 	const modes = ["OpenAIAuthType", "OpenAIAccountId", "OpenAIAccountSpeed", "OpenAIFormat", "RelayProfile"];
 	const providers = Object.values(PROVIDERS).flatMap(({ arg, image }) => [arg + "Effort", arg + "Speed", ...(image ? [arg + "ImageModel", arg + "DrawModel"] : [])]);
-	assert.deepEqual([...SETTING_NAMES].sort(), [...ARGUMENTS.map(item => item.name), "CustomIds", "ComposeProvider", "VisionProvider", ...modes, ...providers].sort());
+	assert.deepEqual([...SETTING_NAMES].sort(), [...ARGUMENTS.map(item => item.name), "CustomIds", "ComposeProvider", "VisionProvider", "RelayDisplayName", ...modes, ...providers].sort());
 	for (const field of [...modes, "Custom_abc_Profile"]) {
 		assert.ok(check(field, "invalid").error);
 		assert.deepEqual(check(field, ""), { value: "" });
@@ -43,6 +43,15 @@ test("自定义服务商模板只接受已定义的模板编号或空字符串",
 	const name = "Custom_abc_Template";
 	for (const value of ["", "relay", ...TEMPLATES.map(item => item.id)]) assert.deepEqual(check(name, value), { value });
 	for (const value of ["OpenRouter", " openrouter ", "unknown", "__proto__", "custom:abc", 1, ["groq"], null]) assert.ok(check(name, value).error);
+});
+
+test("中转名称沿用单行文本规则，支持中文、空格和清空", () => {
+	for (const field of ["RelayDisplayName", "Custom_abc_DisplayName"]) {
+		assert.deepEqual(check(field, "  团队 A  "), { value: "团队 A" });
+		assert.deepEqual(check(field, "  "), { value: "" });
+		for (const value of ["a\nb", "a\u0000b", "a\u0085b", "a\u2028b", "a\u2029b", "名".repeat(201), {}, []]) assert.ok(check(field, value).error);
+	}
+	assert.ok(check("OpenAIDisplayName", "团队").error);
 });
 
 test("拒绝写入旧配置名，思考、速度、绘图模型和内置副本品牌按原有规则校验", () => {

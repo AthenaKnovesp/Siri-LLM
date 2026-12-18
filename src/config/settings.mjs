@@ -63,9 +63,15 @@ export function settingsSnapshot({ set = {}, remove = [] } = {}, prune = false) 
 		set = { ...set };
 		const custom = customPrefixes(set.CustomIds ?? saved.CustomIds);
 		const changed = name => Object.hasOwn(set, name) || remove.includes(name);
+		const displayName = name => (remove.includes(name) ? defaults[name] : set[name] ?? saved[name] ?? defaults[name]) || PROVIDERS.relay.label;
 		for (const [to, from] of references) {
 			const deleted = from.startsWith("Custom_") ? !custom.includes(from) : from === "Relay" ? set.RelayURL === "" : set[from + "Key"] === "";
 			if (!custom.includes(to) || deleted) continue;
+			// 单独改名拆出中转时保留原连接，之后不再跟随来源更新地址和密钥。
+			if (displayName(to + "DisplayName") !== displayName(from + "DisplayName")) {
+				references.delete(to);
+				continue;
+			}
 			if (["URL", "Key", "Builtin"].some(field => changed(to + field)) || changed(from + "Builtin")) continue;
 			for (const field of ["URL", "Key"]) {
 				const name = from + field;

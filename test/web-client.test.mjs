@@ -712,7 +712,7 @@ test("模型供应商默认只显示常用项，中转显示地址，切换编�
 	const groups = panel.section("模型供应商").findAll(el => el.hasClass("provider-group"));
 	assert.deepEqual(groups.map(group => group.querySelector(".l1").textContent), ["Grok", "中转"]);
 	assert.match(groups[1].querySelector(".l2").textContent, /^http:\/\/1\*{3} · [a-f0-9]{6}$/);
-	const relayLabels = ["供应商", "调用协议", "地址", "密钥", "模型", "思考强度", "响应速度"];
+	const relayLabels = ["供应商", "中转名称", "调用协议", "地址", "密钥", "模型", "思考强度", "响应速度"];
 	assert.deepEqual(panel.labels("模型供应商"), relayLabels);
 	assert.equal(panel.section("任务分配").querySelector(".card-head").getAttribute("aria-expanded"), "true");
 	assert.deepEqual(panel.titles(), ["模型供应商", "任务分配"]);
@@ -792,7 +792,7 @@ test("编辑和保存：只把改过的项交给保存；改回原值就不算�
 	assert.equal(panel.app.querySelector(".sub").textContent, panel.page());
 	assert.equal(panel.hero().querySelector(".big").textContent, "grok-3");
 	assert.equal(panel.input("通用", "等待秒数").value, "90");
-	assert.equal(panel.section("维护").querySelector(".hint").textContent, "已保存 2 项设置");
+	assert.doesNotMatch(panel.section("维护").textContent, /配置|已保存 2 项设置/);
 });
 
 test("保存失败（校验不过）：提示原因（红色）、栏不收起、草稿保留；改正后可以再保存", async () => {
@@ -1560,7 +1560,8 @@ test("维护：三项直接显示，单项和一键清除只弹确认框，取�
 	const panel = await openPanel({ args: GROK });
 	const card = panel.section("维护");
 	assert.deepEqual(card.findAll(el => el.tagName === "BUTTON").map(el => el.textContent), ["一键清除", "对话记录", "请求统计", "模型缓存"]);
-	assert.equal(card.querySelector(".hint").textContent, "当前使用模块参数");
+	assert.deepEqual(panel.labels("维护"), ["对话记录", "请求统计", "模型缓存"]);
+	assert.doesNotMatch(card.textContent, /当前使用模块参数/);
 	const calls = panel.calls.length;
 	for (const [name, title] of [["对话记录", "清除对话记录"], ["请求统计", "清除统计"], ["模型缓存", "清除模型缓存"], ["一键清除", "一键清除"]]) {
 		const item = panel.cardButton("维护", name);
@@ -1621,7 +1622,7 @@ test("维护：「恢复为模块参数」先确认，点取消什么都不做�
 	assert.equal(panel.input("模型供应商", "模型").value, "module-model");
 	assert.equal(panel.barShown(), false, "草稿也清掉了");
 	assert.equal(panel.toast().textContent, "已恢复");
-	assert.equal(panel.section("维护").querySelector(".hint").textContent, "当前使用模块参数");
+	assert.doesNotMatch(panel.section("维护").textContent, /配置|当前使用模块参数/);
 	assert.equal(panel.hasButton("恢复为模块参数"), false);
 
 	panel.cardButton("维护", "请求统计").click();

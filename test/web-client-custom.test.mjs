@@ -384,6 +384,72 @@ test("供应商按品牌 ASCII 升序，修改型号后保留品牌顺序和原�
 	assert.deepEqual(readSettings(), { GrokModel: "Alpha" });
 });
 
+test("首次和再次添加中转可分别命名，同名模型按中转区分，名称不发给上游", async t => {
+	const panel = await openPanel({ args: GROK });
+	const requests = stubProvider(t);
+	for (const name of ["团队 A", "团队 B"]) {
+		panel.cardButton(CARD, "添加供应商").click();
+		panel.button("中转").click();
+		assert.deepEqual(panel.labels(CARD), ["供应商", "中转名称", ...MAIN_FIELDS.slice(1)]);
+		assert.equal(panel.input(CARD, "中转名称").value, "");
+		panel.type(panel.input(CARD, "中转名称"), " " + name + " ");
+		panel.type(panel.input(CARD, "地址"), "https://relay.test/v1");
+		panel.type(panel.input(CARD, "模型"), "demo");
+		await verifyConnection(panel);
+		finish(panel);
+		panel.button("保存").click();
+		await panel.settle();
+		assert.equal(panel.barShown(), false, panel.toast().textContent);
+	}
+	assert.equal(readSettings().RelayDisplayName, "团队 A");
+	assert.equal(field(savedId(), "DisplayName"), "团队 B");
+	assert.deepEqual(groups(panel).map(group => group.querySelector(".l1").textContent), ["Grok", "团队 A", "团队 B"]);
+	assert.deepEqual(taskOptions(panel, "对话"), ["demo · 团队 A", "demo · 团队 B"]);
+	assert.deepEqual(requests.map(r => JSON.parse(r.body).model), ["demo", "demo"]);
+	assert.doesNotMatch(JSON.stringify(requests), /团队/);
+});
+
+test("编辑中转名称同步本组模型，可撤销和清空，保留测试资格", async t => {
+	const panel = await openPanel({ args: { Provider: "relay", RelayURL: "https://relay.test/v1", RelayModel: "first" } });
+	const requests = stubProvider(t);
+	providerRows(panel, "relay").click();
+	await verifyConnection(panel);
+	panel.cardButton(CARD, "完成").click();
+	const rename = async (name, value, cancel = false) => {
+		groups(panel)[0].click();
+		panel.button("编辑").click();
+		assert.equal(panel.input(CARD, "中转名称").value, name);
+		panel.type(panel.input(CARD, "中转名称"), value);
+		panel.cardButton(CARD, cancel ? "取消" : "完成").click();
+		if (cancel) panel.button("关闭").click();
+		await panel.settle();
+	};
+	await rename("", "工作");
+	groups(panel)[0].click();
+	panel.button("添加模型").click();
+	assert.equal(panel.hasRow(CARD, "中转名称"), false);
+	panel.type(panel.input(CARD, "模型"), "second");
+	panel.cardButton(CARD, "完成").click();
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(field(savedId(), "DisplayName"), "工作");
+	await rename("工作", "已取消", true);
+	assert.equal(panel.barShown(), false);
+	await rename("工作", "日常");
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(groups(panel).length, 1);
+	assert.equal(groups(panel)[0].querySelector(".l1").textContent, "日常");
+	assert.equal(field(savedId(), "DisplayName"), "日常");
+	assert.equal(readSettings().RelayDisplayName, "日常");
+	await rename("日常", "");
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(groups(panel)[0].querySelector(".l1").textContent, "中转");
+	assert.deepEqual(taskOptions(panel, "对话"), ["first"]);
+	assert.equal(requests.length, 1);
+});
+
 test("添加中转时切换供应商不保存空模板，填写再清空也一样", async () => {
 	const panel = await openPanel({ args: { ...GROK, RelayModel: "first", RelayURL: "https://relay.test/v1" } });
 	panel.cardButton(CARD, "添加供应商").click();
@@ -537,7 +603,7 @@ test("二级编辑只更新当前供应商的连接，合并引用并保留各�
 	const edit = () => {
 		providerRows(panel, "relay");
 		panel.button("编辑").click();
-		assert.deepEqual(panel.labels(CARD), ["调用协议", "地址", "密钥"]);
+		assert.deepEqual(panel.labels(CARD), ["中转名称", "调用协议", "地址", "密钥"]);
 		assert.equal(panel.input(CARD, "密钥").value, "");
 		assert.equal(panel.input(CARD, "地址").value, "");
 	};
@@ -1750,7 +1816,7 @@ test("概览：选用自定义服务商后，顶部显示型号和档位，允�
 	assert.equal(panel.hero().findAll(element => element.hasClass("value") && element.hasClass("bad")).length, 0);
 });
 
-test("维护：恢复为模块参数时自定义服务商保留，服务商退回模块参数里的那家；说明里写着有几个自定义服务商", async t => {
+test("维护：隐藏配置统计，恢复为模块参数时保留自定义服务商并选回原供应商", async t => {
 	const panel = await openPanel({ args: { ...GROK, Timeout: "60" } });
 	stubProvider(t);
 	panel.go("模型");
@@ -1761,7 +1827,7 @@ test("维护：恢复为模块参数时自定义服务商保留，服务商退�
 	assign(panel, "对话", finish(panel));
 	panel.button("保存").click();
 	await panel.settle();
-	assert.equal(panel.section("维护").querySelector(".hint").textContent, "已保存 2 项设置 · 自定义 1 个");
+	assert.doesNotMatch(panel.section("维护").textContent, /配置|已保存|自定义/);
 
 	panel.cardButton("维护", "恢复为模块参数").click();
 	panel.answer("恢复");
@@ -1774,7 +1840,7 @@ test("维护：恢复为模块参数时自定义服务商保留，服务商退�
 		["Grok", "Claude", "GPT", "Gemini", "DeepSeek", "中转", "Groq", "+ 添加供应商……"],
 		"自定义服务商还在",
 	);
-	assert.equal(panel.section("维护").querySelector(".hint").textContent, "当前使用模块参数 · 自定义 1 个");
+	assert.doesNotMatch(panel.section("维护").textContent, /配置|当前使用|自定义/);
 	assert.equal(panel.hasButton("恢复为模块参数"), false);
 });
 

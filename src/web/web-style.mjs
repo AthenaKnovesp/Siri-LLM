@@ -69,7 +69,7 @@ button.row{border:0;background:none;text-align:left}
 .delete-provider:is(:hover,:active){background:var(--thin)}
 .row:is(.provider,.provider-group) .l1{font-size:15px}
 .provider-group .provider-account{font-size:12px;font-weight:400;color:var(--muted)}
-.provider-group .l2,.provider .l1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.provider-group .l1,.provider-group .l2,.provider .l1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pick>.grow,.hero .big,.hero .eyebrow{overflow-wrap:anywhere;white-space:normal}
 .provider-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:4px}
 .provider-meta .badge{margin-left:auto;padding-inline:8px}
@@ -317,6 +317,7 @@ details[open]>summary .ic{transform:rotate(90deg)}
 .editor-mask .sheet-body>*+*{border-top:1px solid var(--line)}
 .editor-mask .sheet-head{border-bottom:1px solid var(--line);padding:15px 14px 5px 18px}
 .editor-buttons{display:flex;align-items:center;gap:12px}
+.sheet-head>.editor-buttons{flex:none}
 .editor-buttons .link:disabled{color:var(--muted)}
 .editor-mask .sheet-head .link{min-height:44px;min-width:44px}
 .editor-mask .sheet-head .link:first-child{color:var(--muted)}

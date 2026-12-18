@@ -546,14 +546,16 @@ function mount(boot) {
 
 	const modelCard = () => {
 		const groups = new Map();
+		let editingGroup;
 		for (const p of configs().sort(byLabel)) {
 			const label = p.brand;
 			const source = providerGroups[p.id] ? p.id : val(p.arg + "From") || p.id;
 			const connection = providerGroups[source];
-			const key = JSON.stringify([label, p.oauth ? val(p.arg + "AccountId") : connection || [val(p.arg + "URL"), val(keyName(p))]]);
+			const key = JSON.stringify([!!p.relay, label, p.oauth ? val(p.arg + "AccountId") : connection || [val(p.arg + "URL"), val(keyName(p))]]);
 			const account = p.oauth ? p.account?.label || "未登录" : addresses[source] || connection && "API Key" + SEP + connection.slice(0, 6);
 			if (!groups.has(key)) groups.set(key, { label, account, models: [] });
 			groups.get(key).models.push(p);
+			if (p.id === editingId) editingGroup = groups.get(key);
 		}
 		const rows = [...groups.values()].sort(byLabel).map(group => h("button", {
 			class: "row provider-group", "aria-current": group.models.some(p => p.id === editingId) ? "true" : null,
@@ -561,7 +563,7 @@ function mount(boot) {
 		}, brandChip(group.models[0]), grow(paragraph("l1", group.label), group.account && paragraph("l2 provider-account", group.account)),
 		badge(group.models.length + " 个模型"), icon("chevron", 16)));
 		return card({ title: "模型供应商", action: linkButton("添加供应商", openTemplates) },
-			rows.length ? list(rows) : paragraph("empty", "暂无供应商配置"), ui.before && editorDialog());
+			rows.length ? list(rows) : paragraph("empty", "暂无供应商配置"), ui.before && editorDialog(editingGroup));
 	};
 
 	const picker = () => selectRow({
@@ -611,7 +613,7 @@ function mount(boot) {
 		});
 	}
 
-	function credentialRows(item) {
+	function credentialRows(item, group) {
 		const key = keyName(item);
 		const url = item.arg + "URL";
 		const source = val(item.arg + "From");
@@ -638,7 +640,7 @@ function mount(boot) {
 			if (view.secrets[savedKey] && draft[key] !== "") input.setAttribute("placeholder", next === masked ? "已填写" : "地址已变更，请重新填写");
 			warning.textContent = /^http:\/\//i.test((value || masked || "").trim()) ? "HTTP 明文传输可能泄露密钥和对话，建议使用 HTTPS。" : "";
 		};
-		const auto = ui.adding && !ui.group && (item.relay || ["relay", "blank-openai"].includes(val(item.arg + "Template")));
+		const auto = ui.adding && !ui.group && (item.relay || val(item.arg + "Template") === "blank-openai");
 		const address = textRow({
 			title: "地址", name: url, placeholder: addresses[item.id] || formatInfo(view, item.format).urlPlaceholder,
 			onedit: value => {
@@ -656,7 +658,15 @@ function mount(boot) {
 		// 新配置可能先填密钥，首次完整填写地址后再绑定来源。
 		address.querySelector("input").addEventListener("change", () => { bound = currentOrigin(); });
 		update(val(url));
-		return [slot("protocol"), address, secret, warning];
+		const name = item.relay && textRow({
+			title: "中转名称", name: item.arg + "DisplayName", placeholder: "中转",
+			onedit: value => {
+				if (!ui.adding && group) {
+					for (const p of group.models) if (p.id !== item.id) edit(p.arg + "DisplayName", value);
+				}
+			},
+		});
+		return [name, slot("protocol"), address, secret, warning];
 	}
 
 	// 只用 URL 片段传短期票据。
@@ -728,17 +738,17 @@ function mount(boot) {
 			textRow({ title: info.modelTitle, name: modelName(item), placeholder: !item.oauth && item.model || "必填", after: item.format !== "azure" && linkButton("选择", () => pickModel()) });
 	};
 
-	const editorDialog = () => {
+	const editorDialog = editingGroup => {
 		const item = editor();
 		const main = ui.group ? [] : [
 			picker(),
-			...(canLogin(view, item) ? authRows(item) : credentialRows(item)),
+			...(canLogin(view, item) ? authRows(item) : credentialRows(item, editingGroup)),
 			!item.oauth && (item.builtin || item.id) === "openai" && selectRow({
 				title: "接口格式", name: item.arg + "Format", fallback: "responses",
 				options: choicesOf({ responses: "Responses", openai: "Chat Completions" }),
 			}),
 		];
-		if (ui.connection) main.push(...credentialRows(item));
+		if (ui.connection) main.push(...credentialRows(item, ui.group));
 		else main.push(slot("modelInput"));
 		const title = ui.connection ? "编辑供应商" : ui.group ? ui.adding ? "添加模型" : "模型设置" : "配置供应商";
 		return div("mask bottom editor-mask", h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
@@ -987,9 +997,7 @@ function mount(boot) {
 	};
 
 	const maintenanceCard = () => {
-		const count = view.saved.filter(name => !name.startsWith("Custom")).length;
-		const customs = idsOf(saved).length;
-		const status = count ? "已保存 " + count + " 项设置" : "当前使用" + source.name;
+		const canReset = view.saved.some(name => !name.startsWith("Custom"));
 		const cleanupRow = (name, onclick) => h("button", {
 			class: "row cleanup-item", "aria-label": "清除" + name, onclick,
 		}, label(name), icon("trash", 18));
@@ -999,12 +1007,11 @@ function mount(boot) {
 				action: h("button", { class: "link cleanup", onclick: () => clearData("all") }, "一键清除"),
 			},
 			list([
-				staticRow("配置", customs ? status + SEP + "自定义 " + customs + " 个" : status, "hint"),
 				cleanupRow("对话记录", clearConversations),
 				cleanupRow("请求统计", () => clearData("stats")),
 				cleanupRow("模型缓存", () => clearData("cache")),
 			]),
-			count > 0 && h("button", { class: "row reset", onclick: resetAll }, "恢复为" + source.name),
+			canReset && h("button", { class: "row reset", onclick: resetAll }, "恢复为" + source.name),
 		);
 	};
 
@@ -1718,7 +1725,7 @@ function mount(boot) {
 	function appendModels(item, models) {
 		const ids = idsOf(val);
 		const builtin = item.custom || item.relay ? item.builtin : item.id;
-		const fields = item.oauth ? ["AuthType", "AccountId"] : ["URL", "Key", "Format", "Profile", "UserAgent", "TokensField", "Vision"];
+		const fields = item.oauth ? ["AuthType", "AccountId"] : ["DisplayName", "URL", "Key", "Format", "Profile", "UserAgent", "TokensField", "Vision"];
 		const stored = idsOf(saved).includes(item.cid) || view.addresses[item.id] && !draft[item.arg + "URL"] || view.secrets[keyName(item)];
 		const replaced = draft[keyName(item)] === "" || draft[keyName(item)] && (builtin || draft[item.arg + "URL"]);
 		const source = !item.oauth && !replaced && (stored ? item.id : val(item.arg + "From"));

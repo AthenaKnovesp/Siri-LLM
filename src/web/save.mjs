@@ -84,6 +84,9 @@ function validateProviders(args) {
 	if (!isQX && (args.OpenAIAuthType === "chatgpt" || args.OpenAIAccountId || args.OpenAIAccountSpeed)) throw new ApiError("ChatGPT 账号仅支持 Quantumult X。");
 	for (const id of parseIds(args.CustomIds)) {
 		const builtin = args[customName(id, "Builtin")];
+		if (args[customName(id, "DisplayName")] && (builtin || args[customName(id, "Template")] !== "relay")) {
+			throw new ApiError("只有中转供应商可以设置中转名称。", 400, customProviderId(id));
+		}
 		if (["AuthType", "AccountId", "AccountSpeed"].some(field => args[customName(id, field)]) && (!isQX || builtin !== "openai")) {
 			throw new ApiError("仅 QX 的 GPT 配置可绑定账号。", 400, customProviderId(id));
 		}
@@ -204,7 +207,7 @@ export function save({ set = {}, remove = [], panel = false }) {
 		const prefix = PROVIDERS[id]?.arg ?? customName(parseProviderId(id), "");
 		const brand = PROVIDERS[args[prefix + "Builtin"] || id]?.label || TEMPLATE_NAMES[args[prefix + "Template"]] ||
 			(view.formats.find(f => f.id === args[prefix + "Format"]) || view.formats[0]).label;
-		const group = connection + brand;
+		const group = JSON.stringify([connection, brand, args[prefix + "DisplayName"] || brand]);
 		if (!groups.has(group)) groups.set(group, []);
 		groups.get(group).push(prefix);
 	}

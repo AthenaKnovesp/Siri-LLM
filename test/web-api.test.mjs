@@ -120,6 +120,36 @@ test("旧配置名称不参与显示或保存，原有任务绑定和模型仍�
 	assert.deepEqual(readSettings(), settings);
 });
 
+test("中转名称只用于中转供应商，不能给官方副本或其他模板改名", async () => {
+	fresh({});
+	const set = {
+		Provider: "relay", RelayURL: "https://relay.test/v1", RelayModel: "chat", RelayDisplayName: "对话线路",
+		ComposeProvider: "custom:abc", CustomIds: "abc", Custom_abc_Template: "relay", Custom_abc_DisplayName: "写作线路",
+		Custom_abc_URL: "https://relay.test/v1", Custom_abc_Model: "writer",
+	};
+	const view = await api("save", { set });
+	assert.equal(view.modes.chat.label, "对话线路");
+	assert.equal(view.modes.compose.label, "写作线路");
+	for (const change of [{ Custom_abc_Template: "openrouter" }, { Custom_abc_Builtin: "openai" }]) {
+		await rejects(api("save", { set: change }), 400, /中转名称/);
+	}
+	assert.deepEqual(readSettings(), set);
+});
+
+test("共用连接的中转单独改名后不再跟随原供应商更换密钥", async () => {
+	fresh({});
+	await api("save", { set: {
+		RelayDisplayName: "原线路", RelayURL: "https://relay.test/v1", RelayKey: "first", RelayModel: "chat",
+		CustomIds: "abc", Custom_abc_Template: "relay", Custom_abc_DisplayName: "原线路",
+		Custom_abc_URL: "https://relay.test/v1", Custom_abc_Key: "first", Custom_abc_Model: "writer",
+	} });
+	assert.equal(JSON.parse(surge.store.get("SiriLLMSettings")).references.Custom_abc_, "Relay");
+	await api("save", { set: { Custom_abc_DisplayName: "独立线路" } });
+	await api("save", { set: { RelayKey: "second" } });
+	assert.equal(loadArgs().RelayKey, "second");
+	assert.equal(loadArgs().Custom_abc_Key, "first");
+});
+
 test("新增模型：草稿沿用已保存的连接，保存后可解析凭据和新型号，面板只返回脱敏地址", async () => {
 	fresh({});
 	const original = {

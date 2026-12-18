@@ -298,6 +298,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache = {}) {
 
 	for (const name of ["ComposeProvider", "VisionProvider"]) values[name] = resolveProviderName(args[name]) ?? args[name] ?? "";
 	values.RelayProfile = args.RelayProfile ?? "";
+	describeValue("RelayDisplayName");
 	if (isQX) {
 		// API 默认型号只作占位，账号目录里选中同名型号也必须保存到草稿。
 		describeValue("OpenAIModel");

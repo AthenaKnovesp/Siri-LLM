@@ -22,7 +22,7 @@ export const MAX_CUSTOM = 20;
 const ID = /^[a-z0-9]{3,12}$/;
 
 /** 每份自定义服务商有哪些设置项 */
-export const CUSTOM_FIELDS = ["Builtin", "AuthType", "AccountId", "AccountSpeed", "Template", "Format", "URL", "Key", "Model", "Effort", "Speed", "ImageModel", "DrawModel", "Profile", "Vision", "UserAgent", "Headers", "Body", "TokensField", "BalanceURL", "BalancePath"];
+export const CUSTOM_FIELDS = ["Builtin", "AuthType", "AccountId", "AccountSpeed", "Template", "DisplayName", "Format", "URL", "Key", "Model", "Effort", "Speed", "ImageModel", "DrawModel", "Profile", "Vision", "UserAgent", "Headers", "Body", "TokensField", "BalanceURL", "BalancePath"];
 const FIELD_NAME = new RegExp(`^Custom_([a-z0-9]{3,12})_(${CUSTOM_FIELDS.join("|")})$`);
 
 export const FORMAT_IDS = ["openai", "responses", "anthropic", "gemini", "azure"];
@@ -162,7 +162,8 @@ export function readCustom(args, id) {
 	return {
 		id,
 		exists: parseIds(args.CustomIds).includes(id),
-		name: typeof template === "string" && Object.hasOwn(TEMPLATE_NAMES, template) ? TEMPLATE_NAMES[template] : "未命名服务商",
+		name: template === "relay" ? text("DisplayName") || TEMPLATE_NAMES.relay :
+			typeof template === "string" && Object.hasOwn(TEMPLATE_NAMES, template) ? TEMPLATE_NAMES[template] : "未命名服务商",
 		format: FORMAT_IDS.includes(text("Format")) ? text("Format") : "openai",
 		url: text("URL"),
 		key: text("Key").replace(/^Bearer\s+/i, ""),

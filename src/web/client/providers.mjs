@@ -36,8 +36,9 @@ export function providerList(view, read) {
 		const format = read(arg + "Format") || (builtin === "openai" ? "responses" : preset?.format || "openai");
 		const image = preset ? preset.image : ["openai", "responses"].includes(format) ? { model: "" } : null;
 		const template = read(arg + "Template");
-		const brand = preset?.label || (template === "relay" ? "中转" : view.templates.find(t => t.id === template)?.name) || formatInfo(view, format).label;
-		return { id: "custom:" + id, cid: id, custom: true, builtin, brand, label: brand, arg, model: preset?.model || "", format, image };
+		const relay = !builtin && template === "relay";
+		const brand = preset?.label || (relay ? "中转" : view.templates.find(t => t.id === template)?.name) || formatInfo(view, format).label;
+		return { id: "custom:" + id, cid: id, custom: true, builtin, relay, brand, label: brand, arg, model: preset?.model || "", format, image };
 	};
 	return [
 		...view.providers.map(item => ({
@@ -45,9 +46,15 @@ export function providerList(view, read) {
 			brand: item.label, format: read(item.arg + "Format") || item.format,
 		})),
 		...idsOf(read).map(customItem),
-	].map(p => canLogin(view, p) && read(p.arg + "AuthType") === "chatgpt"
-		? { ...p, oauth: true, brand: "ChatGPT", format: "responses", image: null, account: view.accounts.find(a => a.id === read(p.arg + "AccountId")) }
-		: p);
+	].map(p => {
+		if (p.relay) {
+			const brand = read(p.arg + "DisplayName").trim() || p.brand;
+			return { ...p, brand, label: brand };
+		}
+		return canLogin(view, p) && read(p.arg + "AuthType") === "chatgpt"
+			? { ...p, oauth: true, brand: "ChatGPT", format: "responses", image: null, account: view.accounts.find(a => a.id === read(p.arg + "AccountId")) }
+			: p;
+	});
 }
 
 export function labelConfigs(items, autoName) {
