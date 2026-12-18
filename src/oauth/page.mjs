@@ -105,7 +105,7 @@ export const headers = {
 export function page(message) {
 	const script = message ? 'history.replaceState(null,"",location.pathname)' : "(" + manager.toString() + ")()";
 	const content = message ? "<p>" + message + "</p>" : `
-<p>登录后将使用你的 ChatGPT 套餐额度。QX 在本机 $prefs 中保存登录及续期凭据，其他脚本可能读取它们。仅在信任全部脚本时继续。</p>
+<p>登录后将使用你的 ChatGPT 套餐额度。QX 在本机 $prefs 中加密保存登录及续期凭据。能读取完整存储的脚本也能取得解密密钥。仅在信任全部脚本时继续。</p>
 <main></main><p role="status">正在读取账号…</p>
 <p>登录完成后，请返回 Siri-LLM 设置面板选择账号和模型。</p>
 <a href="https://chatgpt.com/settings/usage" rel="noreferrer">查看 ChatGPT 用量</a>`;

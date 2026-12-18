@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createQuantumultX } from "./platform-env.mjs";
+import { getSecret, putSecret } from "./vault-fixtures.mjs";
 
 const qx = createQuantumultX();
 const { $prefs, $task } = qx.globals;
 Object.assign(globalThis, { $prefs, $task });
 const { resolveConfig } = await import("../src/config/config.mjs");
+const { Storage } = await import("../src/core/deps.mjs");
+const { initialize } = await import("../src/security/migrate.mjs");
 const { authorizeChatgpt } = await import("../src/llm/chatgpt.mjs");
 const { callModel, configId } = await import("../src/llm/index.mjs");
 const { getCatalog } = await import("../src/models/models.mjs");
@@ -20,8 +23,8 @@ const account = {
 const key = "SiriLLMOAuthAccounts", marker = "SiriLLMOAuthRefreshing_" + id;
 const tokenURL = "https://auth.openai.com/api/accounts/oauth/token";
 const api = "https://api.openai.com/v1";
-const store = (patch, ...others) => qx.store.set(key, JSON.stringify([{ ...account, expiresAt: Date.now() + 3600000, ...patch }, ...others]));
-const current = () => JSON.parse(qx.store.get(key))[0];
+const store = (patch, ...others) => putSecret(qx.store, key, [{ ...account, expiresAt: Date.now() + 3600000, ...patch }, ...others]);
+const current = () => getSecret(qx.store, key)[0];
 const config = () => resolveConfig({ Provider: "openai", OpenAIAuthType: "chatgpt", OpenAIAccountId: id, OpenAIModel: "test-registered" });
 const result = (data, statusCode = 200) => ({ statusCode, body: JSON.stringify(data) });
 const rotated = { access_token: "access-after", refresh_token: "refresh-after", token_type: "Bearer", expires_in: 3600 };
@@ -63,6 +66,43 @@ test("QX 令牌有效或未到最早续期时间时，不探测后端、不轮�
 	assert.equal(write.mock.callCount(), 0);
 });
 
+test("QX 未迁移停止推理，丢钥或密文损坏停止续期，不覆盖账号或访问上游", async t => {
+	const fetch = t.mock.method($task, "fetch");
+	for (const mode of ["legacy", "missing", "corrupt"]) {
+		const cfg = setExpired();
+		const raw = JSON.stringify([current()]);
+		if (mode !== "corrupt") qx.store.delete("SiriLLMStorageKey");
+		if (mode === "legacy") qx.store.set(key, raw);
+		if (mode === "corrupt") qx.store.set(key, qx.store.get(key).slice(0, -1));
+		const before = new Map(qx.store);
+		const message = mode === "legacy" ? /设置面板/ : /完整备份/;
+		assert.equal(config().ok, false);
+		assert.match(config().error, message);
+		await assert.rejects(access(cfg), message);
+		assert.deepEqual(qx.store, before);
+	}
+	assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("QX 旧账号升级后直接续期并使用新令牌，原登录身份不变", async t => {
+	qx.reset();
+	qx.store.set(key, JSON.stringify([{ ...account, expiresAt: Date.now() - 1 }]));
+	const send = t.mock.method($task, "fetch", async () => result(rotated));
+	assert.match(config().error, /设置面板/);
+	initialize(Storage, "f1".repeat(64));
+	assert.equal(send.mock.callCount(), 0);
+	const cfg = config();
+	assert.ok(cfg.ok);
+	assert.equal((await access(cfg)).value, "Bearer access-after");
+	assert.equal(send.mock.callCount(), 1);
+	const [request] = send.mock.calls[0].arguments;
+	assert.equal(request.url, tokenURL);
+	assert.equal(new URLSearchParams(request.body).get("refresh_token"), account.refreshToken);
+	assert.equal(configId(config()), configId(cfg));
+	assert.equal(current().refreshToken, rotated.refresh_token);
+	assert.doesNotMatch(JSON.stringify([...qx.store]), /access-after|refresh-after|access-before|refresh-before|legacy-id-token/);
+});
+
 test("QX 残留标记过期后在同一任务直接轮换，等待与请求共用预算并沿用策略", async t => {
 	simulateTime(t);
 	const cfg = setExpired();
@@ -87,6 +127,7 @@ test("QX 残留标记过期后在同一任务直接轮换，等待与请求共�
 	assert.equal(current().scope, account.scope);
 	assert.equal(current().secret, account.secret);
 	assert.equal(current().refreshToken, rotated.refresh_token);
+	assert.doesNotMatch(qx.store.get(key), /access-after|refresh-after|access-before|refresh-before|legacy-id-token/);
 	assert.equal(configId(config()), fingerprint);
 	assert.equal(qx.store.has(marker), false);
 });
@@ -149,6 +190,22 @@ test("QX 续期期间切换登录、注册、主体或退出，丢弃迟到结�
 		assert.equal(qx.store.has(marker), false);
 	}
 	assert.equal(send.mock.callCount(), 4);
+});
+
+test("QX 续期返回前账号密文损坏，成功或撤销响应都不能改写损坏记录", async t => {
+	const send = t.mock.method($task, "fetch");
+	for (const response of [result(rotated), result({ error: "invalid_grant" }, 400)]) {
+		const cfg = setExpired();
+		const broken = qx.store.get(key).slice(0, -1);
+		send.mock.mockImplementation(async () => {
+			qx.store.set(key, broken);
+			return response;
+		});
+		await assert.rejects(access(cfg), /完整备份/);
+		assert.equal(qx.store.get(key), broken);
+		assert.equal(qx.store.has(marker), false);
+	}
+	assert.equal(send.mock.callCount(), 2);
 });
 
 for (const throwing of [false, true]) {
@@ -266,7 +323,7 @@ test("QX 对 HTTP 与 SSE 的用量上限分别暂停单个账号，禁止自动
 		assert.equal(accountScope(id), cfg.accountScope);
 		assert.equal(accountList()[0].paused, true);
 		assert.equal(accountList()[1].paused, undefined);
-		assert.deepEqual(JSON.parse(qx.store.get(key))[1], other);
+		assert.deepEqual(getSecret(qx.store, key)[1], other);
 		const metrics = { calls: 0 };
 		await assert.rejects(callModel(cfg, [], { metrics }), { category: "usage", stage: "auth", message: /恢复/ });
 		assert.equal(metrics.calls, 0);

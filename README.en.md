@@ -16,7 +16,7 @@ Siri-LLM lets you choose separate models for Siri chat, image generation, writin
 
 Supported providers include Grok, Claude, GPT, Gemini, DeepSeek, and [custom providers](docs/USAGE.md#自定义服务商). Quantumult X (QX) also supports eligible ChatGPT accounts. **Model calls and tests may use plan allowances or incur charges.**
 
-> **Upgrading to 2.1.0** Update the subscription and its scripts together. If you sign in to ChatGPT on QX, also update the [OAuth backend snippet](Siri.LLM.oauth.quanx.conf) in your main configuration. Check the versions under **设置 → 诊断** (Settings → Diagnostics).
+> **Upgrading to 2.2.0** Back up the proxy app’s complete local data and update the subscription rules and scripts together. If you sign in to ChatGPT on QX, also update the [OAuth backend snippet](Siri.LLM.oauth.quanx.conf) in your main configuration. Open the panel once from **反馈与申诉** (Feedback) in Qianwen settings. Saved credentials stay paused until the panel finishes encrypting them.
 
 ## Installation
 
@@ -47,7 +47,7 @@ The panel is in Chinese. The steps below include the labels you’ll see on scre
 3. The backend handles sign-in, callbacks, and account management. Request and panel scripts [refresh tokens directly](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions) when needed. Routine renewal preserves conversations and test status. Re-test after granting access again.
 4. An explicit plan or app usage limit pauses new inference for that account. Open **管理账号** (Manage accounts), [check your usage](https://chatgpt.com/settings/usage), and tap **恢复使用** (Resume) when ready. The script never switches accounts or starts using an API key automatically.
 
-QX stores long-lived credentials in `$prefs`, which other scripts may be able to read. Check that you trust all QX scripts first. An API-key-only setup needs no local backend. [Detailed setup, permissions, and sign-out instructions (中文)](docs/USAGE.md#qx-登录-chatgpt)
+QX encrypts credentials in `$prefs`. Scripts with full access to that store can also read the encryption key. Check that you trust all QX scripts first. An API-key-only setup needs no local backend. [Detailed setup, permissions, and sign-out instructions (中文)](docs/USAGE.md#qx-登录-chatgpt)
 
 ## Screenshots
 
@@ -99,7 +99,8 @@ ChatGPT can recognize drawing requests. Generating an image requires [a separate
 - If the first request after saving times out, expand **概览 → 最近请求**. Check the model, whether this was a follow-up, token renewal, call counts, failure stage, and timings. Compare a second attempt on the same device, network, and model if you accept the possible charges. Regular QX ChatGPT inference is never automatically retried. The cause on an iPhone remains unverified. [Troubleshooting steps (中文)](docs/USAGE.md#首次请求超时)
 - Expand diagnostics under **设置** (Settings) for platform and script versions, network timeouts, catalog cache, and storage issues. **刷新诊断** checks the local OAuth backend on QX without calling a model. iOS receives a new account name on its next request. [Account name and balance (中文)](docs/USAGE.md#账号名与余额)
 - **The selected provider receives task content, relevant context, and necessary photos.** Saving a disabled feature restores the original service for recognized requests. Ask goes to Qianwen and Search to Baidu. Once the script receives a request, parsing, configuration, and model failures are handled locally. If MITM misses the request, rewriting is disabled, or [the host skips an oversized request](https://stash.wiki/en/script/rewrite-requests), the original service may still receive it.
-- The proxy app stores credentials without extra encryption from Siri-LLM. Use HTTPS and keep keys out of URLs, logs, and captures. Request diagnostics exclude messages and photos. Local history and search cards are stored separately. Clear conversations under **设置 → 维护**. **清除统计** resets request counters and records only, keeping account responses, test results, and assignments.
+- Each local proxy store gets its own random key. It encrypts API keys, custom headers and bodies saved in the panel, OAuth credentials, and panel and management tokens. The key is stored separately in the same app. A single settings or account record can leak without exposing these credentials. A full backup includes the key. Proxy configuration parameters remain outside this protection. Use HTTPS and avoid capturing requests.
+- Request diagnostics exclude messages and photos. Local history and search cards are stored separately. Clear conversations under **设置 → 维护**. **清除统计** resets request counters and records only, keeping account responses, test results, and assignments.
 
 ## Upgrading and verification
 
@@ -115,6 +116,6 @@ Run `npm ci` to install dependencies, `npm test` to run the tests, `node dev/siz
 
 This repository started from a [backup of version 1.6.2 by baby (Yu9191)](https://github.com/githubdulong/Script/tree/e4f002ae48fc294ad190370ae8eb2d819dad1d7e/BabyBackup/siri-llm). Thanks to [githubdulong](https://github.com/githubdulong/Script) for preserving the source and to [Rabbit-Spec](https://github.com/Rabbit-Spec) for fixes and device testing of follow-ups, native Gemini image generation, and retries after dropped connections.
 
-The project retains the original copyright notice and [MIT license](LICENSE). See [NOTICE](NOTICE) and the licenses for [util](licenses/NSNanoCat-util.txt), [LobeHub icons](licenses/LobeHub-icons.txt), [node-forge](licenses/node-forge.txt), and [tiny-inflate](licenses/tiny-inflate.txt).
+The project retains the original copyright notice and [MIT license](LICENSE). See [NOTICE](NOTICE) and the licenses for [util](licenses/NSNanoCat-util.txt), [LobeHub icons](licenses/LobeHub-icons.txt), [node-forge](licenses/node-forge.txt), [StableLib](licenses/StableLib.txt), and [tiny-inflate](licenses/tiny-inflate.txt).
 
 This project is for educational purposes and is independent of Qianwen and its affiliates. Follow applicable laws and the terms of the services you use.

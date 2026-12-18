@@ -255,7 +255,7 @@ test("Stash：script-providers 里有每个脚本和磁贴用到的名字，地�
 	assert.ok(!/sparkle/i.test(tile.join("\n")), "不用四角星火花");
 	const url = /url: '([^']+)'/.exec(tile.find(line => line.startsWith("    url: ")))[1];
 	assert.equal(url, `https://${OAUTH_HOST}${ENTRY_PATH}`);
-	assert.ok(new RegExp(PATTERNS.web).test(url), "磁贴的地址会被设置面板脚本接住，直接跳到面板");
+	assert.ok(new RegExp(PATTERNS.account).test(url), "磁贴的地址会被账号脚本接住，直接跳到面板");
 	assert.ok(all.indexOf("tiles:") > all.indexOf("http:") && all.indexOf("script-providers:") > all.indexOf("tiles:"));
 });
 

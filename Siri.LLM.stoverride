@@ -5,7 +5,7 @@ homepage: 'https://github.com/AthenaKnovesp/Siri-LLM'
 icon: 'https://raw.githubusercontent.com/AthenaKnovesp/Siri-LLM/main/docs/icon.png'
 category: 'AI'
 date: '2026-12-18'
-version: '2.1.0'
+version: '2.2.0'
 arguments-version: 1
 arguments:
   Provider:
@@ -183,7 +183,7 @@ http:
       max-size: 4194304
       timeout: 120
       argument: '{"Provider":${args.Provider|json},"GrokKey":${args.GrokKey|json},"GrokModel":${args.GrokModel|json},"ClaudeKey":${args.ClaudeKey|json},"ClaudeModel":${args.ClaudeModel|json},"OpenAIKey":${args.OpenAIKey|json},"OpenAIModel":${args.OpenAIModel|json},"GeminiKey":${args.GeminiKey|json},"GeminiModel":${args.GeminiModel|json},"DeepSeekKey":${args.DeepSeekKey|json},"DeepSeekModel":${args.DeepSeekModel|json},"RelayURL":${args.RelayURL|json},"RelayKey":${args.RelayKey|json},"RelayModel":${args.RelayModel|json},"RelayFormat":${args.RelayFormat|json},"ImageProvider":${args.ImageProvider|json},"ImageModel":${args.ImageModel|json},"SystemPrompt":${args.SystemPrompt|json},"ComposePrompt":${args.ComposePrompt|json},"VisionPrompt":${args.VisionPrompt|json},"MaxTokens":${args.MaxTokens|json},"Timeout":${args.Timeout|json},"Policy":${args.Policy|json},"AccountText":${args.AccountText|json},"EnableChat":${args.EnableChat|json},"EnableCompose":${args.EnableCompose|json},"EnableVision":${args.EnableVision|json},"EnableAccount":${args.EnableAccount|json},"LogLevel":${args.LogLevel|json}}'
-    - match: '^https:\/\/oauth2-open\.qianwen\.com\/gateway\/oauth2\/me(?:\?.*)?$'
+    - match: '^https:\/\/oauth2-open\.qianwen\.com(?:\/gateway\/oauth2\/me|\/gateway\/oauth\/banned|\/siri-llm\/(?:vision\/.*)?)(?:\?.*)?$'
       name: SiriLLM.account
       type: request
       timeout: 30
@@ -194,7 +194,7 @@ http:
       binary-mode: true
       timeout: 30
       argument: '{"LogLevel":${args.LogLevel|json}}'
-    - match: '^https:\/\/oauth2-open\.qianwen\.com(?:\/gateway\/oauth\/banned(?:\?.*)?|\/siri-llm\/.*)$'
+    - match: '^https:\/\/oauth2-open\.qianwen\.com\/siri-llm\/api\/.*$'
       name: SiriLLM.web
       type: request
       require-body: true

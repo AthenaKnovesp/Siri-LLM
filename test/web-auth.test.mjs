@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
-import { TOKEN_TTL, checkToken, issueToken, randomToken } from "../src/security/web-auth.mjs";
+import { TOKEN_TTL, checkChallenge, checkToken, issueChallenge, issueToken, randomToken } from "../src/security/web-auth.mjs";
+import { getSecret, putSecret } from "./vault-fixtures.mjs";
 
 const T0 = new Date("2026-11-05T08:00:00").getTime();
-const stored = () => JSON.parse(surge.store.get("SiriLLMPanelToken"));
+const stored = () => getSecret(surge.store, "SiriLLMPanelToken");
 
 test("randomToken：默认 32 个十六进制字符，每次都不同", () => {
 	const tokens = Array.from({ length: 50 }, () => randomToken());
@@ -33,6 +35,7 @@ test("issueToken：第一次生成并保存；有效期内再来沿用同一个�
 	const first = issueToken(T0);
 	assert.match(first, /^[0-9a-f]{32}$/);
 	assert.deepEqual(stored(), { token: first, t: T0 });
+	assert.ok(!JSON.stringify([...surge.store]).includes(first));
 	assert.equal(issueToken(T0 + 60_000), first);
 	assert.equal(stored().t, T0 + 60_000);
 });
@@ -46,12 +49,49 @@ test("issueToken：超过有效期没人用就换新的；时钟倒退（时间�
 	assert.notEqual(issueToken(T0 + TOKEN_TTL - 1000 * 3600), fresh, "保存的时间在未来，当作无效");
 });
 
-test("issueToken：存储里是乱七八糟的东西时也能生成新令牌", () => {
-	for (const garbage of ["", "oops", "123", JSON.stringify({ token: "", t: T0 }), JSON.stringify({ token: "abc" }), JSON.stringify({ token: 5, t: T0 }), JSON.stringify([1, 2])]) {
+test("issueToken：损坏记录或明文降级不覆盖原存储", () => {
+	for (const garbage of ["", "oops", "123", JSON.stringify({ token: "a".repeat(32), t: T0 }), JSON.stringify([1, 2])]) {
 		surge.reset();
 		surge.store.set("SiriLLMPanelToken", garbage);
-		assert.match(issueToken(T0), /^[0-9a-f]{32}$/, garbage);
+		assert.throws(() => issueToken(T0), /完整备份/);
+		assert.equal(surge.store.get("SiriLLMPanelToken"), garbage);
 	}
+	for (const value of [{ token: "", t: T0 }, { token: "abc" }, { token: 5, t: T0 }, { token: "a".repeat(32), t: "bad" }]) {
+		surge.reset();
+		putSecret(surge.store, "SiriLLMPanelToken", value);
+		assert.throws(() => issueToken(T0), /完整备份/);
+		assert.deepEqual(stored(), value);
+	}
+});
+
+test("首次进入只保存挑战摘要，60 秒内一次有效且不能用于常规接口", () => {
+	surge.reset();
+	surge.store.clear();
+	const old = issueChallenge(T0);
+	const challenge = issueChallenge(T0);
+	assert.notEqual(old, challenge);
+	assert.deepEqual([...surge.store.keys()], ["SiriLLMInitChallenge"]);
+	assert.deepEqual(JSON.parse(surge.store.get("SiriLLMInitChallenge")), {
+		hash: createHash("sha256").update(challenge).digest("hex"), t: T0,
+	});
+	assert.equal(checkToken(challenge, T0), false);
+	assert.throws(() => issueToken(T0), /设置面板/);
+	for (const bad of [undefined, null, [challenge], "", old, challenge + "0"]) assert.equal(checkChallenge(bad, true, T0), false);
+	assert.equal(checkChallenge(challenge, true, T0 - 1), false);
+	assert.equal(checkChallenge(challenge, true, T0 + 60_000), false);
+	assert.equal(checkChallenge(challenge, false, T0), true);
+	assert.equal(checkChallenge(challenge, true, T0 + 59_999), true);
+	assert.equal(checkChallenge(challenge, true, T0 + 59_999), false);
+	assert.equal(surge.store.size, 0);
+});
+
+test("初始化挑战保存失败不签发，消费失败不给权限", t => {
+	surge.reset();
+	surge.store.clear();
+	const challenge = issueChallenge(T0);
+	t.mock.method($persistentStore, "write", () => false);
+	assert.equal(checkChallenge(challenge, true, T0), false);
+	assert.throws(() => issueChallenge(T0), /保存失败/);
 });
 
 test("checkToken：只有正确且没过期的令牌能通过，通过后顺延有效期", () => {
@@ -94,9 +134,10 @@ test("令牌换新之后，旧令牌立刻失效", () => {
 test("损坏令牌不能换取权限，首次写入与顺延写入失败均不放行", t => {
 	surge.reset();
 	for (const token of ["x", "a".repeat(31), "g".repeat(32), "a".repeat(33)]) {
-		surge.store.set("SiriLLMPanelToken", JSON.stringify({ token, t: T0 }));
+		putSecret(surge.store, "SiriLLMPanelToken", { token, t: T0 });
 		assert.equal(checkToken(token, T0), false);
 	}
+	surge.reset();
 	const token = issueToken(T0);
 	t.mock.method(globalThis.$persistentStore, "write", () => false);
 	assert.equal(checkToken(token, T0 + 1), false);

@@ -2,14 +2,15 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
+import { putSecret } from "../test/vault-fixtures.mjs";
 import { createQuantumultX } from "../test/platform-env.mjs";
 
 const qx = createQuantumultX();
 const id = "a".repeat(32);
-qx.store.set("SiriLLMOAuthAccounts", JSON.stringify([{
+putSecret(qx.store, "SiriLLMOAuthAccounts", [{
 	id, label: "z***@hotmail.com · 7ef142", sub: "demo", clientId: "demo", secret: "b".repeat(64),
 	scope: "chatgpt.tokens.use.direct", accessToken: "demo", refreshToken: "demo", expiresAt: Date.now() + 3600_000,
-}]));
+}]);
 // 先注入 QX 环境，再加载会识别宿主的模块。
 Object.assign(globalThis, qx.globals);
 globalThis.__SIRI_LLM_VERSION__ = JSON.parse(readFileSync(new URL("../package.json", import.meta.url))).version;

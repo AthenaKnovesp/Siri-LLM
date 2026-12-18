@@ -1,20 +1,31 @@
-import { AuthError } from "./shared.mjs";
+import { ACCOUNT_KEY, PENDING, TICKET_KEY, MANAGEMENT, AuthError } from "./shared.mjs";
+import { readSecret, writeSecret, VaultError } from "../security/vault.mjs";
+
+const encrypted = new Set([ACCOUNT_KEY, PENDING, TICKET_KEY, MANAGEMENT]);
 export { qxFetch as fetch } from "../core/qx-fetch.mjs";
 
 // HTTP Backend 直接使用 QX 注入的参数，不能假定 globalThis 可写。
 // 与面板共享的记录使用 JSON，本机注册的 host ID 为普通字符串。
+const rawStorage = {
+	rawItem: key => $prefs.valueForKey(key),
+	setItem(key, value) {
+		return $prefs.setValueForKey(typeof value === "string" ? value : JSON.stringify(value), key);
+	},
+};
+
 export const Storage = {
 	getItem(key, initial) {
 		try {
-			const raw = $prefs.valueForKey(key);
+			if (encrypted.has(key)) return readSecret(rawStorage, key, initial);
+			const raw = rawStorage.rawItem(key);
 			if (raw == null || raw === "") return initial;
 			return key === "SiriLLMOAuthHost" ? raw : JSON.parse(raw);
-		} catch {
-			throw new AuthError("QX 本地存储读取失败。", "storage");
+		} catch (error) {
+			throw new AuthError(error instanceof VaultError ? error.message : "QX 本地存储读取失败。", "storage");
 		}
 	},
 	setItem(key, value) {
-		return $prefs.setValueForKey(typeof value === "string" ? value : JSON.stringify(value), key);
+		return encrypted.has(key) ? writeSecret(rawStorage, key, value) : rawStorage.setItem(key, value);
 	},
 	removeItem: key => $prefs.removeValueForKey(key),
 };

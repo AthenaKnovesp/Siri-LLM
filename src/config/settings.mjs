@@ -1,8 +1,9 @@
-import { BLOCKED, ORIGIN_ERROR, bindCredentials, credentialProvider } from "../security/credentials.mjs";
+import { BLOCKED, ORIGIN_ERROR, bindCredentials, credentialProvider, validateCredentials } from "../security/credentials.mjs";
 import { parseArgument } from "./config.mjs";
 import { customName, parseCustomName, parseIds, parseProviderId } from "./custom.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import { normalizeRelayURL, origin } from "./urls.mjs";
+import { SETTINGS as KEY, open, readJSON, seal, storageKey } from "../security/vault.mjs";
 import { Storage } from "../core/deps.mjs";
 
 /**
@@ -10,21 +11,22 @@ import { Storage } from "../core/deps.mjs";
  * 面板里保存过的项优先于模块参数；没保存过的项仍然用模块参数。
  * 不同脚本之间要共享数据，必须用同一个显式键名（Surge 的限制），和 src/core/state.mjs 一样。
  */
-const KEY = "SiriLLMSettings";
+// 面板初始化和已生成的图片不依赖凭据解密。
+export const logLevel = () => Storage.getItem(KEY)?.LogLevel ?? parseArgument(globalThis.$argument).LogLevel;
 const customPrefixes = ids => parseIds(ids).map(id => customName(id, ""));
 
 // 凭据和普通字段分区保存，同一次宿主写入完成。来源信息不会混入面板参数。
 function readRecord(defaults = parseArgument(globalThis.$argument)) {
-	const raw = Storage.getItem(KEY);
+	const raw = readJSON(Storage, KEY);
 	const saved = {};
 	const credentials = {};
 	const references = new Map();
-	if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+	if (raw !== undefined) {
 		for (const [name, value] of Object.entries(raw)) {
 			if (typeof value === "string" && name !== "credentials" && name !== "references" && !credentialProvider(name)) saved[name] = value;
 		}
-		for (const [name, entry] of Object.entries(raw.credentials ?? {})) {
-			if (!credentialProvider(name) || typeof entry?.value !== "string" || typeof entry.origin !== "string") continue;
+		const values = Object.hasOwn(raw, "credentials") ? validateCredentials(open(KEY, raw.credentials, storageKey(Storage, raw.credentials))) : {};
+		for (const [name, entry] of Object.entries(values)) {
 			credentials[name] = entry;
 			saved[name] = entry.value;
 		}
@@ -117,6 +119,7 @@ export function persistSettings({ saved, credentials, args, references }, groups
 			delete record.credentials?.[prefix + "Key"];
 		}
 	}
+	if (record.credentials) record.credentials = seal(KEY, validateCredentials(record.credentials), storageKey(Storage));
 	try {
 		const written = Object.keys(record).length ? Storage.setItem(KEY, record) : Storage.clearItem(KEY);
 		if (written !== false) return saved;

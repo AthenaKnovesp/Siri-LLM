@@ -12,6 +12,7 @@ const rawItem = key => qx ? $prefs.valueForKey(key) : $persistentStore.read(key)
 
 // 脚本只共享顶层 JSON 键。宿主读写异常由调用方按设置、图片或辅助记录分别处理。
 export const Storage = {
+	rawItem,
 	getItem(key, initial = null) {
 		const raw = rawItem(key);
 		if (!raw) return initial;

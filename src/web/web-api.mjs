@@ -1,4 +1,5 @@
 import { TICKET_KEY, accountList, isQX, isSecret, oauthStatus } from "../security/chatgpt.mjs";
+import { VaultError, writeSecret } from "../security/vault.mjs";
 import { Storage } from "../core/deps.mjs";
 import { clearModelCache } from "../models/model-cache.mjs";
 import { clearConversations } from "../siri/session.mjs";
@@ -35,8 +36,10 @@ const ACTIONS = {
 		}
 		if (!isSecret(ticket)) throw new ApiError("授权参数无效。");
 		try {
-			if (Storage.setItem(TICKET_KEY, { ticket, t: Date.now() })) return { ok: true };
-		} catch {}
+			if (writeSecret(Storage, TICKET_KEY, { ticket, t: Date.now() })) return { ok: true };
+		} catch (error) {
+			if (error instanceof VaultError) throw error;
+		}
 		throw new ApiError("无法保存授权请求。");
 	},
 	save,

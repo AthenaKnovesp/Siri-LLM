@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
 import { test } from "node:test";
 import vm from "node:vm";
@@ -9,6 +10,7 @@ import { BAIDU_SEARCH_URL, ENTRY_PATH, OAUTH_HOST, PANEL_PATH, PATTERNS, SIRI_HO
 import { AGENTS, argString, composeBody, fakeJpeg, fakePng, joinDeltas, parseFrames, reply, siriBody, startFakeProvider, startUpstream, visionBody } from "./helpers.mjs";
 import { createLoon, createQuantumultX, createStash } from "./platform-env.mjs";
 import { createSurge } from "./surge-env.mjs";
+import { getSecret, putSecret, seedVault } from "./vault-fixtures.mjs";
 
 /**
  * 在四个平台的模拟环境里跑最终打包出来的脚本（和 bundle.test.mjs 一样用发布的文件，不用源码）。
@@ -33,12 +35,14 @@ function run(env, file, { argument, body, url = SIRI_URL, headers = {}, method =
 
 /** Quantumult X 没有模块参数，Stash 的覆写参数要自己传 $argument：不传时设置只能是设置面板存下来的 */
 function saveSettings(env, { RelayKey, GrokKey, ...settings }) {
+	const credentials = {};
 	if (RelayKey) {
 		const source = new URL(settings.RelayURL);
-		settings.credentials = { RelayKey: { origin: source.origin, value: RelayKey } };
+		credentials.RelayKey = { origin: source.origin, value: RelayKey };
 	}
-	if (GrokKey) settings.credentials = { GrokKey: { origin: "https://api.x.ai:443", value: GrokKey } };
+	if (GrokKey) credentials.GrokKey = { origin: "https://api.x.ai:443", value: GrokKey };
 	env.store.set("SiriLLMSettings", JSON.stringify(settings));
+	if (RelayKey || GrokKey) putSecret(env.store, "SiriLLMSettings", credentials);
 }
 const relaySettings = up => ({ Provider: "relay", RelayURL: `${up.url}/v1`, RelayModel: "m", RelayKey: "k" });
 
@@ -142,13 +146,14 @@ test("Quantumult X：大图通过 bodyBytes 下载，分块保存、按原样拼
 
 async function openQxPanel(qx) {
 	const origin = `https://${OAUTH_HOST}`;
-	const entry = await run(qx, "SiriLLM.web.js", { url: `${origin}${ENTRY_PATH}`, method: "GET" });
+	seedVault(qx.store);
+	const entry = await run(qx, "SiriLLM.account.js", { url: `${origin}${ENTRY_PATH}`, method: "GET" });
 	assert.equal(entry.status, "HTTP/1.1 302 Found");
 	const location = new URL(entry.headers.Location);
 	const token = location.searchParams.get("t");
 	assert.match(token, /^[0-9a-f]{32}$/);
 
-	const page = await run(qx, "SiriLLM.web.js", { url: `${origin}${PANEL_PATH}?t=${token}`, method: "GET" });
+	const page = await run(qx, "SiriLLM.account.js", { url: `${origin}${PANEL_PATH}?t=${token}`, method: "GET" });
 	assert.equal(page.status, "HTTP/1.1 200 OK");
 	assert.ok(page.body.includes('"app":"Quantumult X"'));
 
@@ -336,7 +341,8 @@ test("Loon：配置没填好时，提示设置面板入口和插件参数优先�
 /** 走一遍设置面板：入口 → 保存一项 → 恢复，返回恢复之后的存储和状态 */
 async function saveThenReset(env) {
 	const origin = `https://${OAUTH_HOST}`;
-	const entry = await run(env, "SiriLLM.web.js", { url: `${origin}${ENTRY_PATH}`, method: "GET" });
+	seedVault(env.store);
+	const entry = await run(env, "SiriLLM.account.js", { url: `${origin}${ENTRY_PATH}`, method: "GET" });
 	const token = new URL(entry.response.headers.Location).searchParams.get("t");
 	const post = async (action, body) => JSON.parse((await run(env, "SiriLLM.web.js", { url: `${origin}${PANEL_PATH}api/${action}`, headers: { "x-siri-token": token, "sec-fetch-site": "same-origin" }, body: JSON.stringify(body) })).response.body);
 	assert.equal((await post("save", { set: { Timeout: "45" } })).ok, true);
@@ -377,7 +383,7 @@ for (const [platform, create, argument] of [
 	["Loon", createLoon, defaults],
 	["Stash", createStash, stashArgument(defaults)],
 ]) {
-	test(`${platform}：账号响应禁止缓存，保存 GPT 后账号名按平台默认模板生成，Siri 使用新模型`, async t => {
+	test(`${platform}：首次初始化后保存 GPT，账号响应禁止缓存、名称按平台默认模板生成，Siri 使用新模型`, async t => {
 		const up = await startFakeProvider({ chat: () => ({ body: { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "pong" }] }] } }) });
 		t.after(() => up.close());
 		const env = create();
@@ -391,8 +397,19 @@ for (const [platform, create, argument] of [
 		const before = await account();
 		assert.equal(JSON.parse(before.body).name, "Grok · 缺少密钥");
 
-		const entry = response(await run(env, "SiriLLM.web.js", { argument, method: "GET", url: origin + ENTRY_PATH }));
-		const token = new URL(entry.headers.Location).searchParams.get("t");
+		const entry = async () => response(await run(env, "SiriLLM.account.js", { argument, method: "GET", url: origin + ENTRY_PATH }));
+		const first = (await entry()).headers.Location;
+		const challenge = new URL(first).searchParams.get("t");
+		const page = response(await run(env, "SiriLLM.account.js", { argument, method: "GET", url: first }));
+		assert.match(page.body, /getRandomValues/);
+		const key = randomBytes(64).toString("hex");
+		const init = response(await run(env, "SiriLLM.web.js", {
+			argument, url: `${origin}${PANEL_PATH}api/init`, body: JSON.stringify({ key }),
+			headers: { Origin: origin, "Content-Type": "application/json", "x-siri-token": challenge },
+		}));
+		assert.deepEqual(JSON.parse(init.body), { ok: true });
+		const token = new URL((await entry()).headers.Location).searchParams.get("t");
+		assert.notEqual(token, challenge);
 		const post = async (action, data) => {
 			const out = await run(env, "SiriLLM.web.js", { argument, url: `${origin}${PANEL_PATH}api/${action}`, headers: { "x-siri-token": token, "sec-fetch-site": "same-origin" }, body: JSON.stringify(data) });
 			return JSON.parse(response(out).body);
@@ -403,6 +420,9 @@ for (const [platform, create, argument] of [
 		const previous = (await post("state", {})).status.lastAccount;
 		assert.equal(previous?.name, "Grok · 缺少密钥");
 		const saved = await post("save", { set: values });
+		for (const secret of [values.OpenAIKey, token, key]) assert.ok(!env.store.get("SiriLLMSettings").includes(secret));
+		assert.equal(getSecret(env.store, "SiriLLMSettings").OpenAIKey.value, values.OpenAIKey);
+		assert.equal(getSecret(env.store, "SiriLLMPanelToken").token, token);
 		assert.equal(saved.status.accountName, platform === "Quantumult X" ? "GPT" : "gpt-6-luna");
 		assert.deepEqual(saved.status.lastAccount, previous, "保存只更新预览，不改写上次账号响应");
 		const check = response(await run(env, "SiriLLM.account.js", { argument, method: "GET", url: `${origin}/gateway/oauth2/me?check=1` }));
@@ -477,7 +497,8 @@ test("Stash：首页磁贴和设置面板也读覆写参数，面板里没存过
 	assert.match(tile.content, /对话 {2}中转 · m/);
 
 	const origin = `https://${OAUTH_HOST}`;
-	const entry = await run(stash, "SiriLLM.web.js", { url: `${origin}${ENTRY_PATH}`, method: "GET", argument });
+	seedVault(stash.store);
+	const entry = await run(stash, "SiriLLM.account.js", { url: `${origin}${ENTRY_PATH}`, method: "GET", argument });
 	const token = new URL(entry.response.headers.Location).searchParams.get("t");
 	const state = JSON.parse((await run(stash, "SiriLLM.web.js", { url: `${origin}${PANEL_PATH}api/state`, headers: { "x-siri-token": token, "sec-fetch-site": "same-origin" }, body: "{}", argument })).response.body);
 	assert.equal(state.values.RelayModel, "m");
@@ -512,9 +533,10 @@ test("Stash：首页磁贴拿到的是 title / content / backgroundColor / icon�
 test("设置面板页面带着各工具的名字：Loon、Stash 也一样", async () => {
 	for (const [name, env] of [["Loon", createLoon()], ["Stash", createStash()]]) {
 		const origin = `https://${OAUTH_HOST}`;
-		const entry = await run(env, "SiriLLM.web.js", { url: `${origin}${ENTRY_PATH}`, method: "GET" });
+		seedVault(env.store);
+		const entry = await run(env, "SiriLLM.account.js", { url: `${origin}${ENTRY_PATH}`, method: "GET" });
 		const token = new URL(entry.response.headers.Location).searchParams.get("t");
-		const page = await run(env, "SiriLLM.web.js", { url: `${origin}${PANEL_PATH}?t=${token}`, method: "GET" });
+		const page = await run(env, "SiriLLM.account.js", { url: `${origin}${PANEL_PATH}?t=${token}`, method: "GET" });
 		assert.ok(page.response.body.includes(`"app":"${name}"`), name);
 	}
 });
@@ -544,14 +566,14 @@ const chatAccount = {
 	secret: "b".repeat(64), refreshToken: "mock-refresh", accessToken: "mock-access", idToken: "mock-id-token",
 };
 const chatSettings = { Provider: "openai", OpenAIAuthType: "chatgpt", OpenAIAccountId: chatAccount.id, OpenAIModel: "gpt-example" };
-const login = (qx, patch = {}) => qx.store.set("SiriLLMOAuthAccounts", JSON.stringify([{ ...chatAccount, expiresAt: Date.now() + 3600000, ...patch }]));
+const login = (qx, patch = {}) => putSecret(qx.store, "SiriLLMOAuthAccounts", [{ ...chatAccount, expiresAt: Date.now() + 3600000, ...patch }]);
 
 test("Quantumult X：千问账户和面板预览只显示对话任务绑定的供应商与脱敏邮箱", async () => {
 	const qx = createQuantumultX();
 	const post = await openQxPanel(qx);
 	const expiresAt = Date.now() + 3600000;
 	const other = { ...chatAccount, expiresAt, id: "c".repeat(32), label: "z***@outlook.com · cccccc", sub: "other", clientId: "oaiapp_other" };
-	qx.store.set("SiriLLMOAuthAccounts", JSON.stringify([{ ...chatAccount, expiresAt }, other]));
+	putSecret(qx.store, "SiriLLMOAuthAccounts", [{ ...chatAccount, expiresAt }, other]);
 	const set = {
 		...chatSettings, Provider: "custom:two", CustomIds: "two", Custom_two_Builtin: "openai",
 		Custom_two_AuthType: "chatgpt", Custom_two_AccountId: other.id, Custom_two_Model: "gpt-6-luna",
@@ -626,7 +648,8 @@ test("Quantumult X：管理入口只接受面板票据，账号绑定限定 GPT�
 	assert.equal((await post("oauth", { ticket: "abc" })).ok, false);
 	assert.equal(qx.store.has("SiriLLMOAuthTicket"), false);
 	assert.deepEqual(await post("oauth", { ticket }), { ok: true });
-	assert.equal(JSON.parse(qx.store.get("SiriLLMOAuthTicket")).ticket, ticket);
+	assert.ok(!qx.store.get("SiriLLMOAuthTicket").includes(ticket));
+	assert.equal(getSecret(qx.store, "SiriLLMOAuthTicket").ticket, ticket);
 	const state = await post("state");
 	assert.deepEqual(state.accounts, [{ id: chatAccount.id, label: chatAccount.label, active: true }]);
 	assert.deepEqual((await post("oauth")).accounts, state.accounts);
@@ -833,7 +856,7 @@ test("Quantumult X：百度搜图一次调用生成名称、特征和分段详�
 	assert.equal(item.title, "银色笔记本电脑");
 	assert.equal(result.guessword_res[0].word, "带独立数字键盘");
 	assert.doesNotMatch(out.body, /触控板|具体型号/);
-	const detail = await run(qx, "SiriLLM.web.js", { url: item.detail_page, method: "GET" });
+	const detail = await run(qx, "SiriLLM.account.js", { url: item.detail_page, method: "GET" });
 	assert.match(detail.body, /<h1>银色笔记本电脑<\/h1>.*带独立数字键盘.*<h2>外观<\/h2>.*<strong>触控板<\/strong>.*<li>具体型号未知<\/li>/s);
 	assert.equal(up.requests.length, 1);
 	assert.match(up.requests[0].body.messages[0].content, /名称：.*特征：/s);
@@ -877,11 +900,11 @@ test("Quantumult X：百度搜图只调用指定识图模型，卡片、缩略�
 	assert.equal(item.objurl, item.thumburl);
 	assert.equal(item.detail_page, guess.word_search_url);
 	assert.equal(item.fromurl, item.detail_page);
-	assert.match(item.detail_page, new RegExp(PATTERNS.web));
+	assert.match(item.detail_page, new RegExp(PATTERNS.account));
 	assert.match(item.thumburl, new RegExp(PATTERNS.image));
 	assert.doesNotMatch(out.body, /第二行|search-only|camera-key|baidu/);
 	assert.ok(!out.body.includes(searchPhoto));
-	const page = (url = item.detail_page) => run(qx, "SiriLLM.web.js", { method: "GET", url });
+	const page = (url = item.detail_page) => run(qx, "SiriLLM.account.js", { method: "GET", url });
 	const thumb = () => run(qx, "SiriLLM.image.js", { method: "GET", url: item.thumburl });
 	const preview = await thumb();
 	assert.equal(preview.headers["Cache-Control"], "no-store");
@@ -939,7 +962,7 @@ test("Quantumult X：百度搜图表单异常、模型拒绝、卡片写入失�
 	assert.equal(qx.calls.length, 0);
 	const result = await run(qx, "SiriLLM.request.js", search);
 	const { word_search_url } = JSON.parse(result.body).result.guessword_res[0];
-	const error = await run(qx, "SiriLLM.web.js", { url: word_search_url, method: "GET" });
+	const error = await run(qx, "SiriLLM.account.js", { url: word_search_url, method: "GET" });
 	assert.match(error.body, /请求失败/);
 	const { last } = JSON.parse(qx.store.get("SiriLLM"));
 	assert.deepEqual([last.ok, last.feature, last.baidu], [false, "vision", true]);
@@ -958,7 +981,7 @@ test("Surge、Loon 和 Stash：百度搜图跟随对话配置，关闭识图后�
 		const { response } = await run(env, "SiriLLM.request.js", { ...search, url: search.url + "?x=1" });
 		const [item] = JSON.parse(response.body).result.res_data.res_items;
 		assert.equal(item.title, "一张书桌");
-		const page = await run(env, "SiriLLM.web.js", { url: item.detail_page, method: "GET" });
+		const page = await run(env, "SiriLLM.account.js", { url: item.detail_page, method: "GET" });
 		assert.match(page.response.body, /一张书桌。桌上有书。/);
 		const preview = await run(env, "SiriLLM.image.js", { url: item.thumburl, method: "GET" });
 		assert.equal(Buffer.from(preview.response.body).toString("base64"), searchPhoto);

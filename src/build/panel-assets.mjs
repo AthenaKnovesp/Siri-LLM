@@ -92,7 +92,7 @@ function pool(source, browser = false) {
 export const panelAssets = {
 	name: "panel-assets",
 	setup(builder) {
-		builder.onLoad({ filter: /\/web\.entry\.mjs$/ }, async ({ path }) => {
+		builder.onLoad({ filter: /\/(?:web|account)\.entry\.mjs$/ }, async ({ path }) => {
 			const { outputFiles } = await build({
 				...builder.initialOptions, entryPoints: [path], plugins: [page], write: false,
 				format: "esm", charset: "utf8", lineLimit: 0, logLevel: "silent", metafile: false,

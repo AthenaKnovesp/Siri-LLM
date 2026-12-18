@@ -19,3 +19,9 @@ tiny-inflate 1.0.3（设置面板本地静态资源解压）
 作者：Devon Govett
 许可：MIT，全文见 licenses/tiny-inflate.txt
 来源：https://github.com/devongovett/tiny-inflate
+
+StableLib（本机凭据使用 AES-SIV 加密和认证）
+@stablelib/aes、binary、cmac、constant-time、ctr、int、siv、wipe 2.0.1，blockcipher 2.0.0
+作者：Dmitry Chestnykh
+许可：MIT 及所含 AES 和 Go 代码的原许可，见 licenses/StableLib.txt
+来源：https://github.com/StableLib/stablelib

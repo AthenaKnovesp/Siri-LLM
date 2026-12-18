@@ -13,7 +13,7 @@ const source = { provider: "relay", format: "openai", model: "alpha", key: "test
 const mode = { effort: "low", speed: "fast", tools: false, accepted: true };
 
 function onlyClearTime() {
-	assert.deepEqual([...surge.store.keys()], ["SiriLLMModelChecks"]);
+	assert.deepEqual([...surge.store.keys()], ["SiriLLMStorageKey", "SiriLLMModelChecks"]);
 	const saved = JSON.parse(surge.store.get("SiriLLMModelChecks"));
 	assert.ok(Number.isSafeInteger(saved[0].clearedAt) && saved[0].clearedAt > 0);
 	assert.deepEqual(saved, [{ clearedAt: saved[0].clearedAt }]);

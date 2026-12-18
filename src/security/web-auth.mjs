@@ -1,4 +1,6 @@
 import { Storage } from "../core/deps.mjs";
+import { digestUtf8 } from "./digest.mjs";
+import { PANEL_TOKEN as KEY, VaultError, open, readJSON, seal, sessionToken, storageKey } from "./vault.mjs";
 
 /**
  * 设置面板的访问令牌。
@@ -6,12 +8,12 @@ import { Storage } from "../core/deps.mjs";
  * 令牌只出现在跳转后的面板地址和面板页面里，别的网页拿不到。
  * 链接超过两小时没人用就失效，要重新从设置里点一次「反馈与申诉」。
  */
-const KEY = "SiriLLMPanelToken";
+const CHALLENGE = "SiriLLMInitChallenge";
 /** 令牌多久没用就失效（毫秒） */
 export const TOKEN_TTL = 2 * 60 * 60 * 1000;
 
 /**
- * 生成随机令牌（十六进制）。优先用系统的安全随机数；环境里没有时退回 Math.random。
+ * 生成临时标识，不用于生成安装密钥。面板访问令牌还须使用独立的密钥认证。
  * @param {number} [bytes] 随机字节数，默认 16（令牌长 32 个字符）
  * @param {{getRandomValues?:(array:Uint8Array)=>unknown}|undefined} [source] 随机数来源，测试时可以传入替身
  * @returns {string} 令牌
@@ -36,34 +38,43 @@ function sameText(a, b) {
 	return diff === 0;
 }
 
-/**
- * 保存着的令牌是否还有效。
- * @param {unknown} saved 存储里读到的内容
- * @param {number} now 当前时间（毫秒时间戳）
- * @returns {boolean} 有效返回 true
- */
-const isLive = (saved, now) => Boolean(saved && typeof saved === "object" && typeof saved.token === "string" && /^[0-9a-f]{32}$/.test(saved.token) && Number.isSafeInteger(saved.t) && saved.t > 0 && now - saved.t >= 0 && now - saved.t < TOKEN_TTL);
+// 首次进入的挑战仅能提交初始化请求，不能用于读取设置或调用模型。
+export function issueChallenge(now = Date.now()) {
+	const value = randomToken();
+	if (!Storage.setItem(CHALLENGE, { hash: digestUtf8(value), t: now })) throw new Error("初始化请求保存失败。");
+	return value;
+}
 
-/**
- * 取得面板令牌：现有的还有效就沿用（反复点「反馈与申诉」不会让之前的链接作废），否则新生成一个。
- * @param {number} [now] 当前时间（毫秒时间戳），测试时可以传入
- * @returns {string} 令牌
- */
+export function checkChallenge(value, consume = false, now = Date.now()) {
+	const saved = Storage.getItem(CHALLENGE);
+	return typeof value === "string" && /^[0-9a-f]{32}$/.test(value) &&
+		Number.isSafeInteger(saved?.t) && now >= saved.t && now - saved.t < 60_000 &&
+		typeof saved.hash === "string" && sameText(digestUtf8(value), saved.hash) &&
+		(!consume || !!Storage.removeItem(CHALLENGE));
+}
+
+function liveToken(box, key, now) {
+	if (box === undefined) return;
+	const saved = open(KEY, box, key);
+	if (typeof saved?.token !== "string" || !/^[0-9a-f]{32}$/.test(saved.token) || !Number.isSafeInteger(saved.t) || saved.t <= 0) throw new VaultError();
+	if (now >= saved.t && now - saved.t < TOKEN_TTL) return saved.token;
+}
+
+// 重复进入时复用有效链接，超过两小时或时钟倒退后换新。
 export function issueToken(now = Date.now()) {
-	const saved = Storage.getItem(KEY);
-	const token = isLive(saved, now) ? saved.token : randomToken();
-	if (Storage.setItem(KEY, { token, t: now }) === false) throw new Error("面板令牌保存失败。");
+	const box = readJSON(Storage, KEY);
+	const key = storageKey(Storage, box);
+	const token = liveToken(box, key, now) ?? sessionToken(key, now + ":" + randomToken());
+	if (!Storage.setItem(KEY, seal(KEY, { token, t: now }, key))) throw new Error("面板令牌保存失败。");
 	return token;
 }
 
-/**
- * 检查请求带来的令牌。通过时顺延有效期。
- * @param {unknown} candidate 请求带来的令牌
- * @param {number} [now] 当前时间（毫秒时间戳），测试时可以传入
- * @returns {boolean} 令牌正确且没过期返回 true
- */
 export function checkToken(candidate, now = Date.now()) {
-	const saved = Storage.getItem(KEY, null);
-	if (typeof candidate !== "string" || !isLive(saved, now) || !sameText(candidate, saved.token)) return false;
-	return Storage.setItem(KEY, { token: saved.token, t: now }) !== false;
+	if (typeof candidate !== "string" || !/^[0-9a-f]{32}$/.test(candidate)) return false;
+	const box = readJSON(Storage, KEY);
+	if (box === undefined) return false;
+	const key = storageKey(Storage, box);
+	const token = liveToken(box, key, now);
+	if (!token || !sameText(candidate, token)) return false;
+	return !!Storage.setItem(KEY, seal(KEY, { token, t: now }, key));
 }

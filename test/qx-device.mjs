@@ -6,8 +6,9 @@ import { bundleOptions } from "../bundle-options.mjs";
 import { BAIDU_SEARCH_URL, ENTRY_PATH, OAUTH_HOST, PANEL_PATH, SIRI_HOST } from "../src/core/constants.mjs";
 import { AGENTS, composeBody, fakeJpeg, fakePng, joinDeltas, parseFrames, siriBody, visionBody } from "./helpers.mjs";
 import { createQuantumultX } from "./platform-env.mjs";
+import { putSecret } from "./vault-fixtures.mjs";
 
-const { outputFiles } = await build({ ...bundleOptions, write: false, entryPoints: ["request", "web", "image"].map(name => bundleOptions.entryPoints["SiriLLM." + name]) });
+const { outputFiles } = await build({ ...bundleOptions, write: false, entryPoints: ["request", "account", "web", "image", "oauth"].map(name => bundleOptions.entryPoints["SiriLLM." + name]) });
 const scripts = Object.fromEntries(outputFiles.map(file => [basename(file.path, ".entry.js"), new vm.Script(file.text)]));
 const sessions = `https://${SIRI_HOST}/v1/sessions/`;
 const panel = "https://" + OAUTH_HOST;
@@ -38,20 +39,34 @@ const cases = [
 	{ label: "绘图", body: siriBody("画一只蓝色杯子"), revise: siriBody("把杯子换成红色"), draw: true, output: draw },
 ];
 
-// 每次重写都在独立 VM 运行，只通过模拟的 $prefs 共享账号、配置和会话。所有出站调用均在内存应答。
-async function device(task) {
+/** 每次调用在独立 VM 执行，仅通过模拟的 $prefs 共享账号、配置和会话，时钟可模拟令牌和对话过期。 */
+export function createDevice() {
 	const qx = createQuantumultX();
 	const logs = [];
-	let now = Date.now(), reply, owner, model, probe, rotation = 0;
+	let now = Date.now();
 	qx.globals.Date = class extends Date {
 		constructor(...args) { super(...(args.length ? args : [now])); }
 		static now() { return now; }
 	};
-	qx.store.set("SiriLLMOAuthAccounts", JSON.stringify(["a", "b"].map(id => ({
+	async function run(name, url, body, headers = {}) {
+		qx.done.length = 0;
+		const $request = { url, body, headers, method: body ? "POST" : "GET" };
+		scripts[name].runInNewContext({ ...qx.globals, $request, console: { log: (...args) => logs.push(args) } });
+		const out = await qx.waitDone();
+		assert.equal(qx.done.length, 1);
+		return out;
+	}
+	return { qx, logs, run, idle: minutes => { now += minutes * 60_000; } };
+}
+
+async function device(task) {
+	const { qx, logs, run, idle } = createDevice();
+	let reply, owner, model, probe, rotation = 0;
+	putSecret(qx.store, "SiriLLMOAuthAccounts", ["a", "b"].map(id => ({
 		id: id.repeat(32), secret: id.repeat(64), label: id + "***@example.test", sub: id, clientId: "client_" + id,
-		scope: "openid offline_access chatgpt.tokens.use.direct", expiresAt: now + 3600_000,
+		scope: "openid offline_access chatgpt.tokens.use.direct", expiresAt: qx.globals.Date.now() + 3600_000,
 		accessToken: id + "-access-0", refreshToken: id + "-refresh-0",
-	}))));
+	})));
 	qx.globals.$task.fetch = async request => {
 		qx.calls.push(request);
 		if (request.url === token) {
@@ -63,15 +78,7 @@ async function device(task) {
 		if (request.url === generate) return json({ data: [{ b64_json: png.toString("base64") }] });
 		throw new Error("非预期请求");
 	};
-	async function run(name, url, body, headers = {}) {
-		qx.done.length = 0;
-		const $request = { url, body, headers, method: body ? "POST" : "GET" };
-		scripts[name].runInNewContext({ ...qx.globals, $request, console: { log: (...args) => logs.push(args) } });
-		const out = await qx.waitDone();
-		assert.equal(qx.done.length, 1);
-		return out;
-	}
-	const entry = await run("web", panel + ENTRY_PATH);
+	const entry = await run("account", panel + ENTRY_PATH);
 	const ticket = new URL(entry.headers.Location).searchParams.get("t");
 	const post = async (action, values) => JSON.parse((await run("web", panel + PANEL_PATH + "api/" + action, JSON.stringify(values),
 		{ "x-siri-token": ticket, "sec-fetch-site": "same-origin" })).body);
@@ -144,7 +151,7 @@ async function device(task) {
 			const [item] = result.res_data.res_items;
 			assert.equal(item.title, answer);
 			assert.equal(result.guessword_res[0].word, "圆形手柄");
-			assert.match((await run("web", item.detail_page)).body, /杯口朝上/);
+			assert.match((await run("account", item.detail_page)).body, /杯口朝上/);
 			assert.equal(Buffer.from((await run("image", item.thumburl)).bodyBytes).toString("base64"), jpeg);
 		} else if (!fault) {
 			const data = joinDeltas(frames).json;
@@ -171,7 +178,7 @@ async function device(task) {
 		assert.ok(url);
 	}
 	await assign("a", "gpt-first");
-	return { qx, assign, invoke, dispatch, url, logs, post, idle: minutes => { now += minutes * 60_000; } };
+	return { qx, assign, invoke, dispatch, url, logs, post, idle };
 }
 
 export { answer, cases, completed, device, draw, generate, jpeg, json, message, responses, stream, token };

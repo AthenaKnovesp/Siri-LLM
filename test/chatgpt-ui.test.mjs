@@ -4,13 +4,14 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { createQuantumultX } from "./platform-env.mjs";
 import { client } from "../src/web/web-client.mjs";
+import { getSecret, putSecret, seedVault } from "./vault-fixtures.mjs";
 
 // 面板测试台会安装 Surge 环境。先注入 QX，以便共用真实的账号读取、草稿校验和连接测试。
 const qx = createQuantumultX();
 const { $task, $prefs } = qx.globals;
 Object.assign(globalThis, { $task, $prefs });
 const { openPanel } = await import("./panel-harness.mjs");
-const { buildView } = await import("../src/web/web-api.mjs");
+const { buildView, handleApi } = await import("../src/web/web-api.mjs");
 const { fakePng } = await import("./helpers.mjs");
 const { readSettings, saveSettings } = await import("../src/config/settings.mjs");
 const CARD = "模型供应商";
@@ -19,7 +20,7 @@ const account = {
 	id: "a".repeat(32), label: "u***@example.org", sub: "user", clientId: "demo", secret: "b".repeat(64),
 	expiresAt: Date.now() + 3600_000, accessToken: "mock-access-token", refreshToken: "mock-refresh-token",
 };
-const saveAccounts = (...accounts) => qx.store.set("SiriLLMOAuthAccounts", JSON.stringify(accounts));
+const saveAccounts = (...accounts) => putSecret(qx.store, "SiriLLMOAuthAccounts", accounts);
 const settings = { Provider: "openai", OpenAIAuthType: "chatgpt", OpenAIAccountId: account.id, OpenAIModel: "gpt-z" };
 const addGPT = panel => {
 	panel.cardButton(CARD, "添加供应商").click();
@@ -55,8 +56,19 @@ test("QX 账号名默认使用对话供应商和脱敏邮箱，设置页列出�
 	]);
 });
 
+test("QX 票据损坏时拒绝换发并提示完整备份", async () => {
+	qx.reset();
+	saveAccounts(account);
+	const name = "SiriLLMOAuthTicket";
+	const invalid = qx.store.get("SiriLLMOAuthAccounts");
+	qx.store.set(name, invalid);
+	await assert.rejects(handleApi("oauth", JSON.stringify({ ticket: "a".repeat(64) })), /完整备份/);
+	assert.equal(qx.store.get(name), invalid);
+});
+
 test("QX 登录只传短期票据，返回时刷新账号并保留草稿，取消不修改原配置", async () => {
 	qx.reset();
+	seedVault(qx.store);
 	const browser = new EventTarget();
 	browser.scrollTo = () => {};
 	const panel = await openPanel({
@@ -72,7 +84,8 @@ test("QX 登录只传短期票据，返回时刷新账号并保留草稿，取�
 	panel.choose(panel.select(CARD, "响应速度"), "fast");
 	panel.button("Continue with ChatGPT").click();
 	await panel.settle();
-	const { ticket } = JSON.parse(qx.store.get("SiriLLMOAuthTicket"));
+	const { ticket } = getSecret(qx.store, "SiriLLMOAuthTicket");
+	assert.ok(!qx.store.get("SiriLLMOAuthTicket").includes(ticket));
 	assert.match(ticket, /^[0-9a-f]{64}$/);
 	const link = panel.sheet().querySelector("a");
 	assert.equal(link.getAttribute("href"), "http://127.0.0.1:9999/siri-llm/oauth/#" + ticket);

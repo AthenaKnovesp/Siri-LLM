@@ -1,4 +1,5 @@
 import { Storage, fetch } from "./qx.mjs";
+import { VaultError } from "../security/vault.mjs";
 import { ACCOUNT_KEY, AuthError, ISSUER, RESOURCE, activeAccount, fresh, hasPlanScope, isToken, needsRefresh, validRegistration } from "./shared.mjs";
 
 export const LOGIN = "请重新登录 ChatGPT 账号。";
@@ -11,7 +12,9 @@ export const authTimeout = () => new AuthError("ChatGPT 授权超时。", "auth_
 export function save(key, value) {
 	try {
 		if (Storage.setItem(key, value)) return;
-	} catch {}
+	} catch (error) {
+		if (error instanceof VaultError) throw new AuthError(error.message, "storage");
+	}
 	throw new AuthError("QX 本地存储写入失败。", "storage");
 }
 

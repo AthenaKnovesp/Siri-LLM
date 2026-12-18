@@ -84,6 +84,9 @@ function mount(boot) {
 		try {
 			const response = await fetch("api/" + action, {
 				method: "POST",
+				mode: "same-origin",
+				referrerPolicy: "origin",
+				redirect: "error",
 				credentials: "omit",
 				cache: "no-store",
 				headers: { "Content-Type": "application/json", "X-Siri-Token": boot.token },

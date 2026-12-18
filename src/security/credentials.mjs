@@ -1,5 +1,6 @@
 import { customName, customProviderId, parseCustomName, parseProviderId } from "../config/custom.mjs";
 import { PROVIDERS } from "../config/providers.mjs";
+import { VaultError, object } from "./vault.mjs";
 import { origin } from "../config/urls.mjs";
 
 const keys = new Map(Object.entries(PROVIDERS).map(([id, { arg }]) => [arg + "Key", id]));
@@ -38,4 +39,14 @@ export function bindCredentials(args, defaults, saved, credentials, set) {
 			delete args[name];
 		}
 	}
+}
+
+// 来源随值一同认证。空字符串仍可用于显式屏蔽模块参数。
+export function validateCredentials(values) {
+	if (!object(values)) throw new VaultError();
+	for (const [name, entry] of Object.entries(values)) {
+		if (!credentialProvider(name) || !object(entry) || typeof entry.value !== "string" || typeof entry.origin !== "string" ||
+			(entry.value && (!entry.origin || origin(entry.origin) !== entry.origin))) throw new VaultError();
+	}
+	return values;
 }

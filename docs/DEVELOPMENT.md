@@ -42,7 +42,10 @@ src/panel/account.mjs      账号信息脚本：生成账号名
 src/features/serve-image.mjs  本地图片脚本：返回存好的图片
 src/panel/panel.mjs        Surge 面板脚本
 src/core/notify.mjs       发通知（$notification，Quantumult X 用 $notify；发不出去也不影响脚本）
-src/web/web.mjs          设置面板脚本：路由、入口跳转、令牌和跨站检查
+src/web/web.mjs          开发预览和测试共用的面板入口
+src/web/routes.mjs       面板路由、请求来源与错误提示
+src/web/pages.mjs        账号脚本中的面板入口、初始化页、面板和搜图详情
+src/web/api-route.mjs    网页脚本中的初始化与面板接口鉴权
 src/web/web-api.mjs      设置面板的操作分发、维护和请求格式检查
 src/web/api-common.mjs   编辑对象、任务和错误响应的共用规则
 src/web/view.mjs         面板状态、任务预览和统计
@@ -52,7 +55,9 @@ src/web/diagnostics.mjs  连接、能力、绘图和余额测试
 src/oauth/backend.mjs      QX 本机管理、登录回调、账号操作和版本状态
 src/oauth/session.mjs      登录和续期共用的令牌校验、轮换和失效处理
 src/security/chatgpt.mjs   QX 账号摘要、请求前身份核对和本机续期
-src/security/web-auth.mjs     设置面板的访问令牌
+src/security/web-auth.mjs     设置面板的初始化挑战与访问令牌
+src/security/vault.mjs        安装密钥、记录加密和认证
+src/security/migrate.mjs      旧凭据检查、迁移与中断恢复
 src/web/web-page.mjs     设置面板的页面外壳、响应头（内容安全策略）、提示页
 src/web/web-icons.mjs    设置面板内嵌的图标和供应商品牌标志
 src/web/web-client.mjs   开发工具把网页端模块组合为可内联的脚本
@@ -111,6 +116,8 @@ src/core/qx-fetch.mjs     QX 原生请求、策略、计时器与二进制
 src/core/records.mjs      历史、测试与诊断数据的字段校验
 dev/panel-server.mjs 在电脑上预览设置面板（npm run dev）
 test/fake-dom.mjs、test/panel-harness.mjs  在 Node 里运行设置面板网页端程序的假浏览器和测试台
+test/vault.test.mjs   加密向量、密钥隔离、初始化、迁移与损坏保护
+test/full-flow.test.mjs  四宿主首次安装、QX 授权和任务闭环、旧数据迁移及恢复
 test/qx-device.mjs    供全任务测试和首用基准共用的模拟 QX 设备
 test/platform-env.mjs  Loon / Quantumult X / Stash 的假运行环境（Surge 的是 surge-env.mjs）
 test/platforms.test.mjs  检查四个配置文件的写法和一致性。platform-runtime.test.mjs 在四个平台的模拟环境里跑打包后的脚本
@@ -123,7 +130,7 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 - `bundle-options.mjs` 在构建时用 esbuild 消除未引用的模块。面板构建插件用 Acorn 区分字符串、模板与代码，用 Node 的 DEFLATE 压缩文案、样式、图标和页面脚本，逐字节校验。代理端仅用 `tiny-inflate` 还原内置数据。处理 API 时无需展开页面资源。不执行动态求值，浏览器仍只加载一段带 nonce 的脚本。测试同时运行源页面和打包页面。
 - `argument-defaults.mjs` 管理模块参数名和默认值，生成订阅时才引入说明和选项。Stash 将开关、选择或输入值以 `${args.名称|json}` 嵌入 JSON，解析时将布尔值转为 `1` 或 `0`。未替换的模板不会覆盖面板设置。
 - `complete` 按宿主转换响应。明确关闭且已识别的任务可以放行。QX 放行需要原样重发，只有此路径使用转发逻辑。无法识别、配置无效、授权失败及本地错误都在本机结束。当前脚本无法控制宿主跳过的请求，详见[接管边界](USAGE.md#工作原理)。
-- 重写、登录及图片入口分开。OAuth 的签名验证依赖仅进入本机后端。请求与面板脚本直接对经核对的账号续期，首问无需请求后端状态。后端仍处理登录、回调与管理。
+- 账号脚本处理账号名、面板入口、页面和搜图详情。网页脚本处理 `/siri-llm/api/`，包括初始化。两者共用原域名和面板网址，升级须同步更新订阅规则。OAuth 的签名验证依赖仅进入本机后端。请求与面板脚本直接对经核对的账号续期，首问无需请求后端状态。后端仍处理登录、回调与管理。
 
 ## 任务与等待时间
 
@@ -134,7 +141,10 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 
 ## 凭据与设置
 
-- `SiriLLMSettings` 的普通字段仍为字符串。凭据放在同一条记录的 `credentials` 内，每个字段保存 `{ origin, value }`，一次写入完成。旧版平铺的 `Key`、`Headers` 和 `Body` 不参与合并。宿主拒绝写入或删除时，接口返回固定错误，网页保留草稿。
+- 首次从「反馈与申诉」进入时，本机保存 60 秒有效的一次性挑战摘要。页面用 [Web Crypto](https://www.w3.org/TR/WebCryptoAPI/#Crypto-method-getRandomValues) 生成 64 字节安装密钥，仅在同源 `POST /siri-llm/api/init` 的 JSON 请求体中提交。该挑战不能调用其他接口。安装密钥单独保存到同一宿主的 `SiriLLMStorageKey`，仅用于这份存储。能读取全库的人也能解密。
+- 使用 StableLib 的 [AES-SIV（RFC 5297）](https://www.rfc-editor.org/rfc/rfc5297) 进行认证加密。密钥分成两把 256 位子密钥。记录格式为 `{ v: 1, data }`，`data` 是认证标签及密文的标准 Base64，关联数据绑定版本和存储键名。宿主脚本续期或更新时无需随机源。同一安装中同一记录的内容不变时密文相同。
+- `SiriLLMSettings` 的普通字段仍为字符串，`references` 保留单层引用。`credentials` 将各字段的 `{ origin, value }` 合并加密，和设置一起写入。`SiriLLMOAuthAccounts`、`SiriLLMOAuthPending`、`SiriLLMOAuthTicket`、`SiriLLMOAuthManagement` 与 `SiriLLMPanelToken` 各自整条加密。模块参数、图片和搜图链接沿用原格式。
+- 迁移先检查所有记录，再保存 `ready: false` 的密钥，逐条写入并读回核对，最后标为可用。中断时沿用原密钥验证密文并迁移剩余项。旧版平铺的 `Key`、`Headers` 和 `Body` 不参与合并，迁移时移除。密钥缺失且已有密文、版本未知或认证失败时保留记录，提示恢复完整备份。宿主拒绝写入或删除时，接口返回固定错误，网页保留草稿。
 - `settingsSnapshot` 合并模块参数、面板设置和本次修改。草稿请求、保存和运行时都检查协议、主机和有效端口。模块密钥以本次模块参数中的地址为准。面板凭据绑定到保存时的地址。跨源操作必须重新提交相应凭据，不能只改地址。删除自定义配置时同步移除凭据。
 - `state` 和 `save` 不在 `values` 中返回密钥、额外请求头或请求体。`secrets` 只标记密钥是否存在。应用层过滤已知凭据、常见认证字段和认证前缀。该保护依赖可信的宿主存储，无法阻止宿主抓包、导出或 HTTP 明文传输。
 - `test` 的普通连接测试和 `models` 的对话模型查询可用 `editingProvider` 指定当前配置。传入的 ID 必须属于内置服务商或草稿中的自定义服务商。普通连接测试不带绘图工具。显式传 `capability: "tools"` 可测试编辑中的配置与绘图工具的组合。
@@ -211,4 +221,4 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 
 Surge、Loon 和 Stash 的图标地址由脚本前缀末尾的 `/dist` 替换为 `/docs/icon.png` 得到。前缀为空或不以 `/dist` 结尾时省略图标。Quantumult X 没有图标字段。
 
-官方 QX 重写中，请求、账号、图片和网页脚本的地址附带对应文件 SHA-256 的前 12 位。可选后端片段在标签和官方脚本地址中标明版本。主配置里的后端片段需另行更新。自托管地址不自动附加查询参数。升级前后可按[升级说明](USAGE.md#升级到-21)核对版本和配置。
+官方 QX 重写中，请求、账号、图片和网页脚本的地址附带对应文件 SHA-256 的前 12 位。可选后端片段在标签和官方脚本地址中标明版本。主配置里的后端片段需另行更新。自托管地址不自动附加查询参数。升级前后可按[升级说明](USAGE.md#升级到-22)核对版本和配置。

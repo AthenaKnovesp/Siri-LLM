@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
+import { getSecret } from "./vault-fixtures.mjs";
 import { bytesToBase64 } from "../src/core/bytes.mjs";
 import { resolveConfig } from "../src/config/config.mjs";
 import { configId } from "../src/llm/request.mjs";
@@ -624,9 +625,11 @@ test("二级编辑只更新当前供应商的连接，合并引用并保留各�
 	const raw = JSON.parse(surge.store.get("SiriLLMSettings"));
 	assert.deepEqual(raw.references, { Custom_second_: "Relay" });
 	assert.equal(raw.Custom_second_URL, undefined);
-	assert.equal(raw.credentials.Custom_second_Key, undefined);
-	assert.equal(raw.credentials.Custom_other_Key.value, "other-key");
-	assert.equal(raw.credentials.Custom_third_Key.value, "other-key");
+	assert.doesNotMatch(JSON.stringify(raw), /new-key|other-key|before-key/);
+	const credentials = getSecret(surge.store, "SiriLLMSettings");
+	assert.equal(credentials.Custom_second_Key, undefined);
+	assert.equal(credentials.Custom_other_Key.value, "other-key");
+	assert.equal(credentials.Custom_third_Key.value, "other-key");
 	assert.equal(raw.Custom_second_Model, "second");
 	assert.equal(raw.Custom_second_DrawModel, "second");
 	assert.equal(raw.RelayModel, "first");

@@ -12,6 +12,7 @@ import { runPage } from "./fake-dom.mjs";
 import { argString, composeBody, fakePng, joinDeltas, parseFrames, reply, siriBody, startFakeProvider, startUpstream } from "./helpers.mjs";
 import { openPanel } from "./panel-harness.mjs";
 import { createSurge } from "./surge-env.mjs";
+import { seedVault } from "./vault-fixtures.mjs";
 
 /**
  * 测试最终发布的打包文件：和 build.mjs 用同一份选项在内存里打包，
@@ -183,6 +184,7 @@ test("请求、账号和设置面板（打包后）：同一配置共用请求�
 	const up = await startFakeProvider({ chat: () => ({ body: openaiReply("你好") }) });
 	t.after(() => up.close());
 	const surge = createSurge();
+	seedVault(surge.store);
 	const args = { Provider: "relay", RelayURL: `${up.url}/v1`, RelayModel: "m", RelayKey: "first", AccountText: "{status} · {latency} · {count} 次" };
 	await runBundle("SiriLLM.request.js", { surge, argument: argString(args), body: ask });
 	for (const [key, expected] of [["first", /^上次请求成功 · \d+\.\d 秒 · 1 次$/], ["second", /^已配置 · 1 次$/]]) {
@@ -190,7 +192,7 @@ test("请求、账号和设置面板（打包后）：同一配置共用请求�
 		const account = await runBundle("SiriLLM.account.js", { surge, argument, url: `${WEB_ORIGIN}/gateway/oauth2/me` });
 		const name = JSON.parse(account.response.body).name;
 		assert.match(name, expected);
-		const entry = await runBundle("SiriLLM.web.js", { surge, method: "GET", url: `${WEB_ORIGIN}/gateway/oauth/banned`, argument });
+		const entry = await runBundle("SiriLLM.account.js", { surge, method: "GET", url: `${WEB_ORIGIN}/gateway/oauth/banned`, argument });
 		const token = new URL(entry.response.headers.Location).searchParams.get("t");
 		const state = await webCall(surge, "state", { argument, token });
 		assert.equal(JSON.parse(state.response.body).status.accountName, name);
@@ -205,15 +207,16 @@ test("设置面板（打包后）：入口直接跳到面板页；页面脚本�
 	});
 	t.after(() => up.close());
 	const surge = createSurge();
+	seedVault(surge.store);
 	const args = { Provider: "relay", RelayURL: `${up.url}/v1`, RelayModel: "m1", RelayKey: "bundle-secret-key" };
 	const argument = argString(args);
 
-	const entry = await runBundle("SiriLLM.web.js", { surge, method: "GET", url: `${WEB_ORIGIN}/gateway/oauth/banned`, argument });
+	const entry = await runBundle("SiriLLM.account.js", { surge, method: "GET", url: `${WEB_ORIGIN}/gateway/oauth/banned`, argument });
 	assert.equal(entry.response.status, 302);
 	assert.equal(surge.notifications.length, 0);
 	const link = entry.response.headers.Location;
 	const token = new URL(link).searchParams.get("t");
-	const page = await runBundle("SiriLLM.web.js", { surge, method: "GET", url: link, argument });
+	const page = await runBundle("SiriLLM.account.js", { surge, method: "GET", url: link, argument });
 	assert.equal(page.response.status, 200);
 	assert.ok(page.response.body.includes(STYLE), "打包脚本还原的面板样式与源码逐字一致");
 	const scripts = scriptsOf(page.response.body);
@@ -224,8 +227,12 @@ test("设置面板（打包后）：入口直接跳到面板页；页面脚本�
 	assert.doesNotMatch(page.response.body, /webgl|siriGlass|requestAnimationFrame|backdrop-filter/i);
 
 	// 页面脚本的请求交给打包后的面板脚本处理（走路由、令牌检查、跨站检查）
+	const policies = [];
 	const transport = async (action, init) => {
-		const done = await runBundle("SiriLLM.web.js", { surge, method: "POST", url: `${WEB_ORIGIN}/siri-llm/api/${action}`, headers: { ...init.headers, "sec-fetch-site": "same-origin" }, body: init.body, argument });
+		const { mode, referrerPolicy, redirect, credentials, cache } = init;
+		policies.push({ mode, referrerPolicy, redirect, credentials, cache });
+		const headers = { ...init.headers, Origin: WEB_ORIGIN, Referer: WEB_ORIGIN + "/", "sec-fetch-site": "same-origin" };
+		const done = await runBundle("SiriLLM.web.js", { surge, method: init.method, url: `${WEB_ORIGIN}/siri-llm/api/${action}`, headers, body: init.body, argument });
 		return { status: done.response.status, json: async () => JSON.parse(done.response.body) };
 	};
 	const panel = await openPanel({ args, runner: env => runPage(script, env), transport });
@@ -271,15 +278,20 @@ test("设置面板（打包后）：入口直接跳到面板页；页面脚本�
 	assert.equal(panel.app.findAll(element => element.hasClass("slot")).length, 4, "设置页没有空白卡片");
 	assert.equal(panel.count("canvas"), 0);
 	assert.ok(!panel.dump().includes("bundle-secret-key"), "页面里没有密钥明文");
+	assert.equal(policies.length, panel.calls.length);
+	for (const policy of policies) assert.deepEqual(policy, {
+		mode: "same-origin", referrerPolicy: "origin", redirect: "error", credentials: "omit", cache: "no-store",
+	});
 });
 
 test("设置面板（打包后）：没有令牌或令牌错误时页面给 403、接口给 401；不是同站发起的请求给 403", async () => {
 	const surge = createSurge();
+	seedVault(surge.store);
 	const argument = argString({ Provider: "grok" });
-	const entry = await runBundle("SiriLLM.web.js", { surge, method: "GET", url: `${WEB_ORIGIN}/gateway/oauth/banned`, argument });
+	const entry = await runBundle("SiriLLM.account.js", { surge, method: "GET", url: `${WEB_ORIGIN}/gateway/oauth/banned`, argument });
 	const token = new URL(entry.response.headers.Location).searchParams.get("t");
 
-	const noToken = await runBundle("SiriLLM.web.js", { surge, method: "GET", url: `${WEB_ORIGIN}/siri-llm/`, argument });
+	const noToken = await runBundle("SiriLLM.account.js", { surge, method: "GET", url: `${WEB_ORIGIN}/siri-llm/`, argument });
 	assert.equal(noToken.response.status, 403);
 	assert.ok(!noToken.response.body.includes("<script"));
 	assert.equal((await webCall(surge, "state", { argument, token: "0".repeat(32) })).response.status, 401);
@@ -303,6 +315,7 @@ test("密钥不会出现在任何日志里（五个脚本、日志开到最详�
 	const argument = argString({ Provider: "deepseek", DeepSeekKey: secret, ImageProvider: "relay", RelayURL: `${up.url}/v1`, RelayKey: secret, ImageModel: "img", LogLevel: "ALL" });
 	const logs = [];
 	const surge = createSurge();
+	seedVault(surge.store);
 	surge.route = url => url.replace("https://api.deepseek.com", up.url);
 	const out = await runBundle("SiriLLM.request.js", { surge, logs, body: siriBody("画一只猫"), argument });
 	const url = parseFrames(out.response.body).find(f => f.event.endsWith("images[].added")).data["session.response.choices[].items[].image_generator_call.images[].added"].image.url;
@@ -311,10 +324,10 @@ test("密钥不会出现在任何日志里（五个脚本、日志开到最详�
 	await runBundle("SiriLLM.panel.js", { surge, logs, argument, trigger: "button" });
 
 	// 设置面板脚本：入口、页面、各个接口（其中的测试、模型列表、画图都会真的发请求）
-	const webResponses = [await runBundle("SiriLLM.web.js", { surge, logs, argument, method: "GET", url: `${WEB_ORIGIN}/gateway/oauth/banned` })];
+	const webResponses = [await runBundle("SiriLLM.account.js", { surge, logs, argument, method: "GET", url: `${WEB_ORIGIN}/gateway/oauth/banned` })];
 	const link = webResponses[0].response.headers.Location;
 	const webToken = new URL(link).searchParams.get("t");
-	webResponses.push(await runBundle("SiriLLM.web.js", { surge, logs, argument, method: "GET", url: link }));
+	webResponses.push(await runBundle("SiriLLM.account.js", { surge, logs, argument, method: "GET", url: link }));
 	for (const action of ["state", "test", "models", "draw", "balance", "save", "state"]) webResponses.push(await webCall(surge, action, { logs, argument, token: webToken }));
 	assert.equal(webResponses.at(-3).response.status, 200);
 	assert.ok(JSON.parse(webResponses.at(-1).response.body).secrets.DeepSeekKey, "状态里知道密钥已填写");

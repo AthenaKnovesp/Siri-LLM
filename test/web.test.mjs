@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
 import { test } from "node:test";
 import vm from "node:vm";
 import { surge } from "./surge-global.mjs";
+import { putSecret } from "./vault-fixtures.mjs";
 import { ENTRY_PATH, OAUTH_HOST, PANEL_PATH, PATTERNS } from "../src/core/constants.mjs";
 import { readSettings } from "../src/config/settings.mjs";
 import { saveSearchCard } from "../src/siri/session.mjs";
@@ -67,14 +69,18 @@ test("route：入口、面板页（带令牌）、接口（带操作名）、其
 });
 
 test("模块的拦截规则放行的地址，路由都认得：路由认得的地址一定会被模块转发给脚本", () => {
-	const pattern = new RegExp(PATTERNS.web);
+	const pages = new RegExp(PATTERNS.account);
+	const api = new RegExp(PATTERNS.web);
 	for (const url of [`${ORIGIN}${ENTRY_PATH}`, `${ORIGIN}${ENTRY_PATH}?a=1`, `${ORIGIN}${PANEL_PATH}`, `${ORIGIN}${PANEL_PATH}?t=ab`, `${ORIGIN}${PANEL_PATH}api/state`, `${ORIGIN}${PANEL_PATH}api/a/b`]) {
-		assert.ok(pattern.test(url), `规则没放行 ${url}`);
+		const isApi = route(url).kind === "api";
+		assert.equal(pages.test(url), !isApi, url);
+		assert.equal(api.test(url), isApi, url);
 		assert.notEqual(route(url).kind, "missing", url);
 	}
 	// 不该拦的地址：千问自己的接口
 	for (const url of [`${ORIGIN}/gateway/oauth2/me`, `${ORIGIN}/gateway/oauth/token`, `${ORIGIN}${ENTRY_PATH}/x`, `${ORIGIN}/siri-llm`, "https://prod-yabuli.qianwen.com/siri-llm/", `http://${OAUTH_HOST}${ENTRY_PATH}`]) {
-		assert.ok(!pattern.test(url), `规则不该放行 ${url}`);
+		assert.ok(!api.test(url), `规则不该放行 ${url}`);
+		assert.equal(pages.test(url), url === `${ORIGIN}/gateway/oauth2/me`, url);
 	}
 });
 
@@ -98,6 +104,58 @@ test("入口：原来页面的查询参数不会带进跳转地址；重复点�
 	const first = tokenOf();
 	await call(ENTRY_PATH);
 	assert.equal(tokenOf(), first);
+});
+
+test("首次打开：两份空库分别以 Web Crypto 生成独立密钥，缺少安全随机数时不提交初始化", async () => {
+	const keys = new Set();
+	for (const crypto of [undefined, webcrypto, webcrypto]) {
+		surge.reset();
+		surge.store.clear();
+		await call(ENTRY_PATH);
+		const challenge = tokenOf();
+		const page = await call(`${PANEL_PATH}?t=${challenge}`);
+		const nonce = /'nonce-([0-9a-f]+)'/.exec(page.headers["Content-Security-Policy"])[1];
+		const script = /<script nonce="([0-9a-f]+)">([\s\S]*?)<\/script>/.exec(page.body);
+		assert.equal(script[1], nonce);
+		const message = {}, urls = [], requests = [], generated = [];
+		await vm.runInNewContext(script[2], {
+			crypto: crypto && { getRandomValues(bytes) {
+				crypto.getRandomValues(bytes);
+				generated.push(Buffer.from(bytes).toString("hex"));
+				return bytes;
+			} },
+			document: { querySelector: () => message },
+			location: { pathname: PANEL_PATH, replace: url => urls.push(url) },
+			history: { replaceState: (_, title, url) => urls.push(url) },
+			fetch: async (url, options) => {
+				requests.push([url, options]);
+				const result = await call(PANEL_PATH + url, { ...options, headers: { ...options.headers, Origin: ORIGIN } });
+				return { ok: result.status === 200, json: () => JSON.parse(result.body) };
+			},
+		});
+		if (!crypto) {
+			assert.match(message.textContent, /安全随机数/);
+			assert.deepEqual(requests, []);
+			assert.deepEqual(urls, [PANEL_PATH]);
+			assert.equal(surge.store.has("SiriLLMStorageKey"), false);
+			continue;
+		}
+		assert.deepEqual(urls, [PANEL_PATH, ENTRY_PATH]);
+		assert.equal(generated.length, 1);
+		assert.match(generated[0], /^[a-f0-9]{128}$/);
+		assert.equal(requests.length, 1);
+		const [[url, options]] = requests;
+		assert.equal(url, "api/init");
+		assert.equal(options.mode, "same-origin");
+		assert.equal(options.referrerPolicy, "same-origin");
+		assert.equal(options.redirect, "error");
+		assert.equal(options.credentials, "omit");
+		assert.equal(options.cache, "no-store");
+		assert.deepEqual(JSON.parse(options.body), { key: generated[0] });
+		assert.equal(JSON.parse(surge.store.get("SiriLLMStorageKey")).key, generated[0]);
+		keys.add(generated[0]);
+	}
+	assert.equal(keys.size, 2);
 });
 
 test("搜图详情：名称和特征各显示一次，正文支持标题、段落、列表和粗体，模型文字不能注入网页代码", async () => {
@@ -178,7 +236,7 @@ test("面板页：没有令牌、令牌不对、令牌过期，都只给「链�
 		assert.ok(!body.includes('id="app"'));
 	}
 
-	surge.store.set(TOKEN_KEY, JSON.stringify({ token, t: Date.now() - TOKEN_TTL - 1000 }));
+	putSecret(surge.store, TOKEN_KEY, { token, t: Date.now() - TOKEN_TTL - 1000 });
 	const expired = await call(`${PANEL_PATH}?t=${token}`);
 	assert.equal(expired.status, 403);
 	assert.match(expired.body, /链接已过期/);

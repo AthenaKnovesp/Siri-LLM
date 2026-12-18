@@ -1,3 +1,4 @@
+import { VaultError } from "../security/vault.mjs";
 import { getBalanceInfo } from "../features/balance.mjs";
 import { resolveConfig } from "../config/config.mjs";
 import { time } from "../core/deps.mjs";
@@ -115,9 +116,9 @@ export async function runPanel() {
 			panel.content += "\n测试结果未保存，请检查本地存储。";
 			panel.style = "alert";
 		}
-	} catch {
+	} catch (error) {
 		log.error("读取面板失败。");
-		panel = { title: TITLE, content: "面板出错了：请检查本地存储和脚本设置。", style: "error" };
+		panel = { title: TITLE, content: error instanceof VaultError ? error.message : "面板出错了：请检查本地存储和脚本设置。", style: "error" };
 	}
 	return complete(panel);
 }

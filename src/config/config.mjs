@@ -196,8 +196,10 @@ function resolveBuiltin({ prefix, preset, key, identity }, text, catalog, cache)
 	const failed = (issue, error) => ({ ok: false, issue, error, ...identity, model });
 	if (chatgpt) {
 		const accountId = text(prefix + "AccountId");
-		const scope = accountScope(accountId, cache);
-		if (!scope && accountNeedsConsent(accountId, cache)) return failed("需授权", "未获得 ChatGPT 套餐使用权限，请重新授权。");
+		const accounts = cache ?? {};
+		const scope = accountScope(accountId, accounts);
+		if (accounts.accountError) return failed("凭据不可用", accounts.accountError);
+		if (!scope && accountNeedsConsent(accountId, accounts)) return failed("需授权", "未获得 ChatGPT 套餐使用权限，请重新授权。");
 		if (!scope) return failed("未登录", "请选择已登录的 ChatGPT 账号。");
 		if (!model && !catalog) return failed("缺少模型", "请先选择 ChatGPT 模型。");
 		return {

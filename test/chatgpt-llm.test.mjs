@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createQuantumultX } from "./platform-env.mjs";
+import { putSecret } from "./vault-fixtures.mjs";
 
 // util 在加载时判断脚本宿主；先注入 QX 全局变量，再加载业务模块。
 const qx = createQuantumultX();
@@ -20,7 +21,7 @@ const account = {
 	id: "a".repeat(32), clientId: "oaiapp_test", sub: "user", label: "q***@example.com",
 	secret: "b".repeat(64), accessToken: "example.access.token", refreshToken: "example.refresh.token",
 };
-const save = patch => qx.store.set("SiriLLMOAuthAccounts", JSON.stringify([{ ...account, expiresAt: Date.now() + 3600_000, ...patch }]));
+const save = patch => putSecret(qx.store, "SiriLLMOAuthAccounts", [{ ...account, expiresAt: Date.now() + 3600_000, ...patch }]);
 const cfg = extra => resolveConfig({
 	Provider: "custom:abc", CustomIds: "abc", Custom_abc_Builtin: "openai", Custom_abc_AuthType: "chatgpt",
 	Custom_abc_AccountId: account.id, Custom_abc_Model: "gpt-a", Custom_abc_Speed: "fast", MaxTokens: "100", ...extra,

@@ -1,3 +1,3 @@
-import { run } from "../web/web.mjs";
+import { runApi } from "../web/api-route.mjs";
 
-run();
+runApi();

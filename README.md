@@ -16,7 +16,7 @@ Siri-LLM 让你为 Siri 对话、绘图、写作和识图分别选择模型。�
 
 支持 Grok、Claude、GPT、Gemini、DeepSeek 和[自定义服务商](docs/USAGE.md#自定义服务商)。Quantumult X（QX）还可绑定符合条件的 ChatGPT 账号。**模型调用和测试可能消耗套餐额度或产生费用。**
 
-> **升级到 2.1.0** 请更新订阅和配套脚本。使用 QX 登录 ChatGPT 时，还需更新主配置中的 [OAuth 后端片段](Siri.LLM.oauth.quanx.conf)，再到「设置 → 诊断」核对版本。
+> **升级到 2.2.0** 请先备份代理工具的完整本机数据，再同步更新订阅规则和脚本。QX 登录 ChatGPT 还需更新主配置中的 [OAuth 后端片段](Siri.LLM.oauth.quanx.conf)。从千问的「反馈与申诉」打开一次面板，自动加密完成后才能继续使用旧凭据。[升级步骤](docs/USAGE.md#升级到-22)
 
 ## 安装
 
@@ -45,7 +45,7 @@ Surge 可用模块参数或本地脚本，Loon 支持插件参数，Stash 5.0 �
 3. 本机后端用于登录、回调和账号管理。请求与面板脚本会按需[直接续期](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)。普通续期保留会话和测试资格，重新授权后需重新测试。
 4. 收到明确的套餐或应用用量上限时，该账号暂停新推理。到「管理账号」[查看用量](https://chatgpt.com/settings/usage)，确认可用后点「恢复使用」。脚本不会自动切换账号或改用 API Key。
 
-QX 将长期凭据保存在 `$prefs`，其他脚本可能读取。使用前请确认所有 QX 脚本可信。仅使用 API Key 时无需配置后端。[详细安装、权限与退出步骤](docs/USAGE.md#qx-登录-chatgpt)
+QX 将登录凭据加密后保存在 `$prefs`，能读取整个存储的脚本也能取得解密密钥。使用前请确认所有 QX 脚本可信。仅使用 API Key 时无需配置后端。[详细安装、权限与退出步骤](docs/USAGE.md#qx-登录-chatgpt)
 
 ## 页面截图
 
@@ -97,7 +97,8 @@ ChatGPT 账号可判断绘图意图，出图需[另配支持绘图的 API Key �
 - 保存后首次请求超时，先展开「概览 → 最近请求」，核对模型、首问或追问、是否续期、调用次数、失败阶段及各段耗时。对比同一设备、网络和模型下的再次执行，注意再次调用可能收费。QX ChatGPT 正式推理不会自动补发。真机超时原因仍待验证。[排查步骤](docs/USAGE.md#首次请求超时)
 - 打开「设置」中的诊断区，查看平台、脚本版本、网络超时、模型缓存和存储异常。点「刷新诊断」可在 QX 检查本机 OAuth 后端，不调用模型。iOS 再次查询时才会取得新账号名。[账号名与余额](docs/USAGE.md#账号名与余额)
 - **所选服务商会收到任务内容、相关前文和所需照片。** 关闭并保存后，可识别的正常请求恢复原服务，视觉「询问」交给千问，「搜索」交给百度。已进入脚本的请求若无法解析、配置错误或模型失败，会在本机结束。MITM 未命中、重写关闭或[宿主因请求过大跳过脚本](https://stash.wiki/en/script/rewrite-requests)时，原请求可能直接到达原站。
-- 凭据存放在代理工具中，脚本没有额外加密。请使用 HTTPS，避免在地址、日志或抓包中泄露密钥。请求诊断不保存正文或照片，本机追问与搜图缓存单独保存。可在「设置 → 维护」清除对话记录。「清除统计」只重置请求计数和记录，保留账号响应、测试结果及任务分配。
+- 每份本机代理存储独立生成一把随机密钥，单独保存，用于加密面板保存的 API Key、额外请求头和请求体、登录凭据及面板和管理令牌。单条设置或账号记录泄露时，凭据仍受保护。完整备份包含解密密钥，模块参数也不在加密范围内。请使用 HTTPS，避免抓包。
+- 请求诊断不保存正文或照片，本机追问与搜图缓存单独保存。可在「设置 → 维护」清除对话记录。「清除统计」只重置请求计数和记录，保留账号响应、测试结果及任务分配。
 
 ## 升级与验证
 
@@ -113,6 +114,6 @@ ChatGPT 账号可判断绘图意图，出图需[另配支持绘图的 API Key �
 
 本仓库从 [baby（Yu9191）原作的 1.6.2 版备份](https://github.com/githubdulong/Script/tree/e4f002ae48fc294ad190370ae8eb2d819dad1d7e/BabyBackup/siri-llm)开始维护。感谢 [githubdulong](https://github.com/githubdulong/Script) 保存源码，以及 [Rabbit-Spec](https://github.com/Rabbit-Spec) 对续聊、Gemini 原生绘图和断流重试的修复及真机测试。
 
-项目沿用 [MIT 许可证](LICENSE)，保留原作者版权声明。第三方归属和许可见 [NOTICE](NOTICE)、[util](licenses/NSNanoCat-util.txt)、[LobeHub 图标](licenses/LobeHub-icons.txt)、[node-forge](licenses/node-forge.txt) 和 [tiny-inflate](licenses/tiny-inflate.txt)。
+项目沿用 [MIT 许可证](LICENSE)，保留原作者版权声明。第三方归属和许可见 [NOTICE](NOTICE)、[util](licenses/NSNanoCat-util.txt)、[LobeHub 图标](licenses/LobeHub-icons.txt)、[node-forge](licenses/node-forge.txt)、[StableLib](licenses/StableLib.txt) 和 [tiny-inflate](licenses/tiny-inflate.txt)。
 
 本项目仅供学习交流，与千问及其关联公司无关。请遵守当地法律法规及所用服务的条款。

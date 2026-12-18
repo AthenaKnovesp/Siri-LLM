@@ -132,3 +132,32 @@ export function renderPanelPage({ token, nonce }) {
  * @returns {string} 网页
  */
 export const renderNoticePage = simplePage;
+
+// 只在未完成初始化时下发这段网页脚本。安装密钥不放在地址、页面或浏览器存储中。
+export function renderSetupPage({ nonce, token, resume, entry }) {
+	if (!/^[0-9a-f]{32}$/.test(token)) throw new Error("初始化凭证无效");
+	const script = `<script nonce="${nonce}">(async () => {
+		const message = document.querySelector("p");
+		try {
+			history.replaceState(null, "", location.pathname);
+			const body = {};
+			if (!${resume}) {
+				if (!globalThis.crypto?.getRandomValues) {
+					message.textContent = "浏览器缺少安全随机数，请使用支持 Web Crypto 的浏览器打开。";
+					return;
+				}
+				body.key = Array.from(crypto.getRandomValues(new Uint8Array(64)), n => n.toString(16).padStart(2, "0")).join("");
+			}
+			const result = await fetch("api/init", {
+				method: "POST", mode: "same-origin", referrerPolicy: "same-origin", credentials: "omit", redirect: "error", cache: "no-store",
+				headers: { "Content-Type": "application/json", "X-Siri-Token": "${token}" }, body: JSON.stringify(body)
+			});
+			const data = await result.json();
+			if (result.ok && data.ok === true) location.replace(${JSON.stringify(entry)});
+			else message.textContent = data.error || "请更新订阅和配套脚本后重新打开面板。";
+		} catch {
+			message.textContent = "未完成加密，请检查本地存储和代理设置后重新打开面板。";
+		}
+	})();</script>`;
+	return shell({ nonce, body: `<main class="notice">${LOGO}<h1>本机凭据加密</h1><p>正在保护本机保存的密钥和登录凭据…</p></main>`, script });
+}

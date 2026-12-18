@@ -1,4 +1,5 @@
 import { createSurge } from "./surge-env.mjs";
+import { seedVault } from "./vault-fixtures.mjs";
 
 /**
  * 把 Surge 全局变量装到当前进程。
@@ -7,6 +8,12 @@ import { createSurge } from "./surge-env.mjs";
  */
 export const surge = createSurge();
 Object.assign(globalThis, surge.globals);
+// 单元测试调用 reset() 时模拟已经初始化的安装。开发预览和 createSurge() 仍从空库开始。
+const reset = surge.reset;
+surge.reset = () => {
+	reset();
+	seedVault(surge.store);
+};
 
 /**
  * 模拟 Surge 触发一次 http-request / generic 脚本。

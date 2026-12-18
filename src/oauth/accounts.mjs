@@ -1,12 +1,10 @@
 import { Storage, fetch } from "./qx.mjs";
-import { ACCOUNT_KEY, AuthError, DYNAMIC, ISSUER, OAUTH_ROOT, RESOURCE, accountLabel, activeAccount, fresh, isClient, isSecret, isToken, needsConsent, validAccountId, validRegistration } from "./shared.mjs";
+import { ACCOUNT_KEY, PENDING, AuthError, DYNAMIC, ISSUER, OAUTH_ROOT, RESOURCE, accountLabel, activeAccount, fresh, isClient, isSecret, isToken, needsConsent, validAccountId, validRegistration } from "./shared.mjs";
 import { NO_PLAN, accounts, encode, existing, oauth, registration, replaceAccount, save, tokens } from "./session.mjs";
 import { digestUtf8 } from "../security/digest.mjs";
 import { challenge, verifyIdentity } from "./identity.mjs";
 
-const PREFIX = "SiriLLMOAuth";
-const PENDING = PREFIX + "Pending";
-const HOST = PREFIX + "Host";
+const HOST = "SiriLLMOAuthHost";
 const REDIRECT = OAUTH_ROOT + "callback";
 const SCOPE = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 const INVALID = "授权参数无效或已过期，请从面板重新登录。";

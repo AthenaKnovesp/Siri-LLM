@@ -49,7 +49,9 @@ createServer(async (req, res) => {
 		const body = Buffer.concat(chunks).toString();
 		// 打开 / 相当于在 iOS 设置里点了「反馈与申诉」
 		const url = req.url === "/" ? ENTRY_PATH : req.url;
-		const response = await runScript({ url: ORIGIN + url, method: req.method, headers: req.headers, body: body || undefined });
+		const localHeaders = { ...req.headers };
+		if (localHeaders.origin === `http://localhost:${PORT}` || localHeaders.origin === `http://127.0.0.1:${PORT}`) localHeaders.origin = ORIGIN;
+		const response = await runScript({ url: ORIGIN + url, method: req.method, headers: localHeaders, body: body || undefined });
 		const headers = { ...response.headers };
 		if (headers.Location) headers.Location = headers.Location.replace(ORIGIN, "");
 		res.writeHead(response.status, headers);
@@ -58,4 +60,4 @@ createServer(async (req, res) => {
 		res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
 		res.end(String(error?.stack ?? error));
 	}
-}).listen(PORT, () => console.log(`设置面板预览：http://localhost:${PORT}/`));
+}).listen(PORT, "127.0.0.1", () => console.log(`设置面板预览：http://localhost:${PORT}/`));

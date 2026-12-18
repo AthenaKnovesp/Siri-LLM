@@ -6,21 +6,31 @@ import { run as request } from "../src/siri/main.mjs";
 import { runPanel } from "../src/panel/panel.mjs";
 import { clearSettings, loadArgs, persistSettings, readSettings, saveSettings, settingsSnapshot } from "../src/config/settings.mjs";
 import { argString, joinDeltas, parseFrames, reply, siriBody, startUpstream } from "./helpers.mjs";
+import { getSecret } from "./vault-fixtures.mjs";
 
 const KEY = "SiriLLMSettings";
 const saveRaw = value => surge.store.set(KEY, typeof value === "string" ? value : JSON.stringify(value));
 
-test("readSettings：没存过是空对象；存过的原样读出；不是对象、数组、乱码都当没有；非文字的值被丢掉", () => {
+test("readSettings：空存储返回空对象，只读取普通字段中的文字", () => {
 	surge.reset();
+	assert.deepEqual(readSettings(), {});
+	saveRaw("");
 	assert.deepEqual(readSettings(), {});
 	saveRaw({ GrokModel: "grok-4", SystemPrompt: "你好" });
 	assert.deepEqual(readSettings(), { GrokModel: "grok-4", SystemPrompt: "你好" });
-	for (const garbage of ["", "not json", "123", "null", "[1,2]", '"text"']) {
-		saveRaw(garbage);
-		assert.deepEqual(readSettings(), {}, garbage);
-	}
 	saveRaw({ A: "ok", B: 5, C: null, D: { x: 1 }, E: [], F: "" });
 	assert.deepEqual(readSettings(), { A: "ok", F: "" });
+});
+
+test("设置 JSON 损坏或容器类型错误时不回退到模块密钥，也不覆盖原内容", () => {
+	surge.reset();
+	globalThis.$argument = argString({ GrokKey: "module-key" });
+	for (const garbage of ["not json", "123", "null", "[1,2]", '"text"']) {
+		saveRaw(garbage);
+		for (const action of [readSettings, loadArgs, saveSettings, clearSettings]) assert.throws(action, /完整备份/);
+		assert.equal(surge.store.get(KEY), garbage);
+	}
+	globalThis.$argument = undefined;
 });
 
 test("loadArgs：模块参数在下，面板里保存的在上；保存的空字符串也算数（用来关掉模块参数里开着的项）", () => {
@@ -67,17 +77,18 @@ test("共享连接只合并指定组，删除来源后由同组剩余模型接�
 	const record = () => JSON.parse(surge.store.get(KEY));
 	persistSettings(settingsSnapshot({ set }), [["Custom_aaa_", "Custom_bbb_", "Custom_ccc_"]]);
 	assert.deepEqual(readSettings(), set);
+	assert.doesNotMatch(surge.store.get(KEY), /test-key|X-Route/);
 	assert.deepEqual(record().references, { Custom_bbb_: "Custom_aaa_", Custom_ccc_: "Custom_aaa_" });
 	assert.equal(record().Custom_bbb_URL, undefined);
-	assert.equal(record().credentials.Custom_ccc_Key, undefined);
-	assert.equal(record().credentials.Custom_ccc_Headers.value, "X-Route: own");
+	assert.equal(getSecret(surge.store, KEY).Custom_ccc_Key, undefined);
+	assert.equal(getSecret(surge.store, KEY).Custom_ccc_Headers.value, "X-Route: own");
 	assert.equal(record().Custom_ddd_URL, set.Custom_ddd_URL);
-	assert.equal(record().credentials.Custom_eee_Key.value, "test-key");
+	assert.equal(getSecret(surge.store, KEY).Custom_eee_Key.value, "test-key");
 	saveSettings({ set: { Timeout: "70" } });
 	assert.equal(record().references.Custom_ccc_, "Custom_aaa_");
 	saveSettings({ set: { CustomIds: "bbb,ccc,ddd,eee" } });
 	assert.deepEqual(record().references, { Custom_ccc_: "Custom_bbb_" });
-	assert.equal(record().credentials.Custom_bbb_Key.value, "test-key");
+	assert.equal(getSecret(surge.store, KEY).Custom_bbb_Key.value, "test-key");
 	assert.equal(loadArgs().Custom_ccc_URL, set.Custom_aaa_URL);
 	assert.equal(loadArgs().Custom_bbb_Speed, "fast");
 	assert.throws(() => saveSettings({ set: { Custom_ccc_URL: "https://elsewhere.test" } }), /重新填写密钥/);

@@ -14,8 +14,11 @@ function accountRecords(cache) {
 		try {
 			// 已绑定但登录不完整的账号仍需在面板标作「需重新授权」。
 			items = accounts().filter(a => validAccountId(a?.id) && typeof a.label === "string");
-		} catch {
-			if (cache) cache.accountReadFailed = true;
+		} catch (error) {
+			if (cache) {
+				cache.accountReadFailed = true;
+				if (error instanceof AuthError) cache.accountError = error.message;
+			} else if (error instanceof AuthError && error.category === "storage") throw error;
 		}
 	}
 	if (cache) cache.accounts = items;

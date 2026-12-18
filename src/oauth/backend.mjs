@@ -1,11 +1,10 @@
 import { Storage } from "./qx.mjs";
 import { headerOf } from "../core/headers.mjs";
-import { AuthError, OAUTH_ROOT, QX_ORIGIN, TICKET_KEY, activeAccount, fresh, isSecret, validAccountId } from "./shared.mjs";
+import { AuthError, MANAGEMENT as SESSION, OAUTH_ROOT, QX_ORIGIN, TICKET_KEY, activeAccount, fresh, isSecret, validAccountId } from "./shared.mjs";
 import { authorize, callback, logout, resume, summary } from "./accounts.mjs";
 import { existing, refresh, save } from "./session.mjs";
 import { headers, page } from "./page.mjs";
 
-const SESSION = "SiriLLMOAuthManagement";
 const DENIED = "请从 Siri-LLM 设置面板重新打开账号管理。";
 
 const json = (data, status = 200) => ({

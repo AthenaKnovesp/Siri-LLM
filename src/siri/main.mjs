@@ -1,3 +1,4 @@
+import { VaultError } from "../security/vault.mjs";
 import { BAIDU_SEARCH_URL } from "../core/constants.mjs";
 import { DEFAULT_SEARCH_PROMPT, isVisualSearch, readSearchPhoto, searchBody } from "../features/baidu.mjs";
 import { BLANK_REFINEMENTS } from "../features/compose.mjs";
@@ -153,10 +154,10 @@ async function handle(input, entered) {
 		record(() => recordRequest({ ok: outcome.ok, kind: outcome.kind, feature, ...(baidu && { baidu }), provider: target.provider, label: target.label, model: target.model, configId: cfg.ok ? configId(cfg) : undefined, ms, metrics, chars: outcome.text.length, error: outcome.error }));
 		log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${target.label ?? "-"} ${target.model ?? "-"} ${outcome.ok ? "成功" : "失败"} · ${ms} 毫秒 · ${outcome.text.length} 字`);
 		return local(body, baidu, baidu && metrics.stage === "delivery" && metrics.category === "script_timeout" ? 504 : 200);
-	} catch {
+	} catch (error) {
 		metrics.stage = baidu ? "delivery" : "config";
 		metrics.category = "storage";
-		return localError(baidu, request, entered, metrics, baidu ? "无法生成识图结果" : "请求处理失败，请检查本地存储和设置。");
+		return localError(baidu, request, entered, metrics, error instanceof VaultError ? error.message : baidu ? "无法生成识图结果" : "请求处理失败，请检查本地存储和设置。");
 	}
 }
 

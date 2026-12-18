@@ -1,3 +1,4 @@
+import { VaultError } from "../security/vault.mjs";
 import { getBalance } from "../features/balance.mjs";
 import { base64ToBytes } from "../core/bytes.mjs";
 import { resolveConfig } from "../config/config.mjs";
@@ -108,9 +109,9 @@ export async function run() {
 	let result;
 	try {
 		result = await accountResponse();
-	} catch {
+	} catch (error) {
 		log.error("无法读取账号设置。");
-		result = { response: { status: 500, headers: { "Cache-Control": "no-store" }, body: "无法读取账号设置。" } };
+		result = { response: { status: 500, headers: { "Cache-Control": "no-store" }, body: error instanceof VaultError ? error.message : "无法读取账号设置。" } };
 	}
 	return complete(result);
 }

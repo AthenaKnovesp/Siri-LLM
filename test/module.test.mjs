@@ -121,10 +121,17 @@ test("四条拦截规则各自只命中该命中的地址，且都不含逗号�
 	assert.ok(!image.test(`${preview}.jpg/abc`));
 
 	const web = new RegExp(PATTERNS.web);
-	assert.ok(web.test(`https://${OAUTH_HOST}${ENTRY_PATH}`), "「反馈与申诉」页面");
-	assert.ok(web.test(`https://${OAUTH_HOST}${ENTRY_PATH}?lang=zh`));
-	assert.ok(web.test(`https://${OAUTH_HOST}${PANEL_PATH}?t=abc`), "面板页");
-	assert.ok(web.test(`https://${OAUTH_HOST}${PANEL_PATH}api/state`), "面板接口");
+	for (const path of [ENTRY_PATH, ENTRY_PATH + "?lang=zh", PANEL_PATH + "?t=abc", PANEL_PATH + "vision/" + "a".repeat(32)]) {
+		assert.ok(account.test(`https://${OAUTH_HOST}${path}`), path);
+		assert.ok(!web.test(`https://${OAUTH_HOST}${path}`), path);
+	}
+	for (const action of ["init", "state", "save", "oauth", "test"]) {
+		const url = `https://${OAUTH_HOST}${PANEL_PATH}api/${action}`;
+		assert.ok(web.test(url), action);
+		assert.ok(!account.test(url), action);
+	}
+	assert.ok(!account.test(`https://${OAUTH_HOST}${ENTRY_PATH}/x`));
+	assert.ok(!account.test(`https://${SIRI_HOST}${PANEL_PATH}`));
 	assert.ok(!web.test(`https://${OAUTH_HOST}${ENTRY_PATH}/x`));
 	assert.ok(!web.test(`https://${OAUTH_HOST}/gateway/oauth2/me`), "账号接口归账号脚本管");
 	assert.ok(!web.test(`https://${SIRI_HOST}${PANEL_PATH}`), "只拦账号接口所在的那个主机");

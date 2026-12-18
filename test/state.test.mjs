@@ -266,11 +266,12 @@ test("loadImage：缺了一块、块的内容坏了、parts 不合理，都当�
 
 test("图片存储：拒绝非法 ID、MIME、Base64、超限图片和长度错误的分块", () => {
 	surge.reset();
+	const before = [...surge.store];
 	const image = { id: ID, mime: "image/jpeg", b64: "QUJD" };
 	for (const extra of [{ id: "bad" }, { mime: "text/html" }, { b64: "" }, { b64: "K???" }, { b64: "AB==" }, { b64: "A".repeat(CHUNK_CHARS * MAX_CHUNKS + 4) }]) {
 		assert.throws(() => saveImage({ ...image, ...extra }), /图片数据无效/);
 	}
-	assert.equal(surge.store.size, 0);
+	assert.deepEqual([...surge.store], before);
 	const key = `SiriLLMImage_${ID}`;
 	surge.store.set(key + "_1", JSON.stringify({ b64: "QUJD" }));
 	for (const extra of [

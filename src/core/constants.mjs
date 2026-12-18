@@ -30,7 +30,7 @@ const escapePath = path => path.replaceAll("/", String.raw`\/`);
 export const PATTERNS = {
 	/** 千问首次提问和带会话号的追问，以及视觉智能的百度搜图 */
 	request: String.raw`^https:\/\/(?:${escapeHost(SIRI_HOST)}\/v1\/sessions\/(?:[\w-]+\/)?responses|${escapeHost(BAIDU_HOST)}${escapePath(BAIDU_SEARCH_PATH)})(?:\?.*)?$`,
-	account: String.raw`^https:\/\/${escapeHost(OAUTH_HOST)}\/gateway\/oauth2\/me(?:\?.*)?$`,
-	web: String.raw`^https:\/\/${escapeHost(OAUTH_HOST)}(?:${escapePath(ENTRY_PATH)}(?:\?.*)?|${escapePath(PANEL_PATH)}.*)$`,
+	account: String.raw`^https:\/\/${escapeHost(OAUTH_HOST)}(?:\/gateway\/oauth2\/me|${escapePath(ENTRY_PATH)}|${escapePath(PANEL_PATH)}(?:vision\/.*)?)(?:\?.*)?$`,
+	web: String.raw`^https:\/\/${escapeHost(OAUTH_HOST)}${escapePath(PANEL_PATH)}api\/.*$`,
 	image: String.raw`^https:\/\/${escapeHost(IMAGE_HOST)}${escapePath(IMAGE_PATH)}(?:[0-9a-f]+\.(?:png|jpg|webp)|vision\/[0-9a-f]{32}\.jpg)(?:\?.*)?$`,
 };

@@ -2,6 +2,8 @@
 export const QX_ORIGIN = "http://127.0.0.1:9999";
 export const OAUTH_ROOT = QX_ORIGIN + "/siri-llm/oauth/";
 export const ACCOUNT_KEY = "SiriLLMOAuthAccounts";
+export const PENDING = "SiriLLMOAuthPending";
+export const MANAGEMENT = "SiriLLMOAuthManagement";
 export const TICKET_KEY = "SiriLLMOAuthTicket";
 export const ISSUER = "https://auth.openai.com";
 export const RESOURCE = "https://api.openai.com/v1";

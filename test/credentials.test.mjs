@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
 import { resolveConfig, resolveImageConfig } from "../src/config/config.mjs";
+import { PROVIDERS } from "../src/config/providers.mjs";
 import { loadArgs, readSettings } from "../src/config/settings.mjs";
 import { handleApi } from "../src/web/web-api.mjs";
 import { argString, stubHttp } from "./helpers.mjs";
+import { getSecret } from "./vault-fixtures.mjs";
 
 const api = (action, body) => handleApi(action, JSON.stringify(body));
 const save = set => api("save", { set });
@@ -19,6 +21,24 @@ function fresh(args = {}) {
 	globalThis.$argument = argString(args);
 }
 
+test("所有供应商共用本机安装密钥，普通设置变更、重读与重置均不暴露密钥", async () => {
+	fresh();
+	const master = surge.store.get("SiriLLMStorageKey");
+	const secrets = Object.fromEntries(Object.values(PROVIDERS).map(({ arg }) => [arg + "Key", "private-value-" + arg]));
+	const views = [await save({ ...secrets, RelayURL: relay.RelayURL }), await save({ Timeout: "30" }), await api("state")];
+	const credentials = getSecret(surge.store, "SiriLLMSettings");
+	for (const [name, value] of Object.entries(secrets)) {
+		assert.equal(credentials[name].value, value);
+		assert.equal(loadArgs()[name], value);
+	}
+	const raw = JSON.stringify([views, [...surge.store].filter(([name]) => name !== "SiriLLMStorageKey")]);
+	assert.doesNotMatch(raw, /private-value/);
+	assert.ok(!raw.includes(JSON.parse(master).key));
+	await api("reset");
+	assert.equal(surge.store.get("SiriLLMStorageKey"), master);
+	assert.deepEqual(readSettings(), {});
+});
+
 test("凭据按来源独立保存，面板响应不含密钥片段或高级参数，删除配置一并删除凭据", async () => {
 	fresh();
 	for (const view of [await save(custom), await api("state"), await api("clear-stats"), await api("reset")]) {
@@ -26,11 +46,12 @@ test("凭据按来源独立保存，面板响应不含密钥片段或高级参�
 		assert.doesNotMatch(JSON.stringify(view), /Priv|rEnd|header-private|body-private/);
 		for (const field of ["Key", "Headers", "Body"]) assert.ok(!("Custom_abc_" + field in view.values));
 	}
-	const { credentials, ...values } = JSON.parse(surge.store.get("SiriLLMSettings"));
-	assert.doesNotMatch(JSON.stringify(values), /PrivateMarker|header-private|body-private/);
+	const credentials = getSecret(surge.store, "SiriLLMSettings");
+	assert.doesNotMatch(JSON.stringify([...surge.store]), /PrivateMarker|header-private|body-private/);
 	assert.equal(credentials.Custom_abc_Key.origin, "https://a.test:443");
 	assert.equal(readSettings().Custom_abc_Key, key);
 	await save({ CustomIds: "" });
+	assert.deepEqual(getSecret(surge.store, "SiriLLMSettings") ?? {}, {});
 	assert.doesNotMatch(JSON.stringify([...surge.store]), /PrivateMarker|header-private|body-private/);
 });
 

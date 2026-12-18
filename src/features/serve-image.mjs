@@ -1,7 +1,7 @@
 import { readPhoto } from "../core/bytes.mjs";
 import { IMAGE_HOST, IMAGE_PATH } from "../core/constants.mjs";
 import { complete, log, setLogLevel } from "../core/log.mjs";
-import { loadArgs } from "../config/settings.mjs";
+import { logLevel } from "../config/settings.mjs";
 import { loadImage } from "../core/state.mjs";
 import { searchPreview } from "../siri/session.mjs";
 
@@ -32,7 +32,7 @@ function localImage(url) {
 export function run() {
 	let response;
 	try {
-		setLogLevel(loadArgs().LogLevel);
+		setLogLevel(logLevel());
 		response = localImage(globalThis.$request?.url);
 		if (!response) log.warn("本地图片不存在或已损坏");
 	} catch {

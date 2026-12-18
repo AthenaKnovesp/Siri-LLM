@@ -78,7 +78,7 @@ export function diagnosticRows(view, backend) {
 		const cache = view.modes[task]?.cache;
 		rows.push([title + "目录", cache?.t ? cache.count + " 个" + SEP + new Date(cache.t).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : "未缓存"]);
 	}
-	const issues = [info.accountReadFailed && "账号读取失败", info.stateFailed && "统计读取失败", info.cacheFailed && "模型缓存读写失败", info.storageIssue && "上次记录失败 " + new Date(info.storageIssue).toLocaleString()];
+	const issues = [info.accountReadFailed && "账号读取失败，请检查本地存储或恢复完整备份", info.stateFailed && "统计读取失败", info.cacheFailed && "模型缓存读写失败", info.storageIssue && "上次记录失败 " + new Date(info.storageIssue).toLocaleString()];
 	const saved = history.find(item => item.metrics?.storage);
 	if (saved) issues.push(storage[saved.metrics.storage] + SEP + saved.when);
 	rows.push(["本地存储", issues.filter(Boolean).join(SEP) || "未记录异常"]);
