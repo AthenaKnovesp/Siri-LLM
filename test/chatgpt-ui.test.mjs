@@ -245,7 +245,7 @@ test("QX 多选 ChatGPT 模型只查询目录，保存后各配置共用账号�
 	assert.equal(panel.section(CARD).querySelector(".editor-mask"), null);
 	const models = openChatGPTGroup(panel).map(el => el.querySelector(".l1").textContent);
 	assert.deepEqual(models.sort(), ["gpt-a", "gpt-z"]);
-	panel.button("取消").click();
+	panel.button("关闭").click();
 	assert.deepEqual(readSettings(), original);
 	panel.button("保存").click();
 	await panel.settle();
@@ -289,7 +289,7 @@ test("QX 刷新后仅供应商保留测试状态，概览与任务分配清空�
 	const statuses = page => page.hero().querySelector(".hero").children.map(row => row.querySelector(".badge")?.textContent);
 	const chatStatus = page => {
 		const chat = openChatGPTGroup(page).find(el => el.getAttribute("data-id") === "openai");
-		page.button("取消").click();
+		page.button("关闭").click();
 		return chat.querySelector(".badge").textContent;
 	};
 	const panel = await open();

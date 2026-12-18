@@ -174,7 +174,7 @@ export function savedIds(image) {
 
 // 多选生成的副本只有一份目录。仅复用相同接口、凭据的图片输出声明，测试资格仍按各配置核对。
 export function drawingModels(args, cache) {
-	const models = {}, sources = [], catalogs = new Map();
+	const imageProviders = {}, declaredImages = {}, sources = [], catalogs = new Map();
 	const local = { ...cache, readOnly: true };
 	for (const id of providerIds(args)) {
 		const cfg = resolveConfig({ ...args, Provider: id }, "chat", { catalog: true, cache });
@@ -185,15 +185,19 @@ export function drawingModels(args, cache) {
 		const group = isolated ? id : JSON.stringify([cfg.builtin || (preset ? id : "relay"), cfg.baseURL, cfg.format, cfg.key]);
 		const catalog = cachedCatalog(cfg, local);
 		if (catalog && catalog.t > (catalogs.get(group)?.t ?? 0)) catalogs.set(group, catalog);
-		const model = cfg.body?.model ? args[customName(parseProviderId(id), "Model")] : cfg.model;
-		sources.push({ id, group, model });
+		const prefix = PROVIDERS[id]?.arg ?? customName(parseProviderId(id), "");
+		const model = cfg.body?.model ? args[prefix + "Model"] : cfg.model;
+		sources.push({ id, group, model, manual: args[prefix + "DrawModel"] === model });
 	}
-	for (const { id, group, model } of sources) {
+	for (const { id, group, model, manual } of sources) {
 		const caps = catalogs.get(group)?.capabilities[model];
+		// 手动标记只属于当前配置和型号，目录明确声明输出类型时始终以目录为准。
+		if (caps?.image !== undefined) declaredImages[id] = model;
 		const only = isImageOnlyModel(model) || !!caps?.imageOnly;
-		if (caps?.image ?? only) models[id] = { model, only };
+		if (caps?.image ?? only) imageProviders[id] = { model, only };
+		else if (manual && caps?.image === undefined) imageProviders[id] = { model, manual: true };
 	}
-	return models;
+	return { imageProviders, declaredImages };
 }
 
 // 编辑器测试纯绘图别名时始终发送选中的型号，不套用旧的模块参数。
@@ -206,7 +210,7 @@ export function drawingArgs(args, id, model) {
 export function connectionStatus(args, state, cache = {}) {
 	const { connections = [], imageTests = [] } = state;
 	const testedProviders = [], toolProviders = [], visionProviders = [], toolIssues = {};
-	const imageProviders = drawingModels(args, cache);
+	const { imageProviders, declaredImages } = drawingModels(args, cache);
 	const addresses = {}, providerGroups = {}, groups = new Map();
 	for (const id of providerIds(args)) {
 		const prefix = PROVIDERS[id]?.arg ?? customName(parseProviderId(id), "");
@@ -224,29 +228,36 @@ export function connectionStatus(args, state, cache = {}) {
 			providerGroups[id] = groups.get(group);
 			if (url) addresses[id] = origin(url).replace(/(\/\/.).*/, "$1***") + " · " + providerGroups[id].slice(0, 6);
 		}
+		const drawing = imageProviders[id];
+		// 手动开启时，绘图和文本各自核对测试结果。仅绘图通过时不授予文本任务资格。
+		if (drawing?.manual) delete imageProviders[id];
 		const saved = connections.filter(entry => entry.provider === id);
 		if (!saved.length && !imageTests.some(entry => entry.provider === id)) continue;
-		const cfg = providerConfig(args, id, cache);
-		if (imageProviders[id]?.only) {
-			const image = resolveImageConfig(drawingArgs(args, id, imageProviders[id].model));
-			if (!image?.ok) continue;
-			const fingerprint = imageConnectionId(image, args.Policy);
-			if (imageTests.some(entry => entry.id === fingerprint && entry.ok && entry.provider === id)) testedProviders.push(id);
-			continue;
+		if (drawing?.only || drawing?.manual) {
+			const image = resolveImageConfig(drawingArgs(args, id, drawing.model));
+			const fingerprint = image?.ok && imageConnectionId(image, args.Policy);
+			if (imageTests.some(entry => entry.id === fingerprint && entry.ok && entry.provider === id)) {
+				testedProviders.push(id);
+				imageProviders[id] = { model: drawing.model, only: true };
+			}
+			if (drawing.only) continue;
 		}
-		if (!saved.length || !cfg.ok) continue;
+		if (!saved.length) continue;
+		const cfg = providerConfig(args, id, cache);
+		if (!cfg.ok) continue;
 		const context = modeContext(cfg, cache);
 		const fingerprint = connectionId(cfg, context);
 		if (!saved.some(entry => entry.id === fingerprint)) continue;
 		const plain = checkModes(cfg, false, context);
 		if (plain.conflict || plain.pending) continue;
-		testedProviders.push(id);
+		if (drawing?.manual && imageProviders[id]) imageProviders[id].only = false;
+		else testedProviders.push(id);
 		if (supportsVision(cfg, context.caps)) visionProviders.push(id);
 		const check = checkModes(cfg, true, context);
 		if (check.conflict || check.pending) toolIssues[id] = check.conflict || check.pending;
 		else toolProviders.push(id);
 	}
-	return { testedProviders, toolProviders, visionProviders, imageProviders, addresses, providerGroups, toolIssues };
+	return { testedProviders, toolProviders, visionProviders, imageProviders, declaredImages, addresses, providerGroups, toolIssues };
 }
 
 /**
@@ -274,7 +285,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache = {}) {
 	for (const item of features) values[item.arg] = item.enabled ? "1" : "0";
 	for (const { arg, image } of Object.values(PROVIDERS)) {
 		for (const field of ["Effort", "Speed"]) values[arg + field] = args[arg + field] ?? "";
-		if (image) values[arg + "ImageModel"] = args[arg + "ImageModel"] ?? "";
+		if (image) for (const field of ["ImageModel", "DrawModel"]) describeValue(arg + field);
 	}
 	// 自定义服务商：编号清单和每一份的设置；高级请求参数只在脚本内部使用
 	const customIds = parseIds(args.CustomIds);

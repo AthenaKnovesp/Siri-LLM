@@ -64,10 +64,12 @@ async function testConnection({ prompt, capability, editingProvider, temporary, 
  * @returns {Promise<object>} { ok, label, model, ms, mime, width, height, size, b64 | error }
  */
 async function testImage({ prompt, editingProvider, temporary }, args, cache) {
+	let manual = false;
 	if (editingProvider !== undefined) {
 		editorArgs(args, editingProvider);
-		const selected = drawingModels(args, cache)[editingProvider];
-		if (!selected?.only) throw new ApiError("请先选择纯绘图模型。");
+		const selected = drawingModels(args, cache).imageProviders[editingProvider];
+		if (!selected?.only && !selected?.manual) throw new ApiError("请先选择纯绘图模型。");
+		manual = selected.manual;
 		args = drawingArgs(args, editingProvider, selected.model);
 	}
 	const image = resolveImageConfig(args);
@@ -77,6 +79,8 @@ async function testImage({ prompt, editingProvider, temporary }, args, cache) {
 	const started = Date.now();
 	const timeout = Math.min(resolveConfig(args, "chat", { cache }).timeout || WAIT.draw, WAIT.draw);
 	const metrics = { calls: 0, timeout, policy: !!args.Policy };
+	// 两项共用等待时间，文字测试只更新分配资格，界面反馈以实际绘图为准。
+	const textTest = manual && testConnection({ editingProvider, temporary }, args, cache);
 	let result;
 	try {
 		const bytes = await generateImage(image, text, { timeout, metrics, ...(args.Policy && { policy: args.Policy }) });
@@ -87,6 +91,7 @@ async function testImage({ prompt, editingProvider, temporary }, args, cache) {
 		result = { ok: false, error: error instanceof UpstreamError ? failureText(error, ...requestSecrets(image)) : "绘图测试失败，请检查本地设置。" };
 	}
 	const ms = Date.now() - started;
+	if (manual) await textTest;
 	if (!temporary) {
 		try {
 			if (!recordImageTest(imageConnectionId(image, args.Policy), result.ok, editingProvider, () => savedIds(true), started)) metrics.storage = "test";

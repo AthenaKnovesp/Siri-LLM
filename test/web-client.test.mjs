@@ -672,12 +672,12 @@ test("键盘收起后不沿用过期的视口高度或坐标，修改型号仍�
 	assert.equal(panel.value("任务分配", "对话"), "m2");
 });
 
-test("点模型只编辑型号和档位，手填换型后仍用原中转地址和密钥，取消返回二级列表", async t => {
+test("点模型可编辑型号、档位和图片生成，手填换型后仍用原中转地址和密钥，取消返回二级列表", async t => {
 	const panel = await openPanel({ args: { ...RELAY, RelayKey: "original-key" } });
 	const title = "模型供应商";
 	const sent = mockConnections(t);
 	openOnlyProvider(panel).click();
-	assert.deepEqual(panel.labels(title), ["模型", "思考强度", "响应速度"]);
+	assert.deepEqual(panel.labels(title), ["模型", "思考强度", "响应速度", "图片生成"]);
 	assert.equal(panel.input(title, "模型").value, "m1");
 	panel.type(panel.input(title, "模型"), "m2");
 	await testConnection(panel);
@@ -698,7 +698,7 @@ test("点模型只编辑型号和档位，手填换型后仍用原中转地址�
 	await panel.settle();
 	assert.equal(panel.sheet().querySelector(".badge").textContent, "对话通过");
 	assert.equal(panel.barShown(), false);
-	panel.button("取消").click();
+	panel.button("关闭").click();
 	assert.equal(panel.sheet(), null);
 	assert.equal(panel.input(title, "地址").value, "");
 	assert.match(panel.input(title, "地址").attrs.placeholder, /1\*{3}/);

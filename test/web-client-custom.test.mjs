@@ -35,7 +35,7 @@ function providerRows(panel, id) {
 		const selected = items.find(item => item.getAttribute("data-id") === id);
 		if (selected) return selected;
 		rows.push(...items);
-		panel.button("取消").click();
+		panel.button("关闭").click();
 	}
 	return rows;
 }
@@ -52,7 +52,7 @@ function checkRelayInputs(panel) {
 function openConfig(panel, id) {
 	const row = providerRows(panel, id);
 	assert.ok(row.click, "配置列表中缺少 " + id);
-	panel.button("取消").click();
+	panel.button("关闭").click();
 	panel.choose(panel.select(CARD, "供应商"), id);
 	assert.equal(panel.select(CARD, "供应商").value, id);
 }
@@ -522,6 +522,174 @@ test("旧中转的配置名称不再显示，概览、模型列表和任务分�
 	assert.equal(JSON.parse(calls[0].body).model, model);
 });
 
+test("二级编辑只更新当前供应商的连接，合并引用并保留各模型配置，删除来源后仍可测试", async t => {
+	const original = {
+		...GROK, RelayURL: "https://before.test/v1", RelayKey: "before-key", RelayModel: "first",
+		CustomIds: "second,other,third", Custom_second_Template: "relay", Custom_second_URL: "https://before.test/v1",
+		Custom_second_Key: "before-key", Custom_second_Model: "second", Custom_second_DrawModel: "second",
+		Custom_other_Template: "relay", Custom_other_URL: "https://before.test/v1", Custom_other_Key: "other-key", Custom_other_Model: "other",
+		Custom_third_Template: "relay", Custom_third_URL: "https://before.test/v1", Custom_third_Key: "other-key", Custom_third_Model: "third",
+	};
+	const panel = await openPanel({ seed: () => saveSettings({ set: original }) });
+	const requests = stubProvider(t);
+	const edit = () => {
+		providerRows(panel, "relay");
+		panel.button("编辑").click();
+		assert.deepEqual(panel.labels(CARD), ["地址", "密钥"]);
+		assert.equal(panel.input(CARD, "密钥").value, "");
+		assert.equal(panel.input(CARD, "地址").value, "");
+	};
+	edit();
+	panel.type(panel.input(CARD, "密钥"), "discard");
+	panel.cardButton(CARD, "取消").click();
+	panel.button("关闭").click();
+	assert.equal(panel.barShown(), false);
+	edit();
+	panel.type(panel.input(CARD, "地址"), "https://after.test/v1");
+	panel.type(panel.input(CARD, "密钥"), "new-key");
+	panel.cardButton(CARD, "完成").click();
+	await panel.settle();
+	assert.deepEqual(readSettings(), original);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(panel.barShown(), false, panel.toast().textContent);
+	const raw = JSON.parse(surge.store.get("SiriLLMSettings"));
+	assert.deepEqual(raw.references, { Custom_second_: "Relay" });
+	assert.equal(raw.Custom_second_URL, undefined);
+	assert.equal(raw.credentials.Custom_second_Key, undefined);
+	assert.equal(raw.credentials.Custom_other_Key.value, "other-key");
+	assert.equal(raw.credentials.Custom_third_Key.value, "other-key");
+	assert.equal(raw.Custom_second_Model, "second");
+	assert.equal(raw.Custom_second_DrawModel, "second");
+	assert.equal(raw.RelayModel, "first");
+	assert.equal(raw.RelayDrawModel, undefined);
+	assert.equal(raw.RelayURL, "https://after.test/v1");
+	assert.doesNotMatch(panel.dump(), /after\.test|new-key|before-key|other-key/);
+	deleteButton(panel, "relay").click();
+	panel.answer("删除");
+	await panel.settle();
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(panel.barShown(), false, panel.toast().textContent);
+	providerRows(panel, "custom:second").click();
+	panel.cardButton(CARD, "测试连接").click();
+	await panel.settle();
+	assert.equal(requests.length, 2);
+	for (const req of requests) {
+		assert.match(req.url, /^https:\/\/after\.test\/v1\//);
+		assert.equal(req.headers.Authorization, "Bearer new-key");
+		assert.equal(JSON.parse(req.body).model, "second");
+	}
+});
+
+test("二级编辑官方服务只显示密钥，固定地址不变", async () => {
+	const panel = await openPanel({ args: GROK });
+	groups(panel)[0].click();
+	panel.button("编辑").click();
+	assert.deepEqual(panel.labels(CARD), ["密钥"]);
+	panel.type(panel.input(CARD, "密钥"), "replacement");
+	panel.cardButton(CARD, "完成").click();
+	panel.button("保存").click();
+	await panel.settle();
+	assert.deepEqual(readSettings(), { GrokKey: "replacement" });
+});
+
+test("三级添加未声明能力的型号，开启图片生成后测试连接同时验证文本与绘图，按型号保存", async t => {
+	const args = { Provider: "relay", RelayURL: "https://relay.test/v1", RelayModel: "chat" };
+	const panel = await openPanel({ args });
+	const requests = stubProvider(t);
+	stubHttp(t, "get", (_, done) => done(null, { status: 200 }, JSON.stringify([
+		{ id: "alias" }, { id: "reader", output_modalities: ["text"] }, { id: "both", output_modalities: ["text", "image"] },
+	])));
+	const toggle = () => panel.row(CARD, "图片生成").querySelector("button");
+	const select = async name => {
+		panel.cardButton(CARD, "选择").click();
+		await panel.settle();
+		panel.button(name).click();
+		await panel.settle();
+	};
+	groups(panel)[0].click();
+	panel.button("添加模型").click();
+	for (const name of ["reader", "both"]) {
+		await select(name);
+		assert.ok(!panel.hasRow(CARD, "图片生成"));
+	}
+	await select("alias");
+	assert.deepEqual(panel.labels(CARD), ["模型", "思考强度", "响应速度", "图片生成"]);
+	assert.equal(toggle().getAttribute("role"), "switch");
+	assert.equal(toggle().getAttribute("aria-checked"), "false");
+	toggle().click();
+	await panel.settle();
+	assert.equal(toggle().getAttribute("aria-checked"), "true");
+	assert.ok(!panel.hasButton("测试绘图"));
+	assert.deepEqual(taskOptions(panel, "绘图"), ["不画图"]);
+	assert.equal(requests.length, 0);
+	panel.cardButton(CARD, "测试连接").click();
+	await panel.settle();
+	assert.deepEqual(requests.map(r => new URL(r.url).pathname).sort(), ["/v1/chat/completions", "/v1/images/generations"]);
+	assert.ok(requests.every(r => JSON.parse(r.body).model === "alias"));
+	assert.ok(panel.section(CARD).querySelector(".view-image"));
+	panel.cardButton(CARD, "完成").click();
+	await panel.settle();
+	assert.deepEqual(taskOptions(panel, "绘图"), ["不画图", "alias"]);
+	assert.deepEqual(taskOptions(panel, "对话"), ["alias"]);
+	const id = panel.select(TASKS, "绘图").children[1].value;
+	assign(panel, "绘图", id);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(readSettings().ImageProvider, id);
+	assert.equal(buildView().config.image.model, "alias");
+	providerRows(panel, id).click();
+	assert.equal(toggle().getAttribute("aria-checked"), "true");
+	toggle().click();
+	await panel.settle();
+	assert.ok(panel.hasButton("测试连接"));
+	assert.deepEqual(taskOptions(panel, "绘图"), ["不画图"]);
+	panel.cardButton(CARD, "取消").click();
+	await panel.settle();
+	panel.button("关闭").click();
+	providerRows(panel, id).click();
+	assert.equal(toggle().getAttribute("aria-checked"), "true");
+	panel.type(panel.input(CARD, "模型"), "another");
+	assert.equal(toggle().getAttribute("aria-checked"), "false");
+	assert.ok(panel.hasButton("测试连接"));
+});
+
+test("图片生成和文本独立决定任务资格，文字失败静默，绘图失败明确提示", async t => {
+	const panel = await openPanel({ args: { ...GROK, RelayURL: "https://relay.test/v1", RelayModel: "alias" } });
+	let text = true, image = false;
+	const requests = stubHttp(t, "post", ({ url }, done) => {
+		const draw = url.endsWith("/images/generations");
+		if (!(draw ? image : text)) return done(null, { status: 400 }, JSON.stringify({ error: { message: draw ? "image unavailable" : "text unavailable" } }));
+		done(null, { status: 200 }, JSON.stringify(draw ? { data: [{ b64_json: bytesToBase64(fakePng(32, 32)) }] } : pong));
+	});
+	providerRows(panel, "relay").click();
+	panel.row(CARD, "图片生成").querySelector("button").click();
+	await panel.settle();
+	const check = async () => {
+		panel.cardButton(CARD, "测试连接").click();
+		await panel.settle();
+		assert.ok(!panel.hasButton("测试绘图"));
+		for (const task of ["对话", "写作", "识图"]) assert.equal(taskOptions(panel, task).includes("alias"), text);
+		assert.equal(taskOptions(panel, "绘图").includes("alias"), image);
+		assert.doesNotMatch(panel.section(CARD).textContent, /text unavailable/);
+		assert.equal(panel.section(CARD).textContent.includes("绘图未通过"), !image);
+	};
+	await check();
+	text = false;
+	image = true;
+	await check();
+	assert.ok(panel.section(CARD).querySelector(".view-image"));
+	image = false;
+	await check();
+	assert.equal(requests.length, 6);
+	panel.row(CARD, "图片生成").querySelector("button").click();
+	await panel.settle();
+	text = true;
+	await verifyConnection(panel);
+	assert.equal(requests.length, 7);
+});
+
 test("二级添加模型沿用已保存的中转连接，取消不留草稿，多选不覆盖原模型和任务", async t => {
 	const original = { Provider: "relay", RelayURL: "https://relay.test/v1", RelayKey: "stored-relay-key", RelayModel: "first" };
 	const panel = await openPanel({ seed: () => saveSettings({ set: original }) });
@@ -540,7 +708,7 @@ test("二级添加模型沿用已保存的中转连接，取消不留草稿，�
 	assert.equal(panel.barShown(), false);
 	assert.equal(panel.sheet().querySelector(".provider").querySelector(".l1").textContent, "first");
 	assert.equal(panel.sheet().findAll(el => el.hasClass("provider")).length, 1);
-	panel.button("取消").click();
+	panel.button("关闭").click();
 	assert.deepEqual(configNames(panel), ["first"]);
 	add();
 	panel.cardButton(CARD, "选择").click();
@@ -565,6 +733,8 @@ test("二级添加模型沿用已保存的中转连接，取消不留草稿，�
 	assert.equal(panel.barShown(), false, panel.toast().textContent);
 	assert.doesNotMatch(JSON.stringify(buildView()), /stored-relay-key|relay\.test/);
 	assert.doesNotMatch(panel.dump() + JSON.stringify(panel.calls), /stored-relay-key|relay\.test/);
+	const refs = JSON.parse(surge.store.get("SiriLLMSettings")).references;
+	assert.deepEqual(Object.values(refs), ["Relay", "Relay"]);
 	const snapshot = new Map(surge.store);
 	const reopened = await openPanel({ seed: () => {
 		for (const [key, value] of snapshot) surge.store.set(key, value);
@@ -875,7 +1045,7 @@ test("整组删除中转及新增草稿需确认，取消保留草稿，确认�
 	for (const action of ["放弃", "保存"]) {
 		assert.equal(groups(panel).length, 2);
 		groups(panel).find(g => g.querySelector(".badge").textContent === "2 个模型").click();
-		assert.deepEqual(panel.sheet().querySelector(".sheet-head").findAll(el => el.tagName === "BUTTON").map(el => el.textContent), ["取消", "删除", "添加模型"]);
+		assert.deepEqual(panel.sheet().querySelector(".sheet-head").findAll(el => el.tagName === "BUTTON").map(el => el.textContent), ["关闭", "编辑", "删除", "添加模型"]);
 		panel.button("添加模型").click();
 		assert.equal(panel.sheet(), null);
 		panel.type(panel.input(CARD, "模型"), "extra");
@@ -1156,7 +1326,7 @@ test("按任务区分同名型号，档位不同也显示供应商，识图排�
 	const summary = panel.hero().querySelector(".eyebrow").textContent;
 	assert.equal(summary, "思考 Low · 响应 Fast");
 	assert.equal(providerRows(panel, "openai").querySelector(".provider-modes").textContent, summary);
-	panel.button("取消").click();
+	panel.button("关闭").click();
 	for (const id of ["openai", "custom:relay"]) {
 		openConfig(panel, id);
 		await verifyConnection(panel);

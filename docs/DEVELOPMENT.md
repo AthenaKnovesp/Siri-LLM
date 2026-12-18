@@ -142,12 +142,12 @@ test/stash-arguments.test.mjs  按官方文档核对 Stash 覆写参数的声明
 ## 模型能力与缓存
 
 - `Provider`、`ComposeProvider`、`VisionProvider`、`ImageProvider` 保存任务分配。编辑对象仅在前端记录，获取模型和测试时临时传入相应的配置。保存时发生档位冲突，接口返回 `providerId` 和可选的 `task`，用于定位错误。
-- 内置服务使用品牌参数前缀。新增配置使用 `Custom_<编号>_` 前缀，`Builtin` 指向官方预设，留空表示自定义服务。每份配置保存自己的 `Model`、`Key`、`Effort`、`Speed` 和适用的 `ImageModel`。任务只引用配置，写作和识图留空时跟随对话。旧版全局档位、任务档位和任务模型覆盖不再参与解析。`original` 使用请求体、服务商预设或上游默认值。
+- 内置服务使用品牌参数前缀。新增配置使用 `Custom_<编号>_` 前缀，`Builtin` 指向官方预设，留空表示自定义服务。每份配置保存自己的 `Model`、`Effort`、`Speed` 和适用的 `ImageModel`。面板的 `DrawModel` 记录手动开启图片生成的型号，只在该型号缺少图片输出声明时生效。任务只引用配置，写作和识图留空时跟随对话。旧版全局档位、任务档位和任务模型覆盖不再参与解析。`original` 使用请求体、服务商预设或上游默认值。
 - 供应商列表按品牌、账号和中转地址区分连接。本机脚本比较 API 凭据，只返回分组编号和脱敏信息。二级「添加模型」沿用本组配置，单个模型与整组供应商共用删除确认框，确认后按配置 ID 清理草稿和关联任务。每份模型配置仍独立保存、测试和分配。
-- 已保存的中转地址只向面板返回脱敏标识。沿用已有连接添加模型时，草稿用 `Custom_<id>_From` 指定来源，脚本核对来源、新配置编号、品牌及地址同源性后在本地复制凭据。来源字段不持久化。
+- 已保存的中转地址只向面板返回脱敏标识。沿用已有连接添加模型时，草稿用 `Custom_<id>_From` 指定来源，脚本核对来源、新配置编号、品牌及地址同源性后在本机沿用凭据。草稿的 `From` 字段不持久化。编辑连接或添加模型时，保存阶段对当前分组的地址和密钥去重，`SiriLLMSettings.references` 保存模型配置前缀到连接来源前缀的单层引用。删除来源后由剩余模型接手。
 - 添加供应商时多选模型，面板按模型生成独立草稿，沿用本次填写的地址和密钥。每份配置单独测试和分配，创建草稿不会自动调用模型。重复添加中转会使用新的自定义配置。品牌副本与自定义配置合计最多 20 份。
 - GPT API Key 默认使用 Responses，可选 Chat Completions。仅 QX 的 GPT 配置可使用 ChatGPT 账号，固定 Responses，速度独立读取 `AccountSpeed`，默认不指定，Fast 请求 `service_tier: "priority"`。其他官方服务用 API Key，自建接口可免密。
-- `state` 和 `model-capabilities` 返回 `targets` 中的实际目标，另给出连接通过的 `testedProviders`、支持图片输入的 `visionProviders`、按配置 ID 记录可出图型号和纯绘图标记的 `imageProviders`、能带工具的 `toolProviders` 和冲突原因 `toolIssues`。文字配置先核对本机 `connectionId`，再检查目标组合的档位。清除统计保留测试记录。纯绘图配置单独核对绘图指纹。
+- `state` 和 `model-capabilities` 返回 `targets` 中的实际目标，另给出连接通过的 `testedProviders`、支持图片输入的 `visionProviders`、按配置 ID 记录可出图型号和纯绘图标记的 `imageProviders`、能带工具的 `toolProviders` 和冲突原因 `toolIssues`。文字配置先核对本机 `connectionId`，再检查目标组合的档位。清除统计保留测试记录。纯绘图配置单独核对绘图指纹。手动开启图片生成的模型通过「测试连接」同时请求文本和绘图，分别核对两类指纹。
 - `models` 返回 `models`、`hidden`、`cache` 及可选 `warning`。`model-capabilities` 接受草稿 `values`、任务 `target`（`chat`、`compose`、`vision`）及可选的 `editingProvider`。两者共享目录，`force: true` 手动刷新。能力接口的 `cacheOnly: true` 只读本机，不能同时强制刷新。`state.modes` 给出已保存配置的三项预览。
 - 目录查询参考 [Magpie 的实时列表与能力合并](https://github.com/yetone/magpie/blob/6e7acb5ee271f5d041bed06b6a4816221bd6d563/internal/catalog/live.go)，只列出当前服务商返回的 ID。GPT API Key 查询 `/v1/models`，订阅读取账号目录。上游明确返回 `has_more` 和 `last_id` 时通过 `after_id` 翻页，Gemini 官方原生目录使用 `nextPageToken`。最多 20 页或 500 个模型，共享超时预算。翻页失败保留已有缓存。本地型号提示只帮助显示和筛选，不能单独授予档位。
 - 绘图候选需通过相应测试并支持图片输出，优先按目录声明判断，未声明时参考内置的公开型号清单。清单按 [Models.dev](https://models.dev/api.json) 的 `modalities.output` 和 [OpenRouter 图片输出目录](https://openrouter.ai/api/v1/models?output_modalities=image) 整理，更新时排除纯编辑、批处理、自动路由和仅能借助工具绘图的型号。仅支持图片输入的模型不列入绘图候选。模型目录和各任务下拉框按显示名称的 ASCII 升序排列，「跟随对话」和「不画图」置顶。目录按实际 ID 选择，保留旧型号，初次只渲染前 200 项。

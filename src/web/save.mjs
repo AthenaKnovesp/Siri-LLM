@@ -1,9 +1,9 @@
 import { isQX } from "../security/chatgpt.mjs";
 import { resolveConfig, resolveImageConfig } from "../config/config.mjs";
 import { customName, customProviderId, parseBody, parseCustomName, parseIds, parseProviderId } from "../config/custom.mjs";
-import { origin } from "../config/urls.mjs";
+import { normalizeRelayURL, origin } from "../config/urls.mjs";
+import { TEMPLATE_NAMES } from "../config/templates.mjs";
 import { isEnabled } from "../features/features.mjs";
-import { readState } from "../core/state.mjs";
 import { checkModes, modeContext } from "../models/mode-view.mjs";
 import { TASKS } from "../models/modes.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../config/providers.mjs";
@@ -11,7 +11,7 @@ import { loadArgs, persistSettings, settingsSnapshot } from "../config/settings.
 import { BLOCKED, ORIGIN_ERROR } from "../security/credentials.mjs";
 import { isSettingName, normalizeValues, validateBalanceSettings } from "../config/settings-rules.mjs";
 import { modeTarget, providerConfig, providerIds, ApiError } from "./api-common.mjs";
-import { buildView, connectionStatus } from "./view.mjs";
+import { buildView } from "./view.mjs";
 
 // From 仅用于草稿。已保存的地址和凭据在本机复制，前端不能指定跨站目标或覆盖已有配置。
 function panelValues(raw, remove = []) {
@@ -44,7 +44,12 @@ function panelValues(raw, remove = []) {
 		if (!builtin) {
 			const url = saved[prefix + "URL"];
 			if (url) values[to + "URL"] ??= url;
-			if (origin(values[to + "URL"]) !== origin(url)) throw new ApiError(ORIGIN_ERROR);
+			if (origin(values[to + "URL"]) !== origin(url)) {
+				// 免密连接整组改址时没有凭据需要沿用。
+				if (values[prefix + "URL"] && normalizeRelayURL(values[to + "URL"]) === normalizeRelayURL(values[prefix + "URL"]) &&
+					!["Key", "Headers", "Body"].some(field => saved[prefix + field])) continue;
+				throw new ApiError(ORIGIN_ERROR);
+			}
 		}
 		for (const field of ["Key", "Headers", "Body"]) {
 			const value = saved[prefix + field];
@@ -92,7 +97,7 @@ function validateProviders(args) {
 }
 
 /** 已分配的供应商按任务校验，其他供应商按普通连接校验。旧缓存失效不应影响无关的设置。 */
-function validateModes(args, previous, changed, cache) {
+function validateModes(args, previous, changed, cache, view) {
 	const imageId = parseProviderId(args.ImageProvider);
 	if (imageId && ["ImageProvider", customName(imageId, "Builtin"), customName(imageId, "Format")].some(key => changed.has(key))) {
 		const builtin = args[customName(imageId, "Builtin")];
@@ -102,7 +107,7 @@ function validateModes(args, previous, changed, cache) {
 	}
 	const edited = new Map();
 	const track = (id, prefix) => {
-		if (["AuthType", "AccountId", "AccountSpeed", "Builtin", "Model", "Profile", "Format", "Key", "URL", "UserAgent", "Headers", "Body", "Effort", "Speed"].some(field => changed.has(prefix + field))) edited.set(id, prefix);
+		if (["AuthType", "AccountId", "AccountSpeed", "Builtin", "Model", "DrawModel", "Profile", "Format", "Key", "URL", "UserAgent", "Headers", "Body", "Effort", "Speed"].some(field => changed.has(prefix + field))) edited.set(id, prefix);
 	};
 	for (const [id, { arg }] of Object.entries(PROVIDERS)) track(id, arg);
 	for (const id of parseIds(args.CustomIds)) track(customProviderId(id), customName(id, ""));
@@ -117,7 +122,7 @@ function validateModes(args, previous, changed, cache) {
 		const cfg = providerConfig(args, id, cache);
 		if (!cfg.ok) throw new ApiError(cfg.error, 400, id);
 	}
-	if (draw && (changed.has("ImageProvider") || edited.has(draw)) && providerConfig(args, draw, cache).imageOnly === "provider" && !connectionStatus(args, cache.state ??= readState(), cache).testedProviders.includes(draw)) {
+	if (draw && (changed.has("ImageProvider") || edited.has(draw)) && (view.imageProviders[draw]?.only || providerConfig(args, draw, cache).imageOnly === "provider") && !view.testedProviders.includes(draw)) {
 		throw new ApiError("请先在该配置中通过绘图测试。", 400, draw, "image");
 	}
 	const active = new Set();
@@ -128,7 +133,7 @@ function validateModes(args, previous, changed, cache) {
 		const provider = task === "chat" ? "Provider" : prefix + "Provider";
 		const reassigned = changed.has(provider) && args[provider] !== previous[provider];
 		const modelChanged = edited.has(cfg.provider) || reassigned || (!args[provider] && changed.has("Provider"));
-		if (cfg.imageOnly && modelChanged) throw new ApiError(`${name}：${cfg.error}`, 400, cfg.provider, task);
+		if (modelChanged && (cfg.imageOnly || view.imageProviders[cfg.provider]?.only)) throw new ApiError(`${name}：${cfg.error || "该模型仅用于绘图。"}`, 400, cfg.provider, task);
 		if (!cfg.ok) continue;
 		const tools = modeTarget(args, task) === "chat" && !!cfg.image?.ok;
 		const toolsChanged = task === "chat" && tools !== (isEnabled(previous, "chat") && !!resolveImageConfig(previous)?.ok);
@@ -138,7 +143,7 @@ function validateModes(args, previous, changed, cache) {
 		if (issue) throw new ApiError(`${name}：${issue}`, 400, cfg.provider, task);
 	}
 	for (const id of edited.keys()) {
-		if (active.has(id)) continue;
+		if (active.has(id) || view.imageProviders[id]?.only) continue;
 		const cfg = providerConfig(args, id, cache);
 		if (!cfg.ok) continue;
 		const { conflict } = checkModes(cfg, false, modeContext(cfg, cache));
@@ -190,9 +195,20 @@ export function save({ set = {}, remove = [], panel = false }) {
 	const issue = validateBalanceSettings(args);
 	if (issue) throw new ApiError(issue);
 	const cache = {};
-	validateModes(args, previous, new Set([...Object.keys(values), ...remove]), cache);
 	const view = buildView(snapshot, cache);
+	validateModes(args, previous, new Set([...Object.keys(values), ...remove]), cache, view);
 	if (panel) validateAssignments(view, args, previous);
-	persistSettings(snapshot);
+	// 只在添加模型或修改连接时合并该供应商。分组由本机按连接信息核对，不能由网页指定。
+	const groups = new Map();
+	for (const [id, connection] of Object.entries(view.providerGroups)) {
+		const prefix = PROVIDERS[id]?.arg ?? customName(parseProviderId(id), "");
+		const brand = PROVIDERS[args[prefix + "Builtin"] || id]?.label || TEMPLATE_NAMES[args[prefix + "Template"]] ||
+			(view.formats.find(f => f.id === args[prefix + "Format"]) || view.formats[0]).label;
+		const group = connection + brand;
+		if (!groups.has(group)) groups.set(group, []);
+		groups.get(group).push(prefix);
+	}
+	const edited = prefix => Object.hasOwn(values, prefix + "Key") || Object.hasOwn(values, prefix + "URL");
+	persistSettings(snapshot, [...groups.values()].filter(group => group.length > 1 && group.some(edited)));
 	return view;
 }

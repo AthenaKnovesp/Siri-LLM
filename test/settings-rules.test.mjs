@@ -22,7 +22,7 @@ test("三种提示词和面板均按 Unicode 码点计数", () => {
 
 test("固定规则覆盖模块参数及面板独有的服务商和任务设置", () => {
 	const modes = ["OpenAIAuthType", "OpenAIAccountId", "OpenAIAccountSpeed", "OpenAIFormat", "RelayProfile"];
-	const providers = Object.values(PROVIDERS).flatMap(({ arg, image }) => [arg + "Effort", arg + "Speed", ...(image ? [arg + "ImageModel"] : [])]);
+	const providers = Object.values(PROVIDERS).flatMap(({ arg, image }) => [arg + "Effort", arg + "Speed", ...(image ? [arg + "ImageModel", arg + "DrawModel"] : [])]);
 	assert.deepEqual([...SETTING_NAMES].sort(), [...ARGUMENTS.map(item => item.name), "CustomIds", "ComposeProvider", "VisionProvider", ...modes, ...providers].sort());
 	for (const field of [...modes, "Custom_abc_Profile"]) {
 		assert.ok(check(field, "invalid").error);
@@ -47,7 +47,7 @@ test("自定义服务商模板只接受已定义的模板编号或空字符串",
 
 test("拒绝写入旧配置名，思考、速度、绘图模型和内置副本品牌按原有规则校验", () => {
 	for (const prefix of ["OpenAI", "Relay", "Custom_abc_"]) {
-		for (const [field, value] of [["Effort", "high"], ["Speed", "fast"], ["ImageModel", "image-1"]]) {
+		for (const [field, value] of [["Effort", "high"], ["Speed", "fast"], ["ImageModel", "image-1"], ["DrawModel", "alias"]]) {
 			assert.deepEqual(check(prefix + field, " " + value + " "), { value });
 			assert.deepEqual(check(prefix + field, ""), { value: "" });
 		}
@@ -57,6 +57,7 @@ test("拒绝写入旧配置名，思考、速度、绘图模型和内置副本�
 		}
 		assert.match(check(prefix + "Name", "工作账号").error, /不认识的设置项/);
 		assert.ok(check(prefix + "ImageModel", "invalid model").error);
+		assert.ok(check(prefix + "DrawModel", "invalid model").error);
 	}
 	for (const name of ["ClaudeImageModel", "DeepSeekImageModel"]) assert.ok(check(name, "image").error);
 	for (const value of ["openai", "grok", "gemini", "deepseek", "claude", ""]) {

@@ -165,7 +165,7 @@ for (const { arg, label, image } of Object.values(PROVIDERS)) {
 	RULES[`${arg}Model`] = model(`${label} 的模型名称`);
 	RULES[arg + "Effort"] = effort;
 	RULES[arg + "Speed"] = speed;
-	if (image) RULES[arg + "ImageModel"] = RULES.ImageModel;
+	if (image) RULES[arg + "DrawModel"] = RULES[arg + "ImageModel"] = RULES.ImageModel;
 }
 
 /**
@@ -182,6 +182,7 @@ const CUSTOM_RULES = {
 	Effort: effort,
 	Speed: speed,
 	ImageModel: RULES.ImageModel,
+	DrawModel: RULES.ImageModel,
 	Format: raw => {
 		const text = raw.trim().toLowerCase();
 		return !text || FORMATS.some(item => item.id === text) ? ok(text) : fail(`接口格式只能选：${FORMATS.map(item => item.label).join("、")}。`);

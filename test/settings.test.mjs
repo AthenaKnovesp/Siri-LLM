@@ -4,7 +4,7 @@ import { setInput, surge } from "./surge-global.mjs";
 import { run as account } from "../src/panel/account.mjs";
 import { run as request } from "../src/siri/main.mjs";
 import { runPanel } from "../src/panel/panel.mjs";
-import { clearSettings, loadArgs, readSettings, saveSettings } from "../src/config/settings.mjs";
+import { clearSettings, loadArgs, persistSettings, readSettings, saveSettings, settingsSnapshot } from "../src/config/settings.mjs";
 import { argString, joinDeltas, parseFrames, reply, siriBody, startUpstream } from "./helpers.mjs";
 
 const KEY = "SiriLLMSettings";
@@ -51,6 +51,92 @@ test("saveSettings：合并写入、删掉指定项、全部删光后清掉存�
 test("saveSettings：同一项既要写入又要删除时，以删除为准", () => {
 	surge.reset();
 	assert.deepEqual(saveSettings({ set: { A: "1" }, remove: ["A"] }), {});
+});
+
+test("共享连接只合并指定组，删除来源后由同组剩余模型接手，独立参数不变", () => {
+	surge.reset();
+	globalThis.$argument = undefined;
+	const set = { CustomIds: "aaa,bbb,ccc,ddd,eee" };
+	for (const id of set.CustomIds.split(",")) {
+		set[`Custom_${id}_URL`] = "https://relay.test/v1";
+		set[`Custom_${id}_Key`] = "test-key";
+		set[`Custom_${id}_Model`] = id;
+	}
+	set.Custom_bbb_Speed = "fast";
+	set.Custom_ccc_Headers = "X-Route: own";
+	const record = () => JSON.parse(surge.store.get(KEY));
+	persistSettings(settingsSnapshot({ set }), [["Custom_aaa_", "Custom_bbb_", "Custom_ccc_"]]);
+	assert.deepEqual(readSettings(), set);
+	assert.deepEqual(record().references, { Custom_bbb_: "Custom_aaa_", Custom_ccc_: "Custom_aaa_" });
+	assert.equal(record().Custom_bbb_URL, undefined);
+	assert.equal(record().credentials.Custom_ccc_Key, undefined);
+	assert.equal(record().credentials.Custom_ccc_Headers.value, "X-Route: own");
+	assert.equal(record().Custom_ddd_URL, set.Custom_ddd_URL);
+	assert.equal(record().credentials.Custom_eee_Key.value, "test-key");
+	saveSettings({ set: { Timeout: "70" } });
+	assert.equal(record().references.Custom_ccc_, "Custom_aaa_");
+	saveSettings({ set: { CustomIds: "bbb,ccc,ddd,eee" } });
+	assert.deepEqual(record().references, { Custom_ccc_: "Custom_bbb_" });
+	assert.equal(record().credentials.Custom_bbb_Key.value, "test-key");
+	assert.equal(loadArgs().Custom_ccc_URL, set.Custom_aaa_URL);
+	assert.equal(loadArgs().Custom_bbb_Speed, "fast");
+	assert.throws(() => saveSettings({ set: { Custom_ccc_URL: "https://elsewhere.test" } }), /重新填写密钥/);
+	assert.throws(() => saveSettings({ set: { Custom_bbb_URL: "https://elsewhere.test" } }), /重新填写密钥/);
+	saveSettings({ set: { Custom_bbb_Key: "different" } });
+	assert.equal(loadArgs().Custom_ccc_Key, "different");
+	assert.equal(record().references.Custom_ccc_, "Custom_bbb_");
+	saveSettings({ set: { Custom_ccc_Key: "independent" } });
+	assert.equal(record().references, undefined);
+	assert.equal(loadArgs().Custom_bbb_Key, "different");
+	assert.equal(loadArgs().Custom_ccc_Key, "independent");
+});
+
+test("模块连接按来源读取，保留自定义配置时转交给组内模型", () => {
+	surge.reset();
+	const set = { CustomIds: "aaa,bbb", Custom_aaa_Model: "foo", Custom_bbb_Model: "bar" };
+	const first = { RelayURL: "https://first.test/v1", RelayKey: "first-key" };
+	globalThis.$argument = argString(first);
+	for (const id of ["aaa", "bbb"]) {
+		set[`Custom_${id}_URL`] = first.RelayURL;
+		set[`Custom_${id}_Key`] = first.RelayKey;
+	}
+	persistSettings(settingsSnapshot({ set }), [["Custom_aaa_", "Relay", "Custom_bbb_"]]);
+	assert.doesNotMatch(surge.store.get(KEY), /first-key|first\.test/);
+	assert.deepEqual(readSettings(), set);
+	globalThis.$argument = argString({ RelayURL: "https://second.test/v1", RelayKey: "second-key" });
+	assert.equal(loadArgs().Custom_aaa_Key, "second-key");
+	assert.equal(loadArgs().Custom_bbb_URL, "https://second.test/v1");
+	saveSettings({ set: { RelayURL: "https://new.test/v1", RelayKey: "new-key" } });
+	assert.equal(loadArgs().Custom_aaa_URL, "https://new.test/v1");
+	assert.equal(loadArgs().Custom_bbb_Key, "new-key");
+	assert.equal(JSON.parse(surge.store.get(KEY)).references.Custom_aaa_, "Relay");
+	saveSettings({ remove: ["RelayKey", "RelayURL"] });
+	assert.equal(loadArgs().Custom_bbb_Key, "second-key");
+	assert.equal(loadArgs().Custom_aaa_URL, "https://second.test/v1");
+	saveSettings({ set: { RelayURL: "", RelayKey: "" } });
+	assert.equal(loadArgs().Custom_aaa_Key, "second-key");
+	clearSettings({ keepCustom: true });
+	globalThis.$argument = undefined;
+	assert.equal(loadArgs().Custom_bbb_Key, "second-key");
+	assert.deepEqual(JSON.parse(surge.store.get(KEY)).references, { Custom_bbb_: "Custom_aaa_" });
+	clearSettings();
+	assert.equal(surge.store.has(KEY), false);
+});
+
+test("只接受存在的同品牌单层引用，不展开跨品牌、循环或畸形记录", () => {
+	surge.reset();
+	globalThis.$argument = argString({ OpenAIKey: "only-for-gpt" });
+	const data = { CustomIds: "aaa,bbb", Custom_aaa_Builtin: "openai" };
+	for (const references of [
+		{ Custom_bbb_: "OpenAI" }, { Custom_aaa_: ["OpenAI"] }, { Custom_aaa_: "Custom_missing_" },
+		{ Custom_aaa_: "Custom_bbb_", Custom_bbb_: "Custom_aaa_" }, { OpenAI: "OpenAI", Custom_aaa_: "OpenAI" },
+	]) {
+		saveRaw({ ...data, references });
+		assert.deepEqual(readSettings(), data);
+	}
+	saveRaw({ ...data, references: { Custom_aaa_: "OpenAI" } });
+	assert.equal(loadArgs().Custom_aaa_Key, "only-for-gpt");
+	globalThis.$argument = undefined;
 });
 
 test("clearSettings：清掉全部保存项，没有保存过时也不出错", () => {

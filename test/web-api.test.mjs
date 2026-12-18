@@ -120,7 +120,7 @@ test("旧配置名称不参与显示或保存，原有任务绑定和模型仍�
 	assert.deepEqual(readSettings(), settings);
 });
 
-test("新增模型：草稿沿用已保存的连接，保存时复制凭据并保留新型号，面板只返回脱敏地址", async () => {
+test("新增模型：草稿沿用已保存的连接，保存后可解析凭据和新型号，面板只返回脱敏地址", async () => {
 	fresh({});
 	const original = {
 		Provider: "relay", RelayURL: "https://relay-private.test/tenant", RelayKey: "secret-relay", RelayModel: "chat",
@@ -152,6 +152,35 @@ test("新增模型：草稿沿用已保存的连接，保存时复制凭据并�
 		Custom_two_Model: "reader", Custom_two_URL: original.Custom_abc_URL, Custom_two_Key: original.Custom_abc_Key,
 		Custom_two_Headers: original.Custom_abc_Headers, Custom_two_Body: '{"access_token":"secret-body","temperature":0.5}',
 	});
+});
+
+test("连接引用按界面品牌隔离，旧模板和等价地址合并后批量测试摘要不变", async () => {
+	fresh({});
+	const set = { CustomIds: "aaa,bbb,ccc" };
+	for (const id of set.CustomIds.split(",")) {
+		set[`Custom_${id}_Model`] = id;
+		set[`Custom_${id}_URL`] = id === "aaa" ? "https://relay.test" : "https://relay.test/v1/";
+		set[`Custom_${id}_Key`] = "shared-key";
+	}
+	set.Custom_bbb_Template = "blank-openai";
+	set.Custom_ccc_Format = "anthropic";
+	const saved = await api("save", { set });
+	assert.deepEqual(JSON.parse(surge.store.get("SiriLLMSettings")).references, { Custom_bbb_: "Custom_aaa_" });
+	assert.equal(saved.testRevision, buildView().testRevision);
+	await api("save", { set: { Custom_aaa_Key: "changed" } });
+	assert.equal(loadArgs().Custom_bbb_Key, "changed");
+	assert.equal(loadArgs().Custom_ccc_Key, "shared-key");
+});
+
+test("免密连接新增模型与整组改址可一起保存，不携带原站凭据", async () => {
+	fresh({});
+	await api("save", { set: { CustomIds: "aaa", Custom_aaa_URL: "https://old.test", Custom_aaa_Model: "a" } });
+	const url = "https://new.test/v1";
+	const set = { CustomIds: "aaa,bbb", Custom_aaa_URL: url, Custom_bbb_From: "custom:aaa", Custom_bbb_URL: url, Custom_bbb_Model: "b" };
+	await api("save", { set });
+	assert.equal(loadArgs().Custom_bbb_URL, url);
+	assert.equal(loadArgs().Custom_bbb_Key, undefined);
+	assert.deepEqual(JSON.parse(surge.store.get("SiriLLMSettings")).references, { Custom_bbb_: "Custom_aaa_" });
 });
 
 test("新增模型：草稿和保存均拒绝无效来源、已有目标、跨站及更换品牌，失败不写入", async () => {

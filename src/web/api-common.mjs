@@ -1,4 +1,4 @@
-import { resolveConfig } from "../config/config.mjs";
+import { normalizeRelayURL, resolveConfig } from "../config/config.mjs";
 import { buildImageRequest } from "../features/image.mjs";
 import { digest } from "../security/digest.mjs";
 import { accountScope, isQX } from "../security/chatgpt.mjs";
@@ -41,8 +41,9 @@ export const modeTarget = (args, task) => task === "chat" && !isEnabled(args, "c
 
 // 页面可能同时打开多份。按确认时的生效参数和登录归属核对，不随普通令牌轮换改变。
 export function testRevision(args, cache = {}) {
-	const settings = Object.keys(args).sort().map(key => {
-		const value = args[key];
+	// 合并连接引用后，相同地址的尾斜杠和未填写的密钥不应让刚保存的配置失效。
+	const settings = Object.keys(args).filter(key => !key.endsWith("Key") || args[key]).sort().map(key => {
+		const value = key === "RelayURL" || key.endsWith("_URL") ? normalizeRelayURL(args[key]) : args[key];
 		return isQX && value && key.endsWith("AccountId") ? [key, value, accountScope(value, cache)] : [key, value];
 	});
 	return digest(JSON.stringify(settings));

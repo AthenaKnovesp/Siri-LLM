@@ -75,7 +75,7 @@ export async function openPanel({ args = {}, app: tool, seed, runner, transport 
 		const card = panel.section(title);
 		if (title !== "模型供应商" || card.querySelector(".editor-mask")) return card;
 		const model = currentModel();
-		if (model) panel.button("取消").click();
+		if (model) panel.button("关闭").click();
 		const used = card.findAll(el => el.hasClass("provider-group")).map(el => el.querySelector(".l1").textContent);
 		panel.cardButton(title, "添加供应商").click();
 		const available = ["Grok", "Claude", "Gemini", "DeepSeek", "中转", "GPT"].find(name =>

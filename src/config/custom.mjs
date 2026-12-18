@@ -22,7 +22,7 @@ export const MAX_CUSTOM = 20;
 const ID = /^[a-z0-9]{3,12}$/;
 
 /** 每份自定义服务商有哪些设置项 */
-export const CUSTOM_FIELDS = ["Builtin", "AuthType", "AccountId", "AccountSpeed", "Template", "Format", "URL", "Key", "Model", "Effort", "Speed", "ImageModel", "Profile", "Vision", "UserAgent", "Headers", "Body", "TokensField", "BalanceURL", "BalancePath"];
+export const CUSTOM_FIELDS = ["Builtin", "AuthType", "AccountId", "AccountSpeed", "Template", "Format", "URL", "Key", "Model", "Effort", "Speed", "ImageModel", "DrawModel", "Profile", "Vision", "UserAgent", "Headers", "Body", "TokensField", "BalanceURL", "BalancePath"];
 const FIELD_NAME = new RegExp(`^Custom_([a-z0-9]{3,12})_(${CUSTOM_FIELDS.join("|")})$`);
 
 const FORMAT_IDS = ["openai", "responses", "anthropic", "azure"];

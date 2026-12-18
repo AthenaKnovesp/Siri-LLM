@@ -38,7 +38,7 @@ function mount(boot) {
 	let editingId = "";
 	let tested = [];
 	let toolProviders = [];
-	let visionProviders = [], imageProviders = {}, addresses = {}, providerGroups = {}, toolIssues = {}, targets;
+	let visionProviders = [], imageProviders = {}, declaredImages = {}, addresses = {}, providerGroups = {}, toolIssues = {}, targets;
 	let imageOnlyPattern;
 	let modeInfo = null;
 	let modeRequest = null;
@@ -111,6 +111,11 @@ function mount(boot) {
 	const pickProvider = (read, name) => providers(read).find(item => item.id === read(name)) || (read(name).startsWith("custom:") ? missingItem(read(name)) : null);
 	const provider = () => pickProvider(val, "Provider") || view.providers[0];
 	const editor = () => providers(val).find(item => item.id === editingId) || provider();
+	const manualImage = p => {
+		const model = val(modelName(p)).trim();
+		return p.image && !imageOnlyPattern.test(model) && declaredImages[p.id] !== model ? model : "";
+	};
+	const drawEnabled = p => !!val(p.arg + "DrawModel") && val(p.arg + "DrawModel") === manualImage(p);
 	const imageOnly = p => {
 		const model = val(modelName(p)).trim();
 		return !!(p.image || p.oauth) && (imageOnlyPattern.test(model) || imageProviders[p.id]?.only && imageProviders[p.id].model === model);
@@ -321,18 +326,17 @@ function mount(boot) {
 	// 绘图单独选模型，接管开关与对话共用。
 	const taskEnabled = prefix => featureOn(prefix === "Image" ? "chat" : taskId(prefix));
 	const testTasks = () => Object.keys(TASKS).filter(t => taskEnabled(t) && (t !== "Image" || val("ImageProvider"))).map(taskId);
+	const switchButton = (id, name, on, onclick) => h("button", {
+		role: "switch", class: "feature feature-" + id, "aria-label": name, "aria-checked": String(on), onclick,
+	}, h("span", { class: "switch", "aria-hidden": "true" }, h("span", { class: "knob" })));
 	const featureSwitch = id => {
 		const item = featureById(id);
-		return h("button", {
-			role: "switch", class: "feature feature-" + id, "aria-label": item.name,
-			"aria-checked": String(featureOn(id)),
-			onclick: () => {
-				edit(item.arg, featureOn(id) ? "0" : "1");
-				if (id === "chat") loadModes();
-				renderOne("hero");
-				chrome.page.querySelector(".feature-" + id).focus({ preventScroll: true });
-			},
-		}, h("span", { class: "switch", "aria-hidden": "true" }, h("span", { class: "knob" })));
+		return switchButton(id, item.name, featureOn(id), () => {
+			edit(item.arg, featureOn(id) ? "0" : "1");
+			if (id === "chat") loadModes();
+			renderOne("hero");
+			chrome.page.querySelector(".feature-" + id).focus({ preventScroll: true });
+		});
 	};
 	const modeSummary = (effort, speed) => h("p", { class: "eyebrow provider-modes" },
 		h("span", {}, "思考 " + modeLabel(effort)), SEP, h("span", {}, "响应 " + modeLabel(speed)));
@@ -465,6 +469,21 @@ function mount(boot) {
 
 	function finishEditor(cancel) {
 		ui.template = null;
+		if (ui.connection && !cancel) {
+			const source = editor();
+			for (const field of ["URL", "Key"]) {
+				const name = source.arg + field;
+				if (draft[name] === ui.before[name]) continue;
+				for (const p of ui.group.models) {
+					if (draft[name] === undefined) delete draft[p.arg + field];
+					else draft[p.arg + field] = draft[name];
+					if (draft[p.arg + "URL"] && draft[keyName(p)]) delete draft[p.arg + "From"];
+				}
+				tested = tested.filter(id => !ui.group.models.some(p => p.id === id));
+			}
+			syncBar();
+		}
+		ui.connection = false;
 		if (cancel) {
 			draft = ui.before;
 			editingId = editor().id;
@@ -480,7 +499,8 @@ function mount(boot) {
 		if (cancel || changes()) loadModes();
 	}
 
-	function switchEditor(id, adding = false, group) {
+	function switchEditor(id, adding = false, group, connection = false) {
+		ui.connection = connection;
 		ui.group = group;
 		ui.adding = adding;
 		ui.before ??= { ...draft };
@@ -507,18 +527,20 @@ function mount(boot) {
 	const passedBadge = item => badge(imageOnly(item) ? "绘图通过" : "对话通过", "good");
 	function showModels(group) {
 		ui.sheet = group;
-		const open = p => {
+		const open = (p, connection = false) => {
 			closeSheet();
-			switchEditor(p.id, false, group);
+			if (connection && p.oauth) return manageAccounts();
+			switchEditor(p.id, false, group, connection);
 		};
 		const rows = group.models.map(p => div("provider-item",
 			h("button", { class: "row provider", "data-id": p.id, "aria-current": p.id === editingId ? "true" : null, onclick: () => open(p) },
 				providerInfo(p), icon("chevron", 16)),
 			h("button", { class: "delete-provider", "aria-label": "删除" + p.label, title: "删除", onclick: () => removeModels([p]) }, icon("trash", 18))));
 		openSheet(group.label, null, [
+			linkButton("编辑", () => open(group.models.find(p => !val(p.arg + "From")) || group.models[0], true)),
 			h("button", { class: "link cleanup", "aria-label": "删除供应商", onclick: () => removeModels(group.models, group) }, "删除"),
 			linkButton("添加模型", () => addModel(group)),
-		]).append(list(rows));
+		], "关闭").append(list(rows));
 	}
 
 	const modelCard = () => {
@@ -677,13 +699,14 @@ function mount(boot) {
 				options: choicesOf({ responses: "Responses", openai: "Chat Completions" }),
 			}),
 		];
-		main.push(item.oauth && !item.account?.active ? staticRow("模型", ui.group ? "请先登录账号" : "请先登录并选择账号") :
+		if (ui.connection) main.push(...credentialRows(item));
+		else main.push(item.oauth && !item.account?.active ? staticRow("模型", ui.group ? "请先登录账号" : "请先登录并选择账号") :
 			textRow({ title: custom ? info.modelTitle : "模型", name: modelName(item), placeholder: !item.oauth && item.model || "必填", after: item.format !== "azure" && linkButton("选择", () => pickModel()) }));
-		const title = ui.group ? ui.adding ? "添加模型" : "模型设置" : "配置供应商";
+		const title = ui.connection ? "编辑供应商" : ui.group ? ui.adding ? "添加模型" : "模型设置" : "配置供应商";
 		return div("mask bottom editor-mask", h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
 			sheetHead(title,
 				div("editor-buttons", linkButton("取消", () => finishEditor(true)), linkButton("完成", () => finishEditor(false)))),
-			div("sheet-body", list(main), slot("modes"), slot("test"))));
+			div("sheet-body", list(main), !ui.connection && [slot("modes"), slot("test")])));
 	};
 
 	const imageModel = p => {
@@ -776,7 +799,8 @@ function mount(boot) {
 	const MODE_STATUS = { unknown: "待验证", documented: "官方文档", declared: "上游声明", tested: "实测通过", downgraded: "实测通过", unsupported: "不支持" };
 	const modeCard = () => {
 		const p = editor();
-		if (imageOnly(p)) return p.oauth ? foot("请选择对话模型。绘图需另配 API Key 或中转。") : list([]);
+		const model = manualImage(p);
+		if (imageOnly(p) && !model) return p.oauth ? foot("请选择对话模型。绘图需另配 API Key 或中转。") : list([]);
 		const rows = [];
 		for (const [field, title, suffix] of [["effort", "思考强度", "Effort"], ["speed", "响应速度", speedField(p)]]) {
 			const preset = modeInfo?.defaults?.[field];
@@ -787,7 +811,15 @@ function mount(boot) {
 			}
 			rows.push(selectRow({ title, name: p.arg + suffix, options, fallback: selectedMode(p, suffix) }));
 		}
-		const problem = [modeInfo?.conflict, modeInfo?.warning].filter(Boolean).join("\n");
+		if (ui.group && model) {
+			const enabled = drawEnabled(p);
+			rows.push(row(label("图片生成"), grow(), switchButton("image", "图片生成", enabled, () => {
+				edit(p.arg + "DrawModel", enabled ? "" : model);
+				if (!enabled && p.id === val("ImageProvider")) edit(p.arg + "ImageModel", model);
+				loadModes();
+			})));
+		}
+		const problem = [!imageOnly(p) && modeInfo?.conflict, modeInfo?.warning].filter(Boolean).join("\n");
 		if (problem) rows.unshift(row(grow(paragraph("err", problem))));
 		return list(rows);
 	};
@@ -795,17 +827,17 @@ function mount(boot) {
 	const testReply = (item, draw) => {
 		if (ui.testBusy) return wait(ui.testBusy !== item.id ? "其他模型正在测试。" : draw ? "正在生成测试图片，最多 55 秒。" : "正在等待模型回答，最多 50 秒。");
 		if (ui.testResult?.id !== item.id) return null;
-		return draw ? checkFeedback("draw", ui.testResult) : testResultRow(ui.testResult);
+		return ui.testResult.draw ? checkFeedback("draw", ui.testResult) : testResultRow(ui.testResult);
 	};
 	const testCard = () => {
 		const item = editor();
-		const draw = imageOnly(item);
+		const draw = imageOnly(item) && !manualImage(item);
 		if (draw && item.oauth) return list([]);
 		const tools = !draw && val("ImageProvider") && featureOn("chat");
 		const test = button({ text: draw ? "测试绘图" : "测试连接", primary: true, busy: ui.testBusy === item.id, disabled: !!ui.testBusy || !!ui.checking || item.oauth && !item.account?.active, glyph: draw ? "image" : "play", onclick: () => runTest() });
 		return list([
 			actionRow(test, tools && linkButton("测试工具组合", () => runTest(true)), !ui.testBusy && ui.testResult?.id !== editingId && tested.includes(editingId) && passedBadge(item)),
-			testReply(item, draw),
+			testReply(item, draw || drawEnabled(item)),
 		]);
 	};
 
@@ -817,7 +849,7 @@ function mount(boot) {
 		}, busy ? h("span", { class: "spin" }) : "测试");
 	};
 	const checkFeedback = (id, result) => {
-		const status = badge(result.ok ? "通过" : "未通过", result.ok ? "good" : "bad");
+		const status = badge(result.ok ? "通过" : result.draw ? "绘图未通过" : "未通过", result.ok ? "good" : "bad");
 		const model = [result.label, result.model].filter(Boolean).join(SEP);
 		const elapsed = result.ms === undefined ? "" : seconds(result.ms);
 		if (id === "draw") {
@@ -1113,6 +1145,7 @@ function mount(boot) {
 		toolProviders = result.toolProviders || [];
 		visionProviders = result.visionProviders || [];
 		imageProviders = result.imageProviders || {};
+		declaredImages = result.declaredImages || {};
 		addresses = result.addresses || {};
 		providerGroups = result.providerGroups || {};
 		toolIssues = result.toolIssues || {};
@@ -1180,7 +1213,7 @@ function mount(boot) {
 		if (ui.before) ui.before = rebase(ui.before);
 		const remaining = rebase(draft);
 		showSettings(result, remaining, editing);
-		if (editing && ui.before && !ui.group) {
+		if (editing && ui.before && (!ui.group || ui.connection)) {
 			// 只收起已经保存的凭据，等待期间重新输入的值及光标保留。
 			const item = editor();
 			for (const [name, title, hint] of [[keyName(item), "密钥", "已填写"], [item.arg + "URL", "地址", addresses[item.id]]]) {
@@ -1260,7 +1293,7 @@ function mount(boot) {
 
 	/** 只更新已保存的运行信息，保留草稿。 */
 	function applyRuntime(result) {
-		for (const key of ["status", "config", "stats", "history", "performance", "diagnostics", "accounts", "modes", "targets", "testedProviders", "toolProviders", "visionProviders", "imageProviders", "addresses", "providerGroups", "toolIssues"]) {
+		for (const key of ["status", "config", "stats", "history", "performance", "diagnostics", "accounts", "modes", "targets", "testedProviders", "toolProviders", "visionProviders", "imageProviders", "declaredImages", "addresses", "providerGroups", "toolIssues"]) {
 			if (Object.hasOwn(result, key)) view[key] = result[key];
 		}
 		if (!changes()) {
@@ -1328,7 +1361,7 @@ function mount(boot) {
 		const current = view;
 		const item = editor();
 		const id = item.id;
-		const draw = imageOnly(item);
+		const draw = !tools && (manualImage(item) ? drawEnabled(item) : imageOnly(item));
 		ui.testBusy = id;
 		ui.testResult = null;
 		renderTests();
@@ -1337,7 +1370,7 @@ function mount(boot) {
 		ui.testBusy = false;
 		if (!view) return;
 		// 等回复时用户可能已经修改、保存或放弃了草稿。
-		if (start === revision) ui.testResult = { ...result, id, draft: !!changes() };
+		if (start === revision) ui.testResult = { ...result, id, draw, draft: !!changes() };
 		renderTests();
 		if (draw || result.metrics) await loadModes();
 		if (view === current) reloadStatus();
@@ -1465,14 +1498,14 @@ function mount(boot) {
 		layer.querySelector(".sheet-mask")?.remove();
 	}
 
-	function openSheet(title, previewTrigger, action) {
+	function openSheet(title, previewTrigger, action, closeLabel = "取消") {
 		const body = div("sheet-body");
 		const trigger = previewTrigger || document.activeElement;
 		const dismiss = () => {
 			closeSheet();
 			trigger?.focus({ preventScroll: true });
 		};
-		const close = linkButton(previewTrigger ? "关闭" : "取消", dismiss);
+		const close = linkButton(previewTrigger ? "关闭" : closeLabel, dismiss);
 		const mask = h(
 			"div",
 			{

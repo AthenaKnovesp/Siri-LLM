@@ -36,7 +36,7 @@ const page = {
 	},
 };
 
-// ASCII 产物中的每个汉字占 6 字节。只抽取已经过 esbuild 消除死代码的长文案，
+// ASCII 产物中的每个汉字占 6 字节。抽取已消除死代码的长文案和重复字段名，
 // 用语法树区分字符串、对象属性、正则和模板，保留插值及原来的运行顺序。
 function pool(source, browser = false) {
 	const counts = new Map(), edits = [];
@@ -46,7 +46,8 @@ function pool(source, browser = false) {
 		const text = template ? node.value.cooked : node.type === "Literal" && parent.key !== node && !parent.directive ? node.value : null;
 		if (typeof text === "string") {
 			const nonAscii = /[^\x00-\x7f]/.test(text);
-			if (browser ? !template && (nonAscii || text.length >= 6) : nonAscii && JSON.stringify(text).length >= (template ? 7 : 5)) {
+			const repeated = !template && text.length >= 6;
+			if (repeated || (browser ? !template && nonAscii : nonAscii && JSON.stringify(text).length >= (template ? 7 : 4))) {
 				counts.set(text, (counts.get(text) || 0) + 1);
 				edits.push({ start: node.start, end: node.end, text, template });
 			}
@@ -58,11 +59,11 @@ function pool(source, browser = false) {
 	}
 	visit(parse(source, { ecmaVersion: "latest", sourceType: "module" }));
 	// 网页脚本直接复用重复字符串。长中文文案合并编码，每个汉字用 4 位十六进制代替 6 位转义。
-	const longLabel = text => text.length >= 6 && text.replace(/[\x00-\x7f]/g, "").length >= text.length * 0.8;
+	const longLabel = text => text.length >= 3 && text.replace(/[\x00-\x7f]/g, "").length >= text.length * 0.8;
 	const texts = new Map();
 	let code = "", offset = 0;
 	for (const { start, end, text, template } of edits.sort((a, b) => a.start - b.start)) {
-		if (browser && counts.get(text) < 2 && !longLabel(text)) continue;
+		if (counts.get(text) < 2 && (browser ? !longLabel(text) : !/[^\x00-\x7f]/.test(text))) continue;
 		if (!texts.has(text)) texts.set(text, texts.size);
 		const lookup = browser ? `panelLabel${texts.get(text)}` : `panelText[${texts.get(text)}]`;
 		code += source.slice(offset, start) + (template ? "${" + lookup + "}" : " " + lookup + " ");
