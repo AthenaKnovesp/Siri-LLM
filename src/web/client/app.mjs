@@ -430,7 +430,7 @@ function mount(boot) {
 			pass ? badge("放行", "muted") : ok ? badge("成功", "good") : badge("失败", "bad"),
 		];
 		return div("row block log",
-			metrics ? h("details", {},
+			!pass && metrics ? h("details", {},
 				h("summary", { class: "check-head" }, heading, icon("chevron", 16)),
 				paragraph("hint check-body", [label, modeDiagnostics(metrics, image)].filter(Boolean).join("\n")),
 			) : div("check-head", heading),
@@ -1027,7 +1027,8 @@ function mount(boot) {
 		}, grow(h("h2", {}, "诊断")));
 		if (!open) return h("section", { class: "card" }, head);
 		return h("section", { class: "card open" }, head,
-			list(diagnosticRows(view, backend).map(([name, value]) => staticRow(name, value))),
+			div("list diagnostic-fields", diagnosticRows(view, backend).map(([name, value, detail]) =>
+				staticRow(name, [value, detail && h("span", { class: "l2" }, detail)]))),
 			view.performance.length > 0 && div("row block", h("details", {},
 				h("summary", { class: "check-head" }, grow("近期模型表现"), icon("chevron", 16)),
 				div("performance-list", view.performance.map(group => paragraph("hint check-body", groupSummary(group)))))),

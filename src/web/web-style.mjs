@@ -126,7 +126,9 @@ button.row{border:0;background:none;text-align:left}
 .page[data-page=settings] .row.block{display:block}
 .page[data-page=settings] .cleanup-item>.ic{justify-self:end}
 .page[data-page=settings] .legal-fields .row{align-items:start;padding-block:12px}
-.page[data-page=settings] .legal-fields .value{white-space:normal;overflow:visible;text-overflow:clip}
+.page[data-page=settings] .diagnostic-fields .row{grid-template-columns:max-content minmax(0,1fr)}
+.page[data-page=settings] :is(.legal-fields,.diagnostic-fields) .value{white-space:normal;overflow:visible;text-overflow:clip}
+.diagnostic-fields .l2{display:block}
 .performance-list{display:grid;gap:10px}
 .page[data-page=settings] .performance-list .check-body{margin:0;white-space:pre-line;overflow:visible;text-overflow:clip}
 .account-variables{display:grid;gap:4px;margin-top:6px;font-size:.8rem;font-weight:400;line-height:1.5;color:var(--muted);white-space:normal;overflow-wrap:anywhere}

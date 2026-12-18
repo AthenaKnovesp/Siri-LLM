@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { test } from "node:test";
 import vm from "node:vm";
@@ -18,6 +19,7 @@ import { getSecret, putSecret, seedVault } from "./vault-fixtures.mjs";
  */
 const { outputFiles } = await build({ ...bundleOptions, write: false, logLevel: "silent" });
 const code = Object.fromEntries(outputFiles.map(file => [basename(file.path), file.text]));
+const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
 const SIRI_URL = `https://${SIRI_HOST}/v1/sessions/responses`;
 const ask = JSON.stringify(siriBody([{ type: "text", text: "嘿Siri你好" }]));
@@ -162,6 +164,56 @@ async function openQxPanel(qx) {
 		return JSON.parse(out.body);
 	};
 }
+
+test("Quantumult X：诊断仅取最近一条请求和账号响应的版本，刷新面板不会从更早记录补齐", async () => {
+	const qx = createQuantumultX();
+	const post = await openQxPanel(qx);
+	const t = Date.now();
+	const old = { t: t - 86_400_000, feature: "chat", ok: true, ms: 20, metrics: { version: "2.0.0" } };
+	const original = { name: "旧账号", version: "2.0.0", t: old.t };
+	qx.store.set("SiriLLM", JSON.stringify({ last: old, history: [old], lastAccount: original }));
+	const previous = await post("state");
+	assert.equal(previous.diagnostics.requestVersion, "2.0.0");
+	assert.equal(previous.diagnostics.accountVersion, "2.0.0");
+	for (const current of [
+		{ feature: "chat", ok: true, ms: 30 },
+		{ feature: "chat", ok: false, ms: 10, metrics: { version: "unknown" } },
+		{ feature: "vision", pass: true, baidu: true },
+		{ feature: "chat", pass: true, metrics: { version: "invalid" } },
+	]) {
+		const lastAccount = { name: "新账号", t };
+		qx.store.set("SiriLLM", JSON.stringify({ last: old, history: [{ ...current, t }, old], lastAccount }));
+		const refresh = await openQxPanel(qx);
+		for (const read of [post, refresh]) {
+			const state = await read("state");
+			assert.equal(state.history[1].metrics.version, "2.0.0");
+			assert.notEqual(state.history[0].when, previous.history[0].when);
+			assert.equal(state.diagnostics.requestVersion, undefined);
+			assert.equal(state.diagnostics.accountVersion, undefined);
+			assert.equal(state.status.lastAccount.name, "新账号");
+			assert.notEqual(state.status.lastAccount.when, previous.status.lastAccount.when);
+		}
+	}
+	const pass = { t, feature: "vision", baidu: true, pass: true, metrics: { version: "2.1.0", calls: 3, networkMs: 9 } };
+	qx.store.set("SiriLLM", JSON.stringify({ last: old, history: [pass, old], lastAccount: original }));
+	const forwarded = await post("state");
+	assert.deepEqual(forwarded.history[0].metrics, { version: "2.1.0" });
+	assert.equal(forwarded.diagnostics.requestVersion, "2.1.0");
+	const current = { ...old, t, metrics: { version: "2.1.0" } };
+	qx.store.set("SiriLLM", JSON.stringify({ last: current, history: [current, old], lastAccount: original }));
+	const mixed = await post("state");
+	assert.equal(mixed.diagnostics.requestVersion, "2.1.0");
+	assert.equal(mixed.diagnostics.accountVersion, "2.0.0");
+	const account = `https://${OAUTH_HOST}/gateway/oauth2/me`;
+	await run(qx, "SiriLLM.account.js", { method: "GET", url: account + "?check=1" });
+	assert.equal((await post("state")).diagnostics.accountVersion, "2.0.0", "探测不覆盖真实账号响应");
+	await run(qx, "SiriLLM.account.js", { method: "GET", url: account });
+	const updated = await post("state");
+	assert.equal(updated.diagnostics.accountVersion, version);
+	assert.notEqual(updated.status.lastAccount.when, previous.status.lastAccount.when);
+	assert.equal(updated.diagnostics.requestVersion, "2.1.0");
+	assert.equal(qx.calls.length, 0);
+});
 
 test("Quantumult X：设置面板——「反馈与申诉」跳到面板，页面知道自己在 QX 里，接口能读到 POST 的请求体并存进 $prefs", async () => {
 	const qx = createQuantumultX();
@@ -384,7 +436,10 @@ for (const [platform, create, argument] of [
 	["Stash", createStash, stashArgument(defaults)],
 ]) {
 	test(`${platform}：首次初始化后保存 GPT，账号响应禁止缓存、名称按平台默认模板生成，Siri 使用新模型`, async t => {
-		const up = await startFakeProvider({ chat: () => ({ body: { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "pong" }] }] } }) });
+		let reject = false;
+		const up = await startFakeProvider({ chat: () => reject
+			? { status: 401, body: { error: { message: "invalid key" } } }
+			: { body: { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "pong" }] }] } } });
 		t.after(() => up.close());
 		const env = create();
 		env.route = url => url.replace("https://api.openai.com", up.url);
@@ -435,6 +490,9 @@ for (const [platform, create, argument] of [
 		for (const res of [before, after]) assert.equal(res.headers["Cache-Control"], "no-store");
 
 		const state = await post("state", {});
+		assert.equal(state.version, version);
+		assert.equal(state.diagnostics.accountVersion, version);
+		assert.equal(state.diagnostics.requestVersion, undefined, "连接测试不代表正式 Siri 请求");
 		const { lastAccount } = state.status;
 		assert.deepEqual(Object.keys(lastAccount).sort(), ["name", "when"]);
 		assert.equal(lastAccount.name, saved.status.accountName);
@@ -446,10 +504,33 @@ for (const [platform, create, argument] of [
 		await run(env, "SiriLLM.request.js", { argument, body: ask });
 		assert.deepEqual(up.requests.map(r => r.url), ["/v1/responses", "/v1/responses"]);
 		assert.equal(up.requests[1].body.model, "gpt-6-luna");
-		const latest = (await post("state", {})).history[0];
+		const success = await post("state", {});
+		const latest = success.history[0];
 		assert.equal(latest.ok, true);
 		assert.equal(latest.model, "gpt-6-luna");
-		assert.deepEqual((await post("clear-stats", {})).status.lastAccount, lastAccount);
+		assert.equal(latest.metrics.version, version);
+		assert.equal(success.diagnostics.requestVersion, version);
+
+		reject = true;
+		await run(env, "SiriLLM.request.js", { argument, body: ask });
+		const failure = await post("state", {});
+		assert.equal(failure.history[0].ok, false);
+		assert.equal(failure.history[0].metrics.version, version);
+		assert.equal(failure.diagnostics.requestVersion, version);
+		assert.equal(up.requests.length, 3);
+
+		assert.equal((await post("save", { set: { EnableChat: "0" } })).ok, true);
+		env.route = url => url.replace(`https://${SIRI_HOST}`, up.url);
+		await run(env, "SiriLLM.request.js", { argument, body: ask });
+		const passed = await post("state", {});
+		assert.equal(passed.history[0].pass, true);
+		assert.deepEqual(passed.history[0].metrics, { version });
+		assert.equal(passed.diagnostics.requestVersion, version);
+		assert.equal(passed.diagnostics.accountVersion, version);
+		const cleared = await post("clear-stats", {});
+		assert.deepEqual(cleared.status.lastAccount, lastAccount);
+		assert.equal(cleared.diagnostics.requestVersion, undefined);
+		assert.equal(cleared.diagnostics.accountVersion, version);
 	});
 }
 

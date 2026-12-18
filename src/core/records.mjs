@@ -48,7 +48,11 @@ export function readRecord(value, test = false) {
 		entry.feature = feature;
 	}
 	if (value.baidu === true && feature === "vision") entry.baidu = true;
-	if (!test && value.pass === true && feature) return { ...entry, pass: true };
+	if (!test && value.pass === true && feature) {
+		// 放行也执行过请求脚本，但没有模型调用指标。
+		if (version(value.metrics?.version)) entry.metrics = { version: value.metrics.version };
+		return { ...entry, pass: true };
+	}
 	if (typeof ok !== "boolean" || !count(ms)) return;
 	entry.ok = ok;
 	entry.ms = ms;

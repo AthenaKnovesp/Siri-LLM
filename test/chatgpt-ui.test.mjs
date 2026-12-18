@@ -9,8 +9,11 @@ import { getSecret, putSecret, seedVault } from "./vault-fixtures.mjs";
 // 面板测试台会安装 Surge 环境。先注入 QX，以便共用真实的账号读取、草稿校验和连接测试。
 const qx = createQuantumultX();
 const { $task, $prefs } = qx.globals;
-Object.assign(globalThis, { $task, $prefs });
+// 模拟发布版注入的版本，用同一份真实状态检查放行记录和面板诊断。
+Object.assign(globalThis, { $task, $prefs, __SIRI_LLM_VERSION__: "1.2.3" });
 const { openPanel } = await import("./panel-harness.mjs");
+delete globalThis.__SIRI_LLM_VERSION__;
+const { recordPass } = await import("../src/core/state.mjs");
 const { buildView, handleApi } = await import("../src/web/web-api.mjs");
 const { fakePng } = await import("./helpers.mjs");
 const { readSettings, saveSettings } = await import("../src/config/settings.mjs");
@@ -602,31 +605,88 @@ test("QX 诊断默认折叠，隐藏账号详情，刷新时保留草稿并检�
 	qx.reset();
 	saveAccounts({ ...account, paused: true });
 	const calls = [];
+	let version = "1.2.3";
 	t.mock.method($task, "fetch", async request => {
 		calls.push(request.url);
-		return { statusCode: 200, body: '{"ok":true,"version":"1.2.3"}' };
+		return { statusCode: 200, body: JSON.stringify({ ok: true, version }) };
 	});
 	const panel = await openPanel({ app: "Quantumult X", seed: () => {
 		saveSettings({ set: settings });
 		qx.store.set("SiriLLM", JSON.stringify({
-			history: [{ ok: false, ms: 750, t: 50, feature: "chat", model: "gpt-z", metrics: { version: "1.2.1", stage: "network", category: "network_timeout", calls: 1 } }],
-			lastAccount: { name: "上次名称", t: 100, version: "1.2.2" },
+			history: [{ ok: false, ms: 750, t: new Date("2026-12-16T08:09:10").getTime(), feature: "chat", model: "gpt-z", metrics: { version: "1.2.1", stage: "network", category: "network_timeout", calls: 1 } }],
+			lastAccount: { name: "上次名称", t: new Date("2026-12-17T03:04:05").getTime(), version: "1.2.2" },
 		}));
 	} });
 	assert.equal(panel.section("诊断").querySelector(".card-head").getAttribute("aria-expanded"), "false");
 	panel.type(panel.input("通用", "等待秒数"), "97");
 	const section = panel.expand("诊断");
 	assert.deepEqual(calls, []);
-	const removed = /ChatGPT|用量暂停|账号名预览|上次账号响应|上次名称/;
+	const removed = /ChatGPT|用量暂停|账号名预览|上次账号响应|上次名称|请更新/;
 	assert.doesNotMatch(section.textContent, removed);
 	assert.match(section.textContent, /宿主网络超时/);
-	assert.match(section.textContent, /1\.2\.1.*1\.2\.2/);
-	panel.cardButton("诊断", "刷新诊断").click();
-	await panel.settle();
-	assert.deepEqual(calls, ["http://127.0.0.1:9999/siri-llm/oauth/status"]);
-	assert.equal(panel.value("诊断", "OAuth 已就绪"), "1.2.3");
+	assert.match(panel.value("诊断", "请求脚本"), /^1\.2\.1 · 与面板不同\s*上次请求 12-16 08:09$/);
+	assert.match(panel.value("诊断", "账号脚本"), /^1\.2\.2 · 与面板不同\s*上次响应 12-17 03:04:05$/);
+	assert.match(panel.value("诊断", "OAuth 后端"), /刷新/);
+	for (const [next, expected] of [
+		["1.2.3", /^已就绪 · 1\.2\.3$/],
+		["1.1.1", /^已就绪 · 1\.1\.1 · 与面板不同$/],
+		["invalid", /^未就绪/],
+	]) {
+		version = next;
+		panel.cardButton("诊断", "刷新诊断").click();
+		await panel.settle();
+		assert.match(panel.value("诊断", "OAuth 后端"), expected);
+		assert.equal(panel.hasRow("诊断", "OAuth 已就绪"), false);
+	}
+	assert.deepEqual(calls, Array(3).fill("http://127.0.0.1:9999/siri-llm/oauth/status"));
 	assert.doesNotMatch(panel.section("诊断").textContent, removed);
 	assert.equal(panel.input("通用", "等待秒数").value, "97");
 	assert.ok(panel.barShown());
 	assert.doesNotMatch(panel.section("诊断").textContent, /mock-access-token|mock-refresh-token|clientId|undefined/);
+});
+
+test("QX 诊断只读最新请求或放行，缺版本不能沿用旧版本，刷新保留草稿", async t => {
+	qx.reset();
+	const send = t.mock.method($task, "fetch", async () => ({ statusCode: 503, body: "{}" }));
+	const panel = await openPanel({ app: "Quantumult X" });
+	panel.expand("诊断");
+	assert.equal(panel.value("诊断", "请求脚本"), "暂无记录");
+	assert.equal(panel.value("诊断", "账号脚本"), "暂无记录");
+	panel.type(panel.input("通用", "等待秒数"), "97");
+	const old = { ok: true, t: new Date("2026-12-05T11:22:33").getTime(), ms: 300, feature: "chat", metrics: { version: "0.9.0" } };
+	const recent = new Date("2026-12-18T20:21:22").getTime();
+	for (const [record, expected] of [
+		[{ ok: true, ms: 20, metrics: { calls: 1 } }, /^未记录版本\s*上次请求 12-18 20:21$/],
+		[{ pass: true }, /^未记录版本\s*上次放行 12-18 20:21$/],
+		[{ pass: true, metrics: { version: "1.2.3" } }, /^1\.2\.3\s*上次放行 12-18 20:21$/],
+	]) {
+		qx.store.set("SiriLLM", JSON.stringify({
+			last: old, history: [{ ...record, feature: "chat", t: recent }, old],
+			lastAccount: { name: "旧版账号名", t: recent },
+		}));
+		panel.cardButton("诊断", "刷新诊断").click();
+		await panel.settle();
+		assert.match(panel.value("诊断", "请求脚本"), expected);
+		assert.match(panel.value("诊断", "账号脚本"), /^未记录版本\s*上次响应 12-18 20:21:22$/);
+		assert.doesNotMatch(panel.section("诊断").textContent, /0\.9\.0|旧版账号名|请更新/);
+	}
+	assert.equal(send.mock.callCount(), 3);
+	for (const call of send.mock.calls) assert.equal(call.arguments[0].url, "http://127.0.0.1:9999/siri-llm/oauth/status");
+	assert.equal(panel.input("通用", "等待秒数").value, "97");
+	assert.ok(panel.barShown());
+});
+
+test("QX 新版放行记录带请求脚本版本，最近请求不显示模型调用详情", async t => {
+	qx.reset();
+	t.mock.method(Date, "now", () => new Date("2026-12-18T20:21:22").getTime());
+	recordPass("vision", true);
+	assert.deepEqual(JSON.parse(qx.store.get("SiriLLM")).history[0].metrics, { version: "1.2.3" });
+	const panel = await openPanel({ app: "Quantumult X" });
+	const row = panel.section("最近请求").querySelector(".log");
+	assert.match(row.textContent, /原样交给百度/);
+	assert.doesNotMatch(row.textContent, /模型调用|调用次数|未发送模型请求/);
+	assert.ok(!row.querySelector("details"));
+	panel.expand("诊断");
+	assert.match(panel.value("诊断", "请求脚本"), /^1\.2\.3\s*上次放行 12-18 20:21$/);
+	assert.equal(qx.calls.length, 0);
 });

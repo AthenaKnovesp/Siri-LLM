@@ -106,7 +106,8 @@ export function recordRequest(result) {
  */
 export function recordPass(feature, baidu = false) {
 	const state = readState();
-	return patchState({ passed: (state.passed ?? 0) + 1, history: pushHistory(state.history, { pass: true, feature, ...(baidu && { baidu }), t: Date.now() }) }, state);
+	const entry = { pass: true, feature, ...(baidu && { baidu }), t: Date.now(), ...(VERSION && { metrics: { version: VERSION } }) };
+	return patchState({ passed: (state.passed ?? 0) + 1, history: pushHistory(state.history, entry) }, state);
 }
 
 /** 各配置通过的连接指纹。 */

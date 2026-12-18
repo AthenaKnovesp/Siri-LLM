@@ -64,11 +64,15 @@ export function modeDiagnostics(m, image = false) {
 export function diagnosticRows(view, backend) {
 	const { diagnostics: info, accounts, history, version } = view;
 	const rows = [["面板版本", (version || "开发版") + SEP + info.platform]];
-	const showVersion = (name, value) => rows.push([name, !value ? "暂无记录" : value + (version && version !== value ? "，版本不一致，请更新" : "")]);
-	showVersion("请求脚本", info.requestVersion);
-	showVersion("账号脚本", info.accountVersion);
+	const compared = value => value + (version && version !== value ? SEP + "与面板不同" : "");
+	// 版本和时间必须来自同一次执行。刷新诊断不会运行请求或账号脚本。
+	const recorded = (name, value, event, when) => rows.push([
+		name, value ? compared(value) : when ? "未记录版本" : "暂无记录", when && event + " " + when,
+	]);
+	recorded("请求脚本", info.requestVersion, history[0]?.pass ? "上次放行" : "上次请求", history[0]?.when);
+	recorded("账号脚本", info.accountVersion, "上次响应", view.status.lastAccount?.when);
 	if (accounts) {
-		if (backend?.ready) showVersion("OAuth 已就绪", backend.version);
+		if (backend?.ready) rows.push(["OAuth 后端", "已就绪" + SEP + compared(backend.version)]);
 		else rows.push(["OAuth 后端", backend ? "未就绪，请检查主配置" : "点刷新诊断检查"]);
 	}
 	const timeout = history.find(item => item.metrics?.category?.endsWith("_timeout"));

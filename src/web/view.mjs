@@ -343,7 +343,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache = {}) {
 		targets: taskTargets(args, cache, modes),
 		testRevision: testRevision(args, cache),
 		diagnostics: {
-			platform: APP, requestVersion: records.find(item => item.metrics?.version)?.metrics.version, accountVersion: state.lastAccount?.version,
+			platform: APP, requestVersion: records[0]?.metrics?.version, accountVersion: state.lastAccount?.version,
 			accountReadFailed: !!cache.accountReadFailed, cacheFailed: !!cache.cacheFailed,
 			stateFailed: !!state.readFailed, storageIssue: lastStorageIssue(),
 		},

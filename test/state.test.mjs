@@ -198,6 +198,18 @@ test("recordPass：只累加放行次数、留一条记录；不算成功也不�
 	assert.ok(state.history[0].t > 0);
 });
 
+test("放行历史只保留有效脚本版本，忽略伪造的模型指标与凭据", () => {
+	surge.reset();
+	const entry = { pass: true, feature: "vision", baidu: true, t: 100 };
+	const extra = { calls: 3, category: "auth", stage: "network", authType: "apikey", chatModel: "private-model", token: "private-value" };
+	for (const version of [undefined, null, ["1.2.3"], "1.2", "1.2.3\nsecret", "12345.2.3", "1.2.3"]) {
+		const row = { ...entry, model: "private-model", error: "private-value", metrics: { ...extra, version } };
+		surge.store.set("SiriLLM", JSON.stringify({ history: [row] }));
+		const expected = version === "1.2.3" ? { ...entry, metrics: { version } } : entry;
+		assert.deepEqual(readState().history, [expected]);
+	}
+});
+
 test("resetStats：放行次数和请求记录也一起清掉", () => {
 	surge.reset();
 	recordRequest({ ok: true, kind: "text", ms: 1, chars: 1 });
