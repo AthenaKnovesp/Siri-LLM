@@ -134,11 +134,17 @@ const newer = (time, started) => time > started && time <= Date.now();
 export function recordTest({ ok, ms, provider, model, configId, connectionId, error, pending }, savedIds, started = Date.now()) {
 	const test = readRecord({ ok, ms, provider, model, configId, t: started, pending: !!pending, error }, true);
 	if (!test) return false;
+	return recordConnection(provider, connectionId, savedIds, started, test);
+}
+
+/** 任务通过和单独测试共用连接资格，只有单独测试更新原生面板的最近测试。 */
+export function recordConnection(provider, connectionId, savedIds, started, test) {
 	const state = readState();
 	const starts = state.connectionStarts ?? [];
 	if (cleared(state, started) || newer(starts.find(entry => entry.id === connectionId)?.t, started)) return true;
-	const latest = newer(state.test?.t, started) ? state.test : test;
+	const latest = !test || newer(state.test?.t, started) ? state.test : test;
 	if (!shortText(provider) || !fingerprint(connectionId)) return patchState({ test: latest }, state);
+	const ok = !test || test.ok;
 	const cache = {};
 	const connectionStarts = retain([{ id: connectionId, t: started }, ...starts.filter(entry => entry.id !== connectionId)], savedIds, cache);
 	const entries = (state.connections ?? []).filter(entry => entry.provider !== provider || entry.id !== connectionId);
@@ -152,17 +158,17 @@ export function readImageTests({ imageTests }) {
 	return imageTests.slice(0, KEEP_CONNECTIONS).filter(entry =>
 		fingerprint(entry?.id) && typeof entry.ok === "boolean" &&
 		(entry.provider === undefined || shortText(entry.provider)))
-		.map(({ id, ok, provider, t }) => ({ id, ok, ...(provider && { provider }), ...(stamp(t) && { t }) }));
+		.map(({ id, ok, provider, t, assigned }) => ({ id, ok, ...(provider && { provider }), ...(stamp(t) && { t }), ...(assigned === true && { assigned }) }));
 }
 
-/** 绘图按实际请求记录。只有在配置编辑器测过的绘图连接才标记供应商，供纯绘图任务分配。 */
-export function recordImageTest(id, ok, editingProvider, savedIds, started) {
+/** 绘图按实际请求记录，任务与编辑器按同一个供应商和绘图指纹核对。 */
+export function recordImageTest(id, ok, providerId, savedIds, started, assigned = false) {
 	const state = readState();
 	const previous = state.imageTests ?? [];
 	const last = previous.find(entry => entry.id === id);
 	if (cleared(state, started) || newer(last?.t, started)) return true;
-	const provider = ok ? editingProvider ?? last?.provider : undefined;
-	const entries = [{ id, ok, provider, t: started }, ...previous.filter(item => item.id !== id)];
+	const provider = ok ? providerId ?? last?.provider : undefined;
+	const entries = [{ id, ok, provider, t: started, ...(assigned && { assigned }) }, ...previous.filter(item => item.id !== id)];
 	const imageTests = retain(entries, savedIds);
 	return patchState({ imageTests }, state) && imageTests.some(entry => entry.id === id);
 }

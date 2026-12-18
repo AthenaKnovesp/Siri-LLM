@@ -785,7 +785,7 @@ test("Quantumult X：ChatGPT 判断绘图意图，只有绘图请求才使用中
 	login(qx);
 	const calls = [];
 	const relay = "https://relay.example.org/v1";
-	const values = { ...chatSettings, ImageProvider: "relay", RelayURL: relay, RelayKey: "drawing-secret" };
+	const values = { ...chatSettings, OpenAIAccountSpeed: "fast", OpenAIEffort: "low", ImageProvider: "relay", RelayURL: relay, RelayKey: "drawing-secret" };
 	let draw = false;
 	qx.globals.$task.fetch = async request => {
 		calls.push(request);
@@ -799,6 +799,8 @@ test("Quantumult X：ChatGPT 判断绘图意图，只有绘图请求才使用中
 	};
 	const catalog = await post("models", { target: "image", values });
 	assert.deepEqual(catalog.models, ["chat", "gpt-image-1", "gpt-image-2"]);
+	assert.ok((await post("test", { values })).ok);
+	assert.equal(JSON.parse(calls[1].body).tools, undefined);
 	const saved = await post("save", { set: { ...values, RelayImageModel: "gpt-image-2" } });
 	assert.equal(saved.status.accountName, "ChatGPT · a...@example.org");
 	assert.equal(joinDeltas(parseFrames((await run(qx, "SiriLLM.request.js", { body: ask })).body)).json.content, "你好");
@@ -808,13 +810,18 @@ test("Quantumult X：ChatGPT 判断绘图意图，只有绘图请求才使用中
 	assert.equal(joinDeltas(frames).json.content, "一只企鹅");
 	assert.ok(frames.some(frame => frame.event.endsWith("images[].added")));
 	const chat = "https://api.openai.com/v1/responses";
-	assert.deepEqual(calls.map(r => r.url), [relay + "/models", chat, chat, relay + "/images/generations"]);
+	assert.deepEqual(calls.map(r => r.url), [relay + "/models", chat, chat, chat, relay + "/images/generations"]);
 	for (const request of calls) {
 		assert.equal(request.headers.Authorization, request.url === chat ? "Bearer mock-access" : "Bearer drawing-secret");
 		assert.doesNotMatch(JSON.stringify(request), request.url === chat ? /drawing-secret/ : /mock-access/);
 	}
-	assert.equal(JSON.parse(calls[2].body).tools[0].tools[0].name, "generate_image");
-	assert.deepEqual(JSON.parse(calls[3].body), { model: "gpt-image-2", prompt: "a penguin" });
+	for (const { body } of calls.slice(2, 4)) {
+		const data = JSON.parse(body);
+		assert.equal(data.tools[0].tools[0].name, "generate_image");
+		assert.equal(data.service_tier, "priority");
+		assert.equal(data.reasoning.effort, "low");
+	}
+	assert.deepEqual(JSON.parse(calls[4].body), { model: "gpt-image-2", prompt: "a penguin" });
 });
 
 test("Quantumult X：订阅 Fast 降档且思考回执缺失或不同时，试测通过即可分配，Siri 保留所选档位", async () => {

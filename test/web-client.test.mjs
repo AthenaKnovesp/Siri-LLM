@@ -106,11 +106,17 @@ test("概览：任务显示型号、供应商图标和思考与响应档位，�
 	assert.deepEqual(panel.calls.map(c => c.action), ["state"]);
 });
 
-test("概览：不支持识图的模型保留其分配，并提示能力限制", async () => {
+test("概览：保留不支持识图的模型分配，能力限制只显示在具体型号测试区", async () => {
 	const panel = await openPanel({ args: { ...GROK, VisionProvider: "deepseek", DeepSeekKey: "key", DeepSeekModel: "deepseek-v4-pro" } });
 	const vision = panel.row("任务模型", "识图");
 	assert.equal(vision.querySelector(".big").textContent, "deepseek-v4-pro");
-	assert.equal(vision.querySelector(".err").textContent, "当前模型不支持识图");
+	assert.doesNotMatch(vision.textContent, /不支持识图/);
+	assert.doesNotMatch(panel.section("任务分配").textContent, /不支持识图/);
+	panel.section("模型供应商").findAll(el => el.hasClass("provider-group") && el.textContent.includes("DeepSeek"))[0].click();
+	assert.doesNotMatch(panel.sheet().textContent, /不支持识图/);
+	panel.sheet().querySelector(".provider").click();
+	await panel.settle();
+	assert.equal(panel.cardButton("模型供应商", "测试连接").parent.parent.querySelector(".reply").textContent, "当前模型不支持识图");
 });
 
 test("识图分配不会把明确不支持图片的对话模型列为可跟随的选项", async () => {
@@ -123,7 +129,7 @@ test("识图分配不会把明确不支持图片的对话模型列为可跟随�
 	} });
 	const options = panel.select("任务分配", "识图").children;
 	assert.deepEqual(options.filter(o => !o.disabled).map(o => o.value), ["grok"]);
-	assert.match(options.find(o => o.value === "").textContent, /不支持识图/);
+	assert.equal(options.find(o => o.value === "").textContent, "跟随对话");
 	assert.equal(panel.barShown(), false);
 	assert.deepEqual(surge.calls.map(call => call.url), ["https://api.deepseek.com/user/balance"]);
 });
@@ -155,12 +161,12 @@ test("概览：账号记录和草稿不会替代已保存的任务模型", async
 	assert.equal(panel.input("模型供应商", "模型").value, "draft-model");
 });
 
-test("概览：缺少密钥时任务行和右上角都标明未配置，并在任务下方说明原因", async () => {
+test("概览：缺少密钥时任务行和右上角都只标明未配置", async () => {
 	const panel = await openPanel({ args: { Provider: "claude" } });
 	const hero = panel.hero();
 	assert.equal(hero.querySelector(".badge"), null);
 	assert.equal(panel.heroValue("对话"), "未配置");
-	assert.equal(hero.querySelector(".banner").textContent, "Claude 的密钥没填。请在「模型设置」中修改并保存。");
+	assert.doesNotMatch(hero.textContent, /密钥没填/);
 	assert.ok(hero.findAll(element => element.hasClass("value") && element.hasClass("bad")).length > 0);
 	assert.deepEqual(panel.pill(), { text: "未配置", tone: "bad" });
 	assert.equal(panel.app.querySelector(".sub").textContent, panel.page());
@@ -173,10 +179,10 @@ test("概览：未填密钥的可用中转正常列出模型，不标红", async
 	assert.equal(panel.hero().querySelector(".badge"), null);
 });
 
-test("概览：其他服务商有密钥时只提示检查，不代替用户切换", async () => {
+test("概览：其他服务商有密钥时不在概览报错或自动切换", async () => {
 	const panel = await openPanel({ app: "Quantumult X", seed: () => saveSettings({ set: { ClaudeKey: "hidden-key" } }) });
 	assert.equal(panel.page(), "概览");
-	assert.match(panel.hero().querySelector(".banner").textContent, /其他供应商已填写密钥/);
+	assert.equal(panel.hero().querySelector(".banner"), null);
 	panel.button("模型设置").click();
 	assert.equal(panel.page(), "模型");
 	assert.equal(panel.value("模型供应商", "供应商"), "Grok");
@@ -196,7 +202,7 @@ test("概览：覆盖模块参数后仍隐藏来源、密钥和单项恢复操�
 	assert.deepEqual(panel.calls.map(c => c.action), ["state"]);
 });
 
-test("概览：「统计数据」显示成功率（带进度条和颜色）、请求数、平均耗时；「最近请求」从新到旧，放行的标灰、失败的标红并带原因", async () => {
+test("概览：「统计数据」显示成功率（带进度条和颜色）、请求数、平均耗时；「最近请求」从新到旧，放行的标灰、失败的只标记状态", async () => {
 	const panel = await openPanel({ args: GROK, seed: seedHistory });
 	const tiles = panel.tiles();
 	assert.deepEqual(Object.keys(tiles), ["成功率", "请求", "余额", "平均耗时"]);
@@ -225,7 +231,8 @@ test("概览：「统计数据」显示成功率（带进度条和颜色）、�
 	);
 	assert.match(log[0].detail, /^\d\d-\d\d \d\d:\d\d · 原样交给千问$/);
 	assert.match(log[1].detail, /^\d\d-\d\d \d\d:\d\d · 1\.0 秒$/);
-	assert.equal(log[1].error, "上游返回 429：请求太频繁");
+	assert.equal(log[1].error, "");
+	assert.doesNotMatch(panel.section("最近请求").textContent, /上游返回 429/);
 	assert.match(log[3].detail, /^\d\d-\d\d \d\d:\d\d · 2\.0 秒 · 168 字$/);
 	assert.equal(log[2].error, "");
 	const recent = panel.section("最近请求");
@@ -264,7 +271,7 @@ test("概览：成功率的颜色——90% 以上绿色、60% 以下红色；还
 	assert.deepEqual(await rate(0, 0), { value: "—", note: "还没有请求", tone: null });
 });
 
-test("概览：收起请求详情时仍显示失败原因，错误内容只作为纯文本展示", async () => {
+test("概览：最近请求保留失败状态和耗时，不展示模型报错原文", async () => {
 	const panel = await openPanel({
 		args: GROK,
 		seed: () => recordRequest(record("chat", { ok: false, metrics: { calls: 1, modelMs: 500 }, error: "<img src=x onerror=alert(1)><script>1</script>" })),
@@ -273,7 +280,8 @@ test("概览：收起请求详情时仍显示失败原因，错误内容只作�
 	assert.equal(details.getAttribute("open"), null);
 	assert.equal(details.querySelector(".err"), null);
 	assert.match(details.querySelector(".check-body").textContent, /调用 1 次 · 模型 500 ms/);
-	assert.equal(panel.log()[0].error, "<img src=x onerror=alert(1)><script>1</script>");
+	assert.equal(panel.log()[0].error, "");
+	assert.equal(panel.log()[0].badge, "失败");
 	assert.equal(panel.count("IMG"), 0);
 	assert.equal(panel.count("SCRIPT"), 0);
 });
@@ -374,7 +382,9 @@ test("概览：按页面顺序测试对话、绘图、写作和识图，分别�
 	assert.equal(panel.hero().querySelector(".connection"), null);
 	assert.equal(panel.button("测试连接").disabled, false);
 	const { test, connections, imageTests } = readState();
-	assert.deepEqual([test, connections, imageTests], [undefined, undefined, undefined]);
+	assert.equal(test, undefined);
+	assert.deepEqual(connections.map(entry => entry.provider).sort(), ["claude", "gemini", "relay"]);
+	assert.deepEqual(imageTests.map(entry => [entry.provider, entry.ok]), [["grok", true]]);
 	panel.button("模型设置").click();
 	assert.equal(panel.page(), "模型");
 });
@@ -951,7 +961,8 @@ test("模型页只测当前供应商，概览独立判断各项，写作失败�
 	await panel.approveBatch();
 	await panel.settle();
 	assert.deepEqual(statuses(), ["测试通过", undefined, "未通过", "测试通过"]);
-	assert.match(panel.hero().textContent, /未收到正文和三条写作建议/);
+	assert.doesNotMatch(panel.hero().textContent, /未收到正文和三条写作建议/);
+	assert.match(panel.row("任务分配", "写作").textContent, /未收到正文和三条写作建议/);
 	assert.match(panel.heroValue("最近测试"), /^2\/3 通过/);
 	assert.ok(panel.hero().querySelector(".last-test").querySelector(".value").hasClass("bad"));
 	assert.equal(panel.value("模型供应商", "供应商"), "Grok");
@@ -1136,15 +1147,15 @@ test("GPT 目录的 9 个型号全部可选，每系最新只标记 Astra、Sol�
 	assert.equal(gets.length, 1);
 });
 
-test("选择模型：出错时显示原因；点「取消」或点遮罩收起，点弹层里面不收起", async t => {
+test("选择模型：出错时仅在型号的测试按钮下显示原因，点「取消」或点遮罩收起，点弹层里面不收起", async t => {
 	const up = await startFakeProvider({ other: () => ({ status: 403, body: { error: { message: "没有权限" } } }) });
 	t.after(() => up.close());
 	const panel = await openPanel({ args: { Provider: "relay", RelayURL: `${up.url}/v1`, RelayModel: "m1" } });
 	panel.go("模型");
 	panel.cardButton("模型供应商", "选择").click();
 	await panel.settle();
-	assert.ok(panel.sheet().querySelector(".sheet-note").hasClass("bad"));
-	assert.match(panel.sheet().textContent, /上游返回 403：没有权限/);
+	assert.doesNotMatch(panel.sheet().textContent, /上游返回 403/);
+	assert.match(panel.cardButton("模型供应商", "测试连接").parent.parent.textContent, /上游返回 403：没有权限/);
 
 	panel.sheet().querySelector(".sheet").dispatch("click");
 	assert.ok(panel.sheet(), "点弹层里面不收起");

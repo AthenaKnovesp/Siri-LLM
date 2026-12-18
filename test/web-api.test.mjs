@@ -434,6 +434,9 @@ test("state：绘图配置的问题单独说明，不受对话配置是否完整
 test("临时测试标记只接受布尔值，错误输入不会发送请求", async () => {
 	fresh({ Provider: "openai", OpenAIKey: "test", ImageProvider: "openai" });
 	for (const action of ["test", "draw"]) await rejects(api(action, { temporary: "false" }), 400, /布尔值/);
+	for (const body of [{ chatPassed: true }, { temporary: true, capability: "context", chatPassed: "false" }, { temporary: true, capability: "vision", chatPassed: true }]) {
+		await rejects(api("test", body), 400, /普通对话/);
+	}
 	assert.equal(surge.calls.length, 0);
 });
 
@@ -913,6 +916,24 @@ test("多选副本只复用相同接口和凭据的图片输出声明，不继�
 	assert.equal(readSettings().ImageProvider, undefined);
 });
 
+test("同组目录隐藏图片生成开关后，旧开关值不会要求对话型号验证绘图工具", async t => {
+	const args = {
+		Provider: "relay", RelayURL: "https://relay.test/v1", RelayModel: "alias", RelaySpeed: "fast", RelayDrawModel: "alias",
+		CustomIds: "copy", Custom_copy_Model: "other", Custom_copy_URL: "https://relay.test/v1",
+		ImageProvider: "openai", OpenAIKey: "image-key", OpenAIModel: "gpt-image-2",
+	};
+	fresh(args);
+	saveCatalog(resolveConfig({ ...args, Provider: "custom:copy" }), { t: Date.now(), ids: ["alias"], capabilities: { alias: { image: false } } });
+	const calls = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, '{"choices":[{"message":{"content":"7319"}}]}'));
+	assert.equal(buildView().declaredImages.relay, "alias");
+	assert.equal(buildView().targets.chat.checkTools, undefined);
+	assert.ok((await api("test", { temporary: true })).ok);
+	assert.ok((await api("test", { temporary: true, chatPassed: true, capability: "context" })).ok);
+	assert.deepEqual(calls.map(r => JSON.parse(r.body).tools), [undefined, undefined]);
+	assert.deepEqual(buildView().toolProviders, ["relay"]);
+	assert.equal(buildView().targets.chat.issue, undefined);
+});
+
 test("公开绘图型号清单支持厂商前缀和版本，不将图片编辑、视频、自动路由或识图模型列为绘图", async t => {
 	const supported = ["black-forest-labs/flux-3-1-image", "google/gemini-3.1-flash-lite-image", "bytedance-seed/seedream-5-5", "qwen/qwen-image-3-pro",
 		"microsoft/mai-image-2.7-flash", "minimax/minimax-h3-image", "recraft/recraft-v4.1", "tencent/hy-image-v3.5-preview", "meta/muse-image-2"];
@@ -1011,7 +1032,26 @@ test("纯绘图配置：GPT 副本独立测试和分配使用同一绘图模型�
 	assert.deepEqual(readState().test, previous);
 });
 
-test("纯绘图配置：自定义 Responses 保留独立的地址、请求头和模型，普通绘图任务测试不授予资格", async t => {
+test("绘图任务匹配真实型号和连接，清除目录后仍保留别名的绘图资格，不授予文本资格", async t => {
+	const args = { Provider: "grok", GrokKey: "key", ImageProvider: "relay", RelayModel: "alias", RelayImageModel: "alias", RelayURL: "https://image.test/v1" };
+	fresh(args);
+	const cfg = resolveConfig({ ...args, Provider: "relay" });
+	const calls = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, JSON.stringify({ data: [{ b64_json: bytesToBase64(fakePng(32, 32)) }] })));
+	saveCatalog(cfg, { t: Date.now(), ids: ["alias"], capabilities: { alias: { image: true } } });
+	assert.ok((await api("draw", { temporary: true })).ok);
+	assert.deepEqual(buildView().testedProviders, ["relay"]);
+	await api("clear-model-cache");
+	assert.deepEqual(buildView().testedProviders, ["relay"]);
+	assert.equal(buildView().imageProviders.relay.only, true);
+	await rejects(api("save", { set: { ComposeProvider: "relay" }, panel: true }), 400, /绘图/);
+	for (const patch of [{ RelayModel: "other" }, { RelayKey: "another" }]) {
+		moduleArgs({ ...args, ...patch });
+		assert.deepEqual(buildView().testedProviders, []);
+	}
+	assert.equal(calls.length, 1);
+});
+
+test("纯绘图配置：自定义 Responses 保留独立的地址、请求头和模型，未指定任务或编辑对象的绘图不授予资格", async t => {
 	const up = await imageServer(t, fakePng(128, 64));
 	const editingProvider = "custom:paint";
 	const args = {
@@ -1513,7 +1553,7 @@ test("其他页面更换中转地址后，旧密钥草稿不能请求新地址�
 	}
 });
 
-test("批量检测须使用确认时的配置，不能绕过关闭的任务或改变测试资格", async () => {
+test("批量检测须使用确认时的配置，不能绕过关闭的任务", async () => {
 	fresh({ Provider: "relay", RelayURL: "https://local.test/v1", RelayModel: "m", ImageProvider: "relay", ImageModel: "img", EnableChat: "0" });
 	const { testRevision: batch } = await api("state");
 	assert.match(batch, /^[a-f0-9]{64}$/);

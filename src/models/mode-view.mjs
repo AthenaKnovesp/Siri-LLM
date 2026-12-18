@@ -31,6 +31,13 @@ function preview(cfg, tools, context) {
 export const matchingVerification = ({ checks }, mode) => checks.find(test => test.tools === mode.tools && test.effort === mode.effort &&
 	test.speed === mode.speed && test.wireSpeed === mode.wireSpeed);
 
+// 分配绘图服务不会打开当前型号的「图片生成」。普通测试可验证档位，但不能覆盖实际的工具拒绝记录。
+const separateToolTest = cfg => !cfg.image?.ok || cfg.manualImage;
+function levelVerification(cfg, context, mode) {
+	const exact = matchingVerification(context, mode);
+	return exact || !mode.tools || separateToolTest(cfg) ? exact : matchingVerification(context, { ...mode, tools: false });
+}
+
 function levelStatus(cfg, { caps, official }, last, field, value, wireSpeed) {
 	const effort = field === "effort";
 	if (effort && value !== "none" && cfg.format === "anthropic" && caps.adaptive === false) return "unsupported";
@@ -60,7 +67,7 @@ export function assessMode(cfg, mode, context, tools) {
 	if (mode.tools && context.caps.tools === false) return { conflict: "当前模型不支持工具调用，请关闭绘图或更换模型。" };
 	const restriction = modeRestriction(cfg, mode);
 	if (restriction) return { conflict: restriction };
-	const last = matchingVerification(context, mode);
+	const last = levelVerification(cfg, context, mode);
 	if (last?.accepted === false) return { conflict: "上游曾拒绝此组合，本机已拦截。请调整档位、刷新模型或清除模型缓存后重测。" };
 	const pending = [];
 	for (const field of ["effort", "speed"]) {
@@ -71,7 +78,7 @@ export function assessMode(cfg, mode, context, tools) {
 		if (status === "unsupported") return { conflict: "当前模型不支持" + label + "，请调整配置。" };
 		if (status === "unknown") pending.push(label);
 	}
-	return pending.length ? { pending: pending.join("、") + (mode.tools ? " 与绘图工具的组合待验证，请改用支持的档位或关闭绘图。" : " 待验证，请手动测试连接。") } : {};
+	return pending.length ? { pending: pending.join("、") + (mode.tools && separateToolTest(cfg) ? " 与绘图工具的组合待验证，请测试连接。" : " 待验证，请手动测试连接。") } : {};
 }
 
 export function checkModes(cfg, tools, context = modeContext(cfg)) {
@@ -88,7 +95,7 @@ export function modeView(cfg, target, catalog, cache) {
 		const trial = { ...cfg, [field]: value };
 		const sent = preview(trial, tools, context);
 		if (modeRestriction(trial, { [field]: value })) return "unsupported";
-		const status = levelStatus(cfg, context, matchingVerification(context, sent), field, value, sent.wireSpeed);
+		const status = levelStatus(cfg, context, levelVerification(cfg, context, sent), field, value, sent.wireSpeed);
 		if (status !== "unsupported" && sent.tools && (context.caps.tools === false ||
 			field === "effort" && modeRestriction(trial, { tools: true, effort: value }))) return "toolConflict";
 		return status;

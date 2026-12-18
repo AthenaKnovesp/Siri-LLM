@@ -62,7 +62,7 @@ test("renderPanelPage：导航、供应商和能力图标各内联一份，由�
 	const html = renderPanelPage({ token: TOKEN, nonce: NONCE });
 	const names = [...html.matchAll(/<symbol id="ic-([a-z]+)" viewBox="0 0 (\d+) \2"[^>]*><path d="[^"]+"/g)].map(match => match[1]);
 	assert.equal(new Set(names).size, names.length);
-	for (const name of ["home", "cpu", "text", "sliders", "message", "pen", "eye", "user", "alert", "chevron", "image", "bolt", "play", "thinking", "tools", "openai", "grok", "claude", "deepseek", "gemini", "relay"]) {
+	for (const name of ["home", "cpu", "text", "sliders", "message", "pen", "eye", "user", "chevron", "image", "bolt", "play", "thinking", "tools", "openai", "grok", "claude", "deepseek", "gemini", "relay"]) {
 		assert.ok(names.includes(name), `缺少图标 ${name}`);
 	}
 	for (const [brand, color] of Object.entries({ grok: "currentColor", openai: "currentColor", deepseek: "#4D6BFE", claude: "#D97757", gemini: "#3186FF" })) {

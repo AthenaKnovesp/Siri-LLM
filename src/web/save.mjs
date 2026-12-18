@@ -1,5 +1,5 @@
 import { isQX } from "../security/chatgpt.mjs";
-import { resolveConfig, resolveImageConfig } from "../config/config.mjs";
+import { providerIds, resolveConfig, resolveImageConfig } from "../config/config.mjs";
 import { customName, customProviderId, parseBody, parseCustomName, parseIds, parseProviderId } from "../config/custom.mjs";
 import { connectionURL, origin } from "../config/urls.mjs";
 import { TEMPLATE_NAMES } from "../config/templates.mjs";
@@ -10,7 +10,7 @@ import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../config/prov
 import { loadArgs, persistSettings, settingsSnapshot } from "../config/settings.mjs";
 import { BLOCKED, ORIGIN_ERROR } from "../security/credentials.mjs";
 import { isSettingName, normalizeValues, validateBalanceSettings } from "../config/settings-rules.mjs";
-import { modeTarget, providerConfig, providerIds, ApiError } from "./api-common.mjs";
+import { modeTarget, providerConfig, ApiError } from "./api-common.mjs";
 import { buildView } from "./view.mjs";
 
 // From 仅用于草稿。已保存的地址和凭据在本机复制，前端不能指定跨站目标或覆盖已有配置。

@@ -4,7 +4,7 @@ import { describeAccount } from "../panel/account.mjs";
 import { ARGUMENT_DEFAULTS } from "../config/argument-defaults.mjs";
 import { cachedBalanceInfo, supportsBalance } from "../features/balance.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "../features/compose.mjs";
-import { TIMEOUT, defaultSystemPrompt, resolveConfig, resolveImageConfig } from "../config/config.mjs";
+import { TIMEOUT, defaultSystemPrompt, drawingModels, providerIds, resolveConfig, resolveImageConfig } from "../config/config.mjs";
 import { USER_AGENT } from "../core/constants.mjs";
 import { CUSTOM_FIELDS, FORMATS, MAX_CUSTOM, TEMPLATES, customName, parseBody, parseHeaders, parseIds, parseProviderId } from "../config/custom.mjs";
 import { digest } from "../security/digest.mjs";
@@ -15,15 +15,14 @@ import { describeFeatures } from "../features/features.mjs";
 import { configId } from "../llm/index.mjs";
 import { checkModes, modeContext, modeView, supportsVision, wireConfig } from "../models/mode-view.mjs";
 import { EFFORTS, SPEEDS, TASKS } from "../models/modes.mjs";
-import { cachedCatalog } from "../models/model-cache.mjs";
-import { IMAGE_ONLY_PATTERN, isImageOnlyModel } from "../models/image-only.mjs";
+import { IMAGE_ONLY_PATTERN } from "../models/image-only.mjs";
 import { describeEntry } from "../panel/panel.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "../config/providers.mjs";
 import { isSettingName } from "../config/settings-rules.mjs";
 import { loadArgs, settingsSnapshot } from "../config/settings.mjs";
 import { lastStorageIssue, readState } from "../core/state.mjs";
 import { DEFAULT_VISION_PROMPT } from "../features/vision.mjs";
-import { plain, balanceDetails, modeTarget, providerConfig, providerIds, imageConnectionId, testRevision } from "./api-common.mjs";
+import { plain, balanceDetails, modeTarget, providerConfig, imageConnectionId, testRevision } from "./api-common.mjs";
 
 import { APP, VERSION } from "../core/platform.mjs";
 
@@ -137,6 +136,7 @@ export function taskPreviews(args, chat = resolveConfig(args), cache = {}) {
 		const target = modeTarget(args, task);
 		const tools = target === "chat" && cfg.image?.ok;
 		const info = !tools && plainModes.get(id) || { ...modeView(cfg, target, undefined, cache), provider: cfg.provider, label: cfg.label };
+		if (tools && cfg.manualImage) info.checkTools = true;
 		if (!tools) plainModes.set(id, info);
 		modes[task] = task === "vision" && cfg.ok && !supportsVision(cfg, modeContext(cfg, cache).caps) ? { ...info, warning: "当前模型不支持识图" } : info;
 	}
@@ -149,7 +149,7 @@ export function taskTargets(args, cache, modes = taskPreviews(args, resolveConfi
 	for (const [id, mode] of Object.entries({ ...modes, draw: resolveImageConfig(args) })) {
 		if (!mode) continue;
 		const { label, provider, model, error, conflict, pending, warning } = mode;
-		result[id] = { label, provider, model, issue: error || conflict || pending || warning };
+		result[id] = { label, provider, model, issue: error || conflict || pending || warning, ...(mode.checkTools && { checkTools: true }) };
 	}
 	return result;
 }
@@ -171,34 +171,6 @@ export function savedIds(image) {
 		}
 	}
 	return ids;
-}
-
-// 多选生成的副本只有一份目录。仅复用相同接口、凭据的图片输出声明，测试资格仍按各配置核对。
-export function drawingModels(args, cache) {
-	const imageProviders = {}, declaredImages = {}, sources = [], catalogs = new Map();
-	const local = { ...cache, readOnly: true };
-	for (const id of providerIds(args)) {
-		const cfg = resolveConfig({ ...args, Provider: id }, "chat", { catalog: true, cache });
-		if (!cfg.ok || cfg.authType || !["openai", "responses"].includes(cfg.format)) continue;
-		const preset = PROVIDERS[cfg.builtin || id];
-		if (preset && !preset.image) continue;
-		const isolated = cfg.headers || cfg.userAgent || (!preset && cfg.body);
-		const group = isolated ? id : JSON.stringify([cfg.builtin || (preset ? id : "relay"), cfg.baseURL, cfg.format, cfg.key]);
-		const catalog = cachedCatalog(cfg, local);
-		if (catalog && catalog.t > (catalogs.get(group)?.t ?? 0)) catalogs.set(group, catalog);
-		const prefix = PROVIDERS[id]?.arg ?? customName(parseProviderId(id), "");
-		const model = cfg.body?.model ? args[prefix + "Model"] : cfg.model;
-		sources.push({ id, group, model, manual: args[prefix + "DrawModel"] === model });
-	}
-	for (const { id, group, model, manual } of sources) {
-		const caps = catalogs.get(group)?.capabilities[model];
-		// 手动标记只属于当前配置和型号，目录明确声明输出类型时始终以目录为准。
-		if (caps?.image !== undefined) declaredImages[id] = model;
-		const only = isImageOnlyModel(model) || !!caps?.imageOnly;
-		if (caps?.image ?? only) imageProviders[id] = { model, only };
-		else if (manual && caps?.image === undefined) imageProviders[id] = { model, manual: true };
-	}
-	return { imageProviders, declaredImages };
 }
 
 // 编辑器测试纯绘图别名时始终发送选中的型号，不套用旧的模块参数。
@@ -233,17 +205,18 @@ export function connectionStatus(args, state, cache = {}) {
 		// 手动开启时，绘图和文本各自核对测试结果。仅绘图通过时不授予文本任务资格。
 		if (drawing?.manual) delete imageProviders[id];
 		const saved = connections.filter(entry => entry.provider === id);
-		if (!saved.length && !imageTests.some(entry => entry.provider === id)) continue;
-		if (drawing?.only || drawing?.manual) {
-			const image = resolveImageConfig(drawingArgs(args, id, drawing.model));
+		const images = imageTests.filter(entry => entry.provider === id && entry.ok);
+		// 清除目录后，已分配的别名仍能以同型号的实际出图证明资格。手动开关关闭后不沿用。
+		const model = drawing?.model || (!declaredImages[id] && args[prefix + "Model"]);
+		if (model && images.length) {
+			const image = resolveImageConfig(drawingArgs(args, id, model));
 			const fingerprint = image?.ok && imageConnectionId(image, args.Policy);
-			if (imageTests.some(entry => entry.id === fingerprint && entry.ok && entry.provider === id)) {
+			if (images.some(entry => entry.id === fingerprint && (drawing || entry.assigned))) {
 				testedProviders.push(id);
-				imageProviders[id] = { model: drawing.model, only: true };
+				imageProviders[id] = { model, only: true, ...(drawing?.only === false && { dual: true }) };
 			}
-			if (drawing.only) continue;
 		}
-		if (!saved.length) continue;
+		if (drawing?.only || !saved.length) continue;
 		const cfg = providerConfig(args, id, cache);
 		if (!cfg.ok) continue;
 		const context = modeContext(cfg, cache);
@@ -251,11 +224,11 @@ export function connectionStatus(args, state, cache = {}) {
 		if (!saved.some(entry => entry.id === fingerprint)) continue;
 		const plain = checkModes(cfg, false, context);
 		if (plain.conflict || plain.pending) continue;
-		if (drawing?.manual && imageProviders[id]) imageProviders[id].only = false;
+		if (imageProviders[id]?.only) imageProviders[id] = { model, only: false };
 		else testedProviders.push(id);
 		if (supportsVision(cfg, context.caps)) visionProviders.push(id);
 		const check = checkModes(cfg, true, context);
-		if (check.conflict || check.pending) toolIssues[id] = check.conflict || check.pending;
+		if (check.conflict || drawing?.manual && check.pending) toolIssues[id] = check.conflict || check.pending;
 		else toolProviders.push(id);
 	}
 	return { testedProviders, toolProviders, visionProviders, imageProviders, declaredImages, addresses, providerGroups, toolIssues };

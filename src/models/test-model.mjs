@@ -25,7 +25,7 @@ export async function testModel(cfg, { text = PING, timeout = cfg.timeout, persi
 		const ms = Date.now() - started;
 		if (!reply) return { ...base, ok: false, ms, error: "模型没有返回内容。" };
 		if (!metrics.mode.accepted) return { ...base, ok: false, ms, error: "模型没有返回完整回答。" };
-		const { pending, conflict } = checkModes(cfg, false);
+		const { pending, conflict } = persistMode ? checkModes(cfg, false) : {};
 		return { ...base, ok: true, ms, reply, ...((pending || conflict) && { pending: pending || conflict }) };
 	} catch (error) {
 		return { ...base, ok: false, ms: Date.now() - started, error: error instanceof UpstreamError ? error.message : "测试失败，请检查本地设置。" };

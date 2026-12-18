@@ -99,7 +99,7 @@ export async function handleApi(action, rawBody) {
 		if (!fingerprint(body.testRevision)) throw new ApiError("配置版本无效。");
 		if (testRevision(loadArgs()) !== body.testRevision) {
 			const error = "配置已在其他页面更改，请刷新诊断并核对中转地址和密钥。";
-			if ((action === "test" || action === "draw") && body.temporary === true && fingerprint(body.batch)) return { ok: false, changed: true, error };
+			if ((action === "test" || action === "draw") && body.temporary === true) return { ok: false, changed: true, error };
 			throw new ApiError(error);
 		}
 	}

@@ -27,7 +27,7 @@
 - [OpenAI Fast](https://developers.openai.com/api/docs/guides/fast-mode) 使用 `service_tier=fast`，按[定价表](https://developers.openai.com/api/docs/pricing)区分支持型号。项目只对 Responses 中明确支持 [Ultrafast](https://developers.openai.com/api/docs/guides/ultrafast-mode) 的 `gpt-6-astra`、`gpt-6.1-sol`、`gpt-6.2-astra` 和 `gpt-6.2-sol` 提供该预设。ChatGPT 套餐只提供默认和 Fast，选择 Fast 时发送 `priority`，单独核对账号目录和试测结果。
 - [Claude Fast](https://platform.claude.com/docs/en/build-with-claude/fast-mode) 使用 `speed=fast`，按支持范围匹配 Fable 5.2、Mythos 5.2、Opus 5.5 和 Opus 5。Opus 5 还要发送 `anthropic-beta: fast-mode-2026-02-01`。从 `usage.speed` 读取实际速度。
 - [Grok](https://docs.grok.com/developers/advanced-api-usage/priority-processing) 与 [Gemini](https://ai.google.dev/gemini-api/docs/priority-inference#supported-models) 的 Fast 发送 `service_tier=priority`。两者选择 Standard 时分别发送 `default` 和 `standard`。保留默认设置时不额外请求加速。
-- [官方档位](../src/models/official.mjs)只用于匹配的内置 API 或 Google 原生入口、协议和完整型号。目录明确拒绝、上游明确拒绝过的参数组合以及工具冲突在本机拦截。中转同名型号不能借用官方资格，未知档位可手动试测。带工具与不带工具分别验证。
+- [官方档位](../src/models/official.mjs)只用于匹配的内置 API 或 Google 原生入口、协议和完整型号。目录明确拒绝、上游明确拒绝过的参数组合以及工具冲突在本机拦截。中转同名型号不能借用官方资格，未知档位可手动试测。只有手动开启「图片生成」的型号才需要加测工具。分配独立绘图服务时，对话可沿用同档位的普通验证结果，明确的工具限制仍然生效。
 - 测试成功即验证实际发送的思考强度和速度组合。上游未回报档位、降档或回报其他值均不影响通过，后续仍按所选档位发送。详情保留可识别的回执，未回报时无法确认实际档位。
 
 ## 自定义接口与本地服务

@@ -3,6 +3,7 @@ import { BLOCKED, ORIGIN_ERROR } from "../security/credentials.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "../features/compose.mjs";
 import { FORMAT_IDS, customName, customProviderId, parseIds, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
 import { TASKS, modelProfile, PROFILES, EFFORTS, SPEEDS } from "../models/modes.mjs";
+import { cachedCatalog } from "../models/model-cache.mjs";
 import { isImageOnlyModel } from "../models/image-only.mjs";
 import { DEFAULT_VISION_PROMPT } from "../features/vision.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName } from "./providers.mjs";
@@ -241,6 +242,36 @@ function resolveBuiltin({ prefix, preset, key, identity }, text, catalog, cache)
 	};
 }
 
+export const providerIds = args => [...Object.keys(PROVIDERS), ...parseIds(args.CustomIds).map(customProviderId)];
+
+// 多选生成的副本只有一份目录。仅复用相同接口、凭据的图片输出声明，测试资格仍按各配置核对。
+export function drawingModels(args, cache) {
+	const imageProviders = {}, declaredImages = {}, sources = [], catalogs = new Map();
+	const local = { ...cache, readOnly: true };
+	for (const id of providerIds(args)) {
+		const account = providerAccount(args, id);
+		if (!account || args[BLOCKED]?.has(id) || account.preset && !account.preset.image || args[account.prefix + "AuthType"] === "chatgpt") continue;
+		const cfg = account.id ? resolveCustom(args, account.id) : resolveBuiltin(account, key => args[key] ?? "", true, cache);
+		if (!cfg.ok || !["openai", "responses"].includes(cfg.format)) continue;
+		const { prefix, preset } = account;
+		const isolated = cfg.headers || cfg.userAgent || (!preset && cfg.body);
+		const group = isolated ? id : JSON.stringify([cfg.builtin || (preset ? id : "relay"), cfg.baseURL, cfg.format, cfg.key]);
+		const catalog = cachedCatalog(cfg, local);
+		if (catalog && catalog.t > (catalogs.get(group)?.t ?? 0)) catalogs.set(group, catalog);
+		const model = cfg.body?.model ? args[prefix + "Model"] : cfg.model;
+		sources.push({ id, group, model, manual: args[prefix + "DrawModel"] === model });
+	}
+	for (const { id, group, model, manual } of sources) {
+		const caps = catalogs.get(group)?.capabilities[model];
+		// 手动标记只属于当前配置和型号，目录明确声明输出类型时始终以目录为准。
+		if (caps?.image !== undefined) declaredImages[id] = model;
+		const only = isImageOnlyModel(model) || !!caps?.imageOnly;
+		if (caps?.image ?? only) imageProviders[id] = { model, only };
+		else if (manual && caps?.image === undefined) imageProviders[id] = { model, manual: true };
+	}
+	return { imageProviders, declaredImages };
+}
+
 /**
  * 把参数整理成一份可直接用的配置。
  * @param {Record<string, string>} args parseArgument 的结果（再加上设置面板里保存的）
@@ -270,10 +301,12 @@ export function resolveConfig(args, feature = "chat", { catalog = false, cache }
 	if (!base.ok) return base;
 
 	const image = resolveImage(args);
+	const manualImage = !catalog && image?.ok && text(account.prefix + "DrawModel") && drawingModels(args, cache).imageProviders[name]?.manual;
 	const maxTokens = Number.parseInt(text("MaxTokens"), 10);
 	const selectedProfile = text(account.prefix + "Profile");
 	return {
 		...base,
+		...(manualImage && { manualImage: true }),
 		profile: modelProfile(base, selectedProfile),
 		...(base.thirdParty && PROFILES.includes(selectedProfile) && { selectedProfile }),
 		effort: EFFORTS.find(value => value === text(account.prefix + "Effort")),

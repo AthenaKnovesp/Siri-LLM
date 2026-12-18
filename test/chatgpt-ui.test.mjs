@@ -278,7 +278,41 @@ test("QX 多选 ChatGPT 模型只查询目录，保存后各配置共用账号�
 	assert.match(fetch.mock.calls[0].arguments[0].url, /\/models$/);
 });
 
-test("QX 刷新后仅供应商保留测试状态，概览与任务分配清空且不覆盖供应商结果", async t => {
+test("QX 对话选 Gemini、绘图选 MiniMax 时，不要求其他 ChatGPT 型号加测工具，普通测试通过后可以切换保存", async t => {
+	qx.reset();
+	saveAccounts(account);
+	unrefTimers(t);
+	saveSettings({ set: {
+		...settings, Provider: "relay", RelayURL: "https://chat.example/v1", RelayModel: "gemini-3.5-flash-lite",
+		OpenAIModel: "gpt-6-luna", OpenAIAccountSpeed: "fast", CustomIds: "terra,paint",
+		Custom_terra_Builtin: "openai", Custom_terra_AuthType: "chatgpt", Custom_terra_AccountId: account.id,
+		Custom_terra_Model: "gpt-6.1-terra", Custom_terra_Effort: "low", Custom_terra_AccountSpeed: "fast",
+		ImageProvider: "custom:paint", Custom_paint_URL: "https://paint.example/v1", Custom_paint_Model: "MiniMax-H3-Image-Highspeed",
+	} });
+	const calls = t.mock.method($task, "fetch", async () => {
+		const response = { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "pong" }] }] };
+		return { statusCode: 200, headers: {}, body: "data: " + JSON.stringify({ type: "response.completed", response }) + "\n\n" };
+	});
+	for (const editingProvider of ["openai", "custom:terra"]) {
+		assert.ok((await handleApi("test", JSON.stringify({ editingProvider }))).ok);
+	}
+	const panel = await openPanel({ app: "Quantumult X" });
+	const chat = () => panel.row("任务分配", "对话");
+	assert.equal(panel.value("任务分配", "对话"), "gemini-3.5-flash-lite");
+	assert.doesNotMatch(chat().textContent, /绘图工具|关闭绘图/);
+	for (const id of ["openai", "custom:terra"]) {
+		panel.choose(panel.select("任务分配", "对话"), id);
+		await panel.settle();
+		assert.equal(chat().querySelector(".task-target"), null);
+		panel.button("保存").click();
+		await panel.settle();
+		assert.equal(readSettings().Provider, id);
+		assert.equal(buildView().modes.chat.verification, undefined, "不伪造带工具的实测记录");
+	}
+	assert.deepEqual(calls.mock.calls.map(c => JSON.parse(c.arguments[0].body).tools), [undefined, undefined]);
+});
+
+test("QX 清缓存后一键测试恢复对应型号的连接和档位，刷新保留资格，任务失败不撤销通过记录", async t => {
 	qx.reset();
 	saveAccounts(account);
 	unrefTimers(t);
@@ -295,12 +329,6 @@ test("QX 刷新后仅供应商保留测试状态，概览与任务分配清空�
 		const response = { status: "completed", reasoning: JSON.parse(body).reasoning, service_tier: "priority", output: [{ type: "message", content: [{ type: "output_text", text }] }] };
 		return { statusCode: 200, headers: {}, body: "data: " + JSON.stringify({ type: "response.completed", response }) + "\n\n" };
 	});
-	const { saveCatalog } = await import("../src/models/model-cache.mjs");
-	const { resolveConfig } = await import("../src/config/config.mjs");
-	for (const task of ["chat", "compose"]) {
-		const cfg = resolveConfig(readSettings(), task);
-		saveCatalog(cfg, { t: Date.now(), ids: [cfg.model], capabilities: { [cfg.model]: { effort: ["none"], speed: ["fast"] } } });
-	}
 	const open = () => openPanel({ app: "Quantumult X" });
 	const statuses = page => page.hero().querySelector(".hero").children.map(row => row.querySelector(".badge")?.textContent);
 	const chatStatus = page => {
@@ -309,6 +337,10 @@ test("QX 刷新后仅供应商保留测试状态，概览与任务分配清空�
 		return chat.querySelector(".badge").textContent;
 	};
 	const panel = await open();
+	panel.cardButton("维护", "模型缓存").click();
+	panel.answer("清除");
+	await panel.settle();
+	panel.go("概览");
 	panel.button("测试连接").click();
 	await panel.approveBatch();
 	await panel.settle();
@@ -317,12 +349,9 @@ test("QX 刷新后仅供应商保留测试状态，概览与任务分配清空�
 	const fresh = await open();
 	assert.deepEqual(statuses(fresh), Array(4).fill(undefined));
 	assert.equal(fresh.hasHeroRow("最近测试"), false);
-	assert.equal(chatStatus(fresh), "未测试");
-	fresh.cardButton(CARD, "测试连接").click();
-	await fresh.settle();
-	fresh.button("完成").click();
+	assert.equal(chatStatus(fresh), "对话通过");
 	const { testedProviders } = buildView();
-	assert.deepEqual(testedProviders, ["openai"]);
+	assert.deepEqual(testedProviders, ["openai", "custom:terra"]);
 	const reopened = await open();
 	assert.doesNotMatch(reopened.hero().textContent, /测试通过|最近测试/);
 	assert.equal(chatStatus(reopened), "对话通过");
@@ -496,7 +525,7 @@ test("QX 旧 GPT 绘图配置切换账号模式后需重新选择绘图供应商
 	assert.equal(panel.value(CARD, "响应速度"), "默认");
 	panel.button("完成").click();
 	assert.doesNotMatch(panel.value("任务分配", "对话"), /Fast/);
-	assert.equal(panel.value("任务分配", "绘图"), "请选择独立绘图配置");
+	assert.equal(panel.value("任务分配", "绘图"), "请选择");
 	panel.button("放弃").click();
 	assert.match(panel.value("任务分配", "绘图"), /gpt-image/);
 	panel.openModel();

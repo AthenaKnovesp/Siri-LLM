@@ -207,6 +207,59 @@ test("一键清除后，迟到的绘图测试结果不会重新显示", async ()
 	assert.equal(panel.section("任务分配").querySelector(".result"), null);
 });
 
+test("只有当前对话手动开启图片生成并启用绘图时，任务测试才加测一次工具，实际出图仍只有一张", async t => {
+	const panel = await openPanel({ args: {
+		...args, RelayDrawModel: "m", RelayEffort: "high", ImageModel: "m", EnableCompose: "0", EnableVision: "0",
+	} });
+	let prompt = "";
+	const calls = stubHttp(t, "post", ({ body, url }, done) => {
+		if (url.endsWith("/images/generations")) return done(null, { status: 200 }, JSON.stringify({ data: [{ b64_json: Buffer.from(fakePng(32, 32)).toString("base64") }] }));
+		const tool_calls = [{ function: { name: "generate_image", arguments: JSON.stringify({ prompt }) } }];
+		const message = JSON.parse(body).tools ? { tool_calls } : { content: body.includes("7319") ? "7319" : "pong" };
+		done(null, { status: 200 }, JSON.stringify({ choices: [{ message }] }));
+	});
+	taskButton(panel, "对话").click();
+	await panel.settle();
+	assert.deepEqual(taskResults(panel, "对话"), ["未通过"]);
+	assert.match(panel.row("任务分配", "对话").textContent, /绘图工具调用：.*绘图描述/);
+	assert.deepEqual((await api("state")).testedProviders, []);
+	prompt = "企鹅";
+	panel.button("一键测试").click();
+	assert.match(panel.dialog().textContent, /绘图工具调用/);
+	await panel.approveBatch();
+	await panel.settle();
+	assert.deepEqual(taskResults(panel, "对话"), ["通过"]);
+	assert.deepEqual((await api("state")).toolProviders, ["relay"]);
+	assert.equal(calls.length, 7);
+	assert.equal(calls.filter(r => r.url.endsWith("/images/generations")).length, 1);
+	assert.equal(calls.filter(r => JSON.parse(r.body).tools).length, 2);
+});
+
+test("清缓存后单项对话须两次回答都通过才恢复档位，修改配置会停止追问", async t => {
+	const panel = await openPanel({ args: { ...args, RelaySpeed: "fast" } });
+	let change = false;
+	const calls = stubHttp(t, "post", (_, done) => {
+		const finish = () => done(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"}}]}');
+		if (change) return api("save", { set: { RelayModel: "another" } }).then(finish);
+		finish();
+	});
+	await api("test");
+	assert.deepEqual((await api("state")).testedProviders, ["relay"]);
+	panel.cardButton("维护", "模型缓存").click();
+	panel.answer("清除");
+	await panel.settle();
+	taskButton(panel, "对话").click();
+	await panel.settle();
+	assert.deepEqual(taskResults(panel, "对话"), ["未通过"]);
+	assert.deepEqual((await api("state")).testedProviders, []);
+	change = true;
+	taskButton(panel, "对话").click();
+	await panel.settle();
+	assert.equal(calls.length, 4);
+	assert.deepEqual((await api("state")).testedProviders, []);
+	assert.match(panel.toast().textContent, /配置已更改/);
+});
+
 test("任务通过后去掉旧提示，跟随对话的任务按型号汇总，复测失败更新结果", async t => {
 	const panel = await openPanel({ args: { ...args, ComposeProvider: "relay", VisionProvider: "" } });
 	const requests = stubHttp(t, "post", ({ body, url }, done, n) => {
@@ -327,7 +380,7 @@ test("概览和任务分配共享一条对话结果，两项都通过才算成�
 	assert.equal(overview().querySelector(".badge").textContent, "检测中");
 	await panel.settle();
 	assert.equal(overview().querySelector(".badge").textContent, "未通过");
-	assert.match(overview().textContent, /未复述测试对话里的数字/);
+	assert.doesNotMatch(overview().textContent, /未复述测试对话里的数字/);
 	assert.deepEqual(taskResults(panel, "对话"), ["未通过"]);
 	assert.match(feedback().querySelector(".check-error").textContent, /^多轮对话：模型未复述/);
 

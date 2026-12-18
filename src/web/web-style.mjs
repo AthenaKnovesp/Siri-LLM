@@ -157,7 +157,7 @@ textarea[readonly]{color:var(--muted)}
 .task-off{grid-column:2/-1;justify-self:end;color:var(--muted);font-size:13px;white-space:nowrap}
 .check-action{display:inline-grid;place-items:center;min-height:44px;min-width:44px;white-space:nowrap;touch-action:manipulation}
 .link.check-action:disabled{cursor:default;color:var(--muted);text-decoration:none}
-.task-target,.assignment>.row:not(.chevron),.check-feedback{grid-column:1/-1;min-width:0;padding:0;overflow-wrap:anywhere}
+.assignment>.row:not(.chevron),.check-feedback{grid-column:1/-1;min-width:0;padding:0;overflow-wrap:anywhere}
 .check-feedback{font-size:13px;color:var(--muted)}
 .check-head{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
 summary.check-head{flex-wrap:nowrap;min-height:44px;cursor:pointer;list-style:none}
@@ -242,9 +242,6 @@ overflow:auto;overscroll-behavior:contain;padding:6px;border:1px solid var(--lin
 .last-test{flex:1;min-width:0;text-align:right;font-size:13px}
 .last-test .label{margin-right:6px;font-size:12px;color:var(--muted)}
 @media (max-width:380px){.row:has(>.last-test)>.btn{padding-inline:12px}.last-test{font-size:12px}}
-.banner{display:flex;align-items:flex-start;gap:10px;padding:12px 18px;font-size:14px}
-.banner.bad{background:var(--bad-bg);color:var(--bad)}
-.banner .ic{margin-top:2px}
 
 .stats{display:grid;grid-template-columns:1fr 1fr}
 .tile{padding:15px 18px;border-bottom:1px solid var(--line)}
@@ -348,7 +345,6 @@ body:has(.mask.bottom) .shell{overflow-y:hidden}
 .sheet-head strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:17px}
 .sheet-body{min-height:0;padding:0 18px calc(18px + env(safe-area-inset-bottom));overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .sheet-note{padding:8px 0;font-size:14px;white-space:pre-line}
-.sheet-note.bad{color:var(--bad)}
 .sheet-body .big{overflow-wrap:anywhere}
 
 .notice{display:block;width:calc(100% - 32px);max-width:420px;margin:calc(env(safe-area-inset-top) + 14vh) auto 24px;padding:36px 28px 28px;border-radius:32px;text-align:center}

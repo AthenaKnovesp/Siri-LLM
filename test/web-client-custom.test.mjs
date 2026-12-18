@@ -277,7 +277,7 @@ test("旧版已绑定的配置没有填模型时仍在概览提示未配置", as
 		args: GROK,
 		seed: () => saveSettings({ set: { Provider: "custom:legacy", CustomIds: "legacy", Custom_legacy_Template: "groq", Custom_legacy_URL: "https://groq.test/v1" } }),
 	});
-	assert.equal(panel.hero().querySelector(".banner").textContent, "Groq 的模型名称没填。请在「模型设置」中修改并保存。");
+	assert.doesNotMatch(panel.hero().textContent, /模型名称没填/);
 	assert.deepEqual(panel.pill(), { text: "未配置", tone: "bad" });
 	assert.equal(panel.hasHeroRow("密钥"), false);
 });
@@ -473,7 +473,8 @@ test("其他页面改址后不能把原地址的密钥草稿保存到新中转�
 	panel.openModel();
 	panel.cardButton(CARD, "选择").click();
 	await panel.settle();
-	assert.match(panel.sheet().textContent, /刷新/);
+	assert.doesNotMatch(panel.sheet().textContent, /核对中转地址/);
+	assert.match(panel.cardButton(CARD, "测试连接").parent.parent.textContent, /刷新/);
 	assert.deepEqual(surge.calls, [], "不会用原地址的密钥请求新中转的模型目录");
 	panel.button("取消").click();
 	panel.cardButton(CARD, "取消").click();
@@ -785,8 +786,9 @@ test("任务绘图通过后同步到当前供应商，同名型号不共用结�
 	assert.doesNotMatch(panel.row(TASKS, "绘图").textContent, /需要重新测试/);
 	assert.equal(providerRows(panel, "custom:other").querySelector(".badge").textContent, "未测试");
 	panel.button("关闭").click();
-	assert.deepEqual(taskOptions(panel, "绘图"), ["不画图"]);
-	assert.deepEqual(buildView().testedProviders, []);
+	assert.deepEqual(taskOptions(panel, "绘图"), ["不画图", model]);
+	assert.deepEqual(buildView().testedProviders, ["relay"]);
+	assert.deepEqual(taskOptions(panel, "对话"), []);
 	providerRows(panel, "relay").click();
 	panel.type(panel.input(CARD, "模型"), "gpt-image-2");
 	panel.cardButton(CARD, "完成").click();
@@ -827,7 +829,7 @@ test("供应商和任务交替复测绘图时显示最新结果，不清除其�
 	panel.row(TASKS, "绘图").querySelector(".check-action").click();
 	await panel.settle();
 	assert.equal(providerRows(panel, "relay").querySelector(".badge").textContent, "本次绘图未通过");
-	assert.deepEqual(buildView().testedProviders, ["relay"]);
+	assert.deepEqual(buildView().testedProviders, ["grok", "relay"]);
 });
 
 test("三级添加未声明能力的型号，开启图片生成后测试连接同时验证文本、绘图工具和实际出图，按型号保存", async t => {
@@ -1365,8 +1367,8 @@ test("自定义地址不合法时整批不保存，改正后能保存", async ()
 	const selected = finish(panel);
 	panel.button("保存").click();
 	await panel.settle();
-	assert.ok(panel.toast().hasClass("bad"));
-	assert.match(panel.toast().textContent, /服务商地址/);
+	assert.doesNotMatch(panel.toast().textContent, /服务商地址/);
+	assert.match(panel.cardButton(CARD, "测试连接").parent.parent.textContent, /服务商地址/);
 	assert.equal(panel.barShown(), true);
 	assert.deepEqual(readSettings(), {});
 	openConfig(panel, selected);
@@ -1566,7 +1568,7 @@ test("Provider 指向已删除的自定义服务商时提示重选，切换编�
 	const panel = await openPanel({ args: { ...GROK, Provider: "custom:zzzzzz", ClaudeKey: "sk-test-claude" } });
 	stubProvider(t);
 	assert.equal(panel.heroValue("对话"), "未配置");
-	assert.match(panel.hero().querySelector(".banner").textContent, /找不到这个自定义服务商，可能已经删掉了/);
+	assert.doesNotMatch(panel.hero().textContent, /找不到这个自定义服务商/);
 	assert.equal(panel.hasHeroRow("密钥"), false, "没有这个服务商，也就没有密钥这一行");
 	panel.go("模型");
 	assert.deepEqual(providerRows(panel).map(row => row.getAttribute("data-id")), ["claude", "grok"]);
