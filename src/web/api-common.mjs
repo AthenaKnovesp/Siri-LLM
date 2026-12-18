@@ -1,4 +1,5 @@
-import { normalizeRelayURL, resolveConfig } from "../config/config.mjs";
+import { resolveConfig } from "../config/config.mjs";
+import { connectionURL } from "../config/urls.mjs";
 import { buildImageRequest } from "../features/image.mjs";
 import { digest } from "../security/digest.mjs";
 import { accountScope, isQX } from "../security/chatgpt.mjs";
@@ -43,7 +44,7 @@ export const modeTarget = (args, task) => task === "chat" && !isEnabled(args, "c
 export function testRevision(args, cache = {}) {
 	// 合并连接引用后，相同地址的尾斜杠和未填写的密钥不应让刚保存的配置失效。
 	const settings = Object.keys(args).filter(key => !key.endsWith("Key") || args[key]).sort().map(key => {
-		const value = key === "RelayURL" || key.endsWith("_URL") ? normalizeRelayURL(args[key]) : args[key];
+		const value = key === "RelayURL" || key.endsWith("_URL") ? connectionURL(args, key.slice(0, -3)) : args[key];
 		return isQX && value && key.endsWith("AccountId") ? [key, value, accountScope(value, cache)] : [key, value];
 	});
 	return digest(JSON.stringify(settings));

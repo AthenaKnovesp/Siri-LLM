@@ -89,6 +89,7 @@ function subscription(response) {
 export function parseStream(body, mode, chatgpt = false) {
 	let text = "", refusal = "";
 	let protocol, finish, incomplete, finalReply, calls;
+	let blockIndex = -1, blockOpen = false, messageDelta = false;
 	const geminiCalls = [];
 	let ended = false, done = false;
 	let multiple = false, implicit = false, implicitTool = false;
@@ -121,9 +122,10 @@ export function parseStream(body, mode, chatgpt = false) {
 		const kind = named || item.choices && "chat" || gemini && "gemini";
 		const chunk = gemini ? geminiChunk(item) : undefined;
 		if (kind) {
-			if (protocol && kind !== protocol || ended) throw new UpstreamError("上游 SSE 事件顺序错误。");
+			if (protocol && (kind !== protocol || type === "message_start") || ended) throw new UpstreamError("上游 SSE 事件顺序错误。");
 			protocol = kind;
 		}
+		if (type === "message_delta") messageDelta = true;
 		const choices = gemini ? item.candidates : item.choices;
 		if (choices?.length) {
 			if (!(chunk?.choice || choice) || choices.length > 1) multiple = true;
@@ -190,15 +192,35 @@ export function parseStream(body, mode, chatgpt = false) {
 					if (fn?.arguments !== undefined) append(call, fn.arguments);
 				}
 			}
-		} else if (type === "content_block_start" && item.content_block?.type === "tool_use") {
-			const call = at(item.index);
-			call.name = item.content_block.name;
-			call.initial = item.content_block.input;
-		} else if (type === "content_block_delta") {
-			if (item.delta?.type === "text_delta") text += replyText(item.delta.text);
-			if (item.delta?.type === "input_json_delta") append(at(item.index), item.delta.partial_json);
-		} else if (type === "content_block_stop") {
-			if (calls?.has(item.index)) calls.get(item.index).done = true;
+		} else if (type?.startsWith("content_block_")) {
+			// 部分中转只发文字增量。工具必须按序开始、追加参数并结束，不能按分片补建。
+			const { index, content_block, delta } = item;
+			const tool = calls?.get(blockIndex);
+			if (messageDelta || index !== undefined && (!Number.isSafeInteger(index) || index < 0 || index < blockIndex) ||
+				blockOpen && index !== blockIndex || tool?.done && index === blockIndex) {
+				throw new UpstreamError("上游工具调用序号错误。");
+			}
+			if (type === "content_block_start") {
+				if (index === undefined || index === blockIndex) throw new UpstreamError("上游内容块顺序错误。");
+				blockOpen = true;
+				if (content_block?.type === "tool_use") {
+					const { name, input } = content_block;
+					if (input !== undefined && (!input || typeof input !== "object" || Array.isArray(input))) throw new UpstreamError("上游工具调用格式错误。");
+					incomplete ??= incompleteReason(content_block);
+					const call = at(index);
+					call.name = name;
+					call.initial = input;
+				}
+			} else if (type === "content_block_delta" && delta?.type === "input_json_delta") {
+				if (!tool || tool.done || tool.initial && Object.keys(tool.initial).length) throw new UpstreamError("上游工具调用参数顺序错误。");
+				append(tool, delta.partial_json);
+			} else if (type === "content_block_stop") {
+				if (index !== blockIndex) throw new UpstreamError("上游内容块顺序错误。");
+				blockOpen = false;
+				if (tool) tool.done = true;
+			} else if (tool && !tool.done) throw new UpstreamError("上游工具调用参数分片格式错误。");
+			else if (type === "content_block_delta" && delta?.type === "text_delta") text += replyText(delta.text);
+			if (index !== undefined) blockIndex = index;
 		} else if (type === "message_stop") ended = true;
 		else if (type === "response.output_item.done" && item.item?.type === "message") {
 			const reply = extractReply({ output: [item.item] });
@@ -230,7 +252,8 @@ export function parseStream(body, mode, chatgpt = false) {
 	}
 	if (protocol === "gemini") return geminiReply(text, geminiCalls, incomplete ? undefined : finish);
 	if (refusal) return partial(refusal, "refusal");
-	if (incomplete || !ended || protocol === "chat" && !chatFinished(finish, calls?.size) || protocol === "claude" && !claudeFinished(finish, calls?.size)) {
+	if (incomplete || !ended || protocol === "chat" && !chatFinished(finish, calls?.size) ||
+		protocol === "claude" && (blockOpen && calls?.size || !claudeFinished(finish, calls?.size))) {
 		return partial(text, incomplete || finish, calls?.size);
 	}
 	if (finalReply) return { ...finalReply, text };

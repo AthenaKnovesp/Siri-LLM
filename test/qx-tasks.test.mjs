@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { joinDeltas, parseFrames } from "./helpers.mjs";
+import { joinDeltas, parseFrames, siriBody } from "./helpers.mjs";
 import { answer, cases, completed, device, draw, generate, jpeg, json, message, responses, stream, token } from "./qx-device.mjs";
 
 const failures = [
@@ -120,6 +120,93 @@ for (const task of cases) {
 		}
 	});
 }
+
+for (const task of cases.filter(task => task.feature === "compose" || task.feature === "vision" && !task.search)) {
+	test("QX ChatGPT " + task.label + "：带回完整历史时只补一份上下文，沿用会话并完成响应", async () => {
+		const { qx, invoke, dispatch, post, assign } = await device(task);
+		const vision = task.feature === "vision";
+		const prompt = vision ? "只说颜色" : "用短标题";
+		const saved = await post("save", { set: { SystemPrompt: "普通对话", VisionPrompt: "只说颜色", ComposePrompt: "用短标题" } });
+		assert.ok(saved.ok, saved.error);
+		const initial = structuredClone(task.body);
+		if (vision) initial.input[0].message.content.push({ type: "text", text: "主体是什么" });
+		const first = await invoke({ input: initial });
+		if (vision) assert.deepEqual(first.input[0].content, [
+			{ type: "input_image", image_url: "data:image/jpeg;base64," + jpeg }, { type: "input_text", text: "主体是什么" },
+		]);
+		const reply = vision ? { content: answer } : { body: answer, refinements: ["改成红色", "增加细节", "扩写成段落"] };
+		const previous = { type: "message", message: { role: "assistant", content: [{ type: "text", text: JSON.stringify(reply) }] } };
+		const input = { ...task.revise, input: [...initial.input, previous, ...task.revise.input] };
+		const result = vision ? "浅蓝色。边缘较深。" : JSON.stringify({ body: "蓝杯", refinements: ["改成红色", "改成红色"] });
+		const { out, last } = await dispatch({ url: first.url, input, fault: () => completed(message(result)) });
+		assert.ok(last.ok, last.error);
+		assert.deepEqual(qx.calls.map(call => call.url), [responses]);
+		const wire = JSON.parse(qx.calls[0].body);
+		assert.ok(wire.instructions.startsWith(prompt));
+		assert.equal(wire.model, "gpt-first");
+		assert.deepEqual(wire.input, [
+			...first.input, { role: "assistant", content: [{ type: "output_text", text: answer }] },
+			{ role: "user", content: [{ type: "input_text", text: task.revise.input[0].message.content[0].text }] },
+		]);
+		const frames = parseFrames(out.body);
+		assert.equal(frames[0].event, "session.response.created");
+		assert.deepEqual(frames.slice(-3).map(frame => frame.event), ["session.response.choices[].completed", "session.response.choices[].done", "session.response.done"]);
+		const done = frames.at(-1).data["session.response.done"];
+		assert.equal(done.session_id, first.url.split("/").at(-2));
+		assert.equal(done.model, vision ? "qwenapp-apple-vqa-siri" : "qwenapp-apple-tqa");
+		assert.equal(done.choices[0].status, "completed");
+		const { raw, json } = joinDeltas(frames);
+		assert.equal(done.choices[0].output[0].message.content[0].text.value, raw);
+		assert.deepEqual(json, vision ? { content: result, summary: "浅蓝色", suggestions: ["", "", ""] }
+			: { body: "蓝杯", refinements: ["改成红色", "改成更简短的版本", "换成更正式的语气"] });
+		await assign("b", "gpt-second");
+		const other = await invoke({ url: first.url, input });
+		assert.deepEqual(other.input, wire.input.slice(-1), "换账号后不发送旧图或旧文稿");
+	});
+}
+
+test("QX ChatGPT 视觉搜索：预览与详情独立，旧链接过期不影响新卡片，也不再访问上游", async () => {
+	const { qx, dispatch, idle, run } = await device(cases.find(task => task.search));
+	const search = async () => {
+		const { out } = await dispatch();
+		assert.deepEqual(qx.calls.map(call => call.url), [responses]);
+		const { result } = JSON.parse(out.body);
+		const [guess] = result.guessword_res;
+		const [item] = result.res_data.res_items;
+		assert.equal(guess.img_url, item.thumburl);
+		assert.equal(guess.word_search_url, item.detail_page);
+		assert.notEqual(item.thumburl.split("/").pop().slice(0, -4), item.detail_page.split("/").pop());
+		return item;
+	};
+	const old = await search();
+	idle(1);
+	const current = await search();
+	idle(59);
+	assert.equal((await run("account", old.detail_page)).status, "HTTP/1.1 404 Not Found");
+	assert.equal((await run("image", old.thumburl)).status, "HTTP/1.1 404 Not Found");
+	assert.match((await run("account", current.detail_page)).body, /杯口朝上/);
+	assert.equal(Buffer.from((await run("image", current.thumburl)).bodyBytes).toString("base64"), jpeg);
+	assert.deepEqual(qx.calls.map(call => call.url), [responses]);
+});
+
+test("QX 绘图询问即使收到完整工具调用也不出图，明确要求出图时只生成一次", async () => {
+	const { qx, dispatch, invoke } = await device(cases.find(task => task.draw));
+	const first = await invoke();
+	for (const text of [
+		"把背景改成雪山要等多久", "生成一张图片需要一分钟吗", "生成图片要等半小时吗", "出图能在十秒内完成吗",
+		"画图要花点数吗", "绘图还有几张", "画一幅画会扣额度吗", "绘图有尺寸要求吗", "画一只猫有次数限制吗",
+		"绘图一次可以出几张", "绘图最大支持多大分辨率", "画图是不是免费的", "画图需要消耗 token 吗",
+		"Draw a cat, how long will it take?", "Generate an image, what is the daily limit?", "Generate an image: is this free?",
+	]) {
+		const { last } = await dispatch({ input: siriBody(text), url: first.url });
+		assert.deepEqual(qx.calls.map(call => call.url), [responses], text);
+		assert.equal(last.metrics.category, "tools", text);
+	}
+	for (const text of ["画一张大家在排队等车的插画", "画一个积分商城的 logo", "画一张有尺寸标注的家具图", "画一张价格表"]) {
+		await dispatch({ input: siriBody(text) });
+		assert.deepEqual(qx.calls.map(call => call.url), [responses, generate], text);
+	}
+});
 
 test("QX 原生请求沿用默认策略，指定策略与测试一致，成功和宿主错误均清掉脚本计时器", async () => {
 	const { qx, dispatch, post } = await device(cases[0]);

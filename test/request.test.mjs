@@ -7,6 +7,7 @@ import { BLANK_REFINEMENTS, DEFAULT_COMPOSE_PROMPT, DEFAULT_REFINEMENTS, compose
 import { defaultSystemPrompt, resolveConfig } from "../src/config/config.mjs";
 import { IMAGE_HOST, IMAGE_PATH, SIRI_HOST } from "../src/core/constants.mjs";
 import { MAX_IMAGE_BYTES } from "../src/features/image.mjs";
+import { saveCatalog } from "../src/models/model-cache.mjs";
 import { run } from "../src/siri/main.mjs";
 import { run as serveImage } from "../src/features/serve-image.mjs";
 import { IMAGE_GONE, IMAGE_NOTICE, SIRI_VISION_MODEL_ID } from "../src/siri/siri.mjs";
@@ -906,6 +907,29 @@ test("视觉智能：照片后面带文字（追问）时，文字也一起交�
 		{ type: "image_url", image_url: { url: IMG.image_url.url } },
 		{ type: "text", text: "这是什么狗" },
 	]);
+});
+
+test("目录声明纯文字时，普通带图对话用占位说明继续，专用视觉任务在本机停止", async t => {
+	const up = await startUpstream(countedReplies(() => up));
+	t.after(() => up.close());
+	surge.reset();
+	const args = relayArgs(up);
+	const cfg = resolveConfig(args);
+	const catalog = vision => saveCatalog(cfg, { ids: [cfg.model], capabilities: { [cfg.model]: { vision } }, t: Date.now() });
+	assert.ok(catalog(false));
+	const content = [IMG, { type: "text", text: "描述一下" }];
+	const first = await trigger({ args, body: siriBody(content) });
+	assert.equal(first.json.content, "第1次回答");
+	assert.deepEqual(talkOf(up.requests[0]), [said("user", IMAGE_NOTICE + "\n描述一下")]);
+	assert.ok(![...surge.store.values()].some(value => value.includes(jpegData)));
+	await trigger({ args, url: FOLLOW_UP(created(first.frames)), body: followUp("还有呢") });
+	assert.deepEqual(talkOf(up.requests[1]), [said("user", IMAGE_GONE + "\n描述一下"), said("assistant", first.json.content), said("user", "还有呢")]);
+	const vision = await trigger({ args, body: visionBody(content) });
+	assert.equal(vision.json.content, noVisionText(cfg));
+	assert.equal(up.requests.length, 2);
+	assert.ok(catalog(true));
+	await trigger({ args, body: visionBody(content) });
+	assert.deepEqual(talkOf(up.requests[2]), [said("user", content)]);
 });
 
 test("视觉智能：当前模型不能识图（DeepSeek 的 deepseek-v4-pro）时直接说明原因和出路，不去问模型，记为失败", async () => {

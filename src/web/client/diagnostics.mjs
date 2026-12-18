@@ -86,6 +86,7 @@ export function diagnosticRows(view, backend) {
 	const saved = history.find(item => item.metrics?.storage);
 	if (saved) issues.push(storage[saved.metrics.storage] + SEP + saved.when);
 	rows.push(["本地存储", issues.filter(Boolean).join(SEP) || "未记录异常"]);
+	rows.push(["凭证加密", info.encryptionReady ? "已启用" + (info.accountReadFailed ? SEP + "账号凭证读取失败" : "") : "未完成初始化"]);
 	return rows;
 }
 

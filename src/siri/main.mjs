@@ -1,3 +1,5 @@
+import { Storage } from "../core/deps.mjs";
+import { checkPassThrough } from "../security/migrate.mjs";
 import { VaultError } from "../security/vault.mjs";
 import { BAIDU_SEARCH_URL } from "../core/constants.mjs";
 import { DEFAULT_SEARCH_PROMPT, isVisualSearch, readSearchPhoto, searchBody } from "../features/baidu.mjs";
@@ -114,6 +116,7 @@ async function handle(input, entered) {
 		setLogLevel(args.LogLevel);
 		if (!baidu && log.debugEnabled) log.debug("Siri 请求结构", feature, request.messages.length, "条消息");
 		if (!isEnabled(args, feature)) {
+			checkPassThrough(Storage);
 			log.info(`${FEATURE_NAMES[feature]}已在设置里关闭，原样放行`);
 			record(() => recordPass(feature, baidu));
 			return {};

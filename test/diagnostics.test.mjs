@@ -115,6 +115,24 @@ test("保存中编辑同一字段、改回原值和新增字段都保留，下�
 const taskButton = (panel, task) => panel.row("任务分配", task).querySelector(".check-action");
 const taskResults = (panel, task) => panel.row("任务分配", task).findAll(el => el.hasClass("badge")).map(el => el.textContent);
 
+test("绘图测试按用户超时和 55 秒中的较小值请求，缺少对话密钥或只配绘图时也适用", async t => {
+	surge.reset();
+	setInput();
+	const b64_json = Buffer.from(fakePng(64, 48)).toString("base64");
+	const calls = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, JSON.stringify({ data: [{ b64_json }] })));
+	for (const [values, editingProvider, expected] of [
+		[{ ...args, Provider: "claude", Timeout: "17" }, undefined, 17],
+		[{ ...args, RelayModel: "gpt-image-2", Timeout: "10" }, "relay", 10],
+		[{ ...args, Provider: "claude", Timeout: "100" }, undefined, 55],
+	]) {
+		const result = await api("draw", { values, editingProvider, temporary: true });
+		assert.ok(result.ok, result.error);
+		assert.equal(result.metrics.timeout, expected);
+		assert.deepEqual(calls.map(call => [call.url, call.timeout]), [[args.RelayURL + "/images/generations", expected]]);
+		calls.length = 0;
+	}
+});
+
 test("绘图等待中切换模型、放弃或保存都不会显示旧结果", async () => {
 	for (const change of ["模型", "放弃", "保存"]) {
 		const { panel, release } = await delayed("draw");

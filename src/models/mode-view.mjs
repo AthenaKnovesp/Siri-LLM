@@ -13,6 +13,7 @@ export function modeContext(cfg, cache = {}, catalog = cachedCatalog(cfg, cache)
 }
 
 export const supportsVision = (cfg, caps) => cfg.vision !== false && (cfg.forceVision || caps.vision !== false);
+export const hasImages = messages => messages.some(message => message.parts.some(part => part.type === "image"));
 
 // 显示名称与 HTTP 参数分别处理。只为声明其他拼写的中转改变发送值。
 export function wireConfig(cfg, { caps }) {

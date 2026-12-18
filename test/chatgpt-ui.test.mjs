@@ -645,6 +645,32 @@ test("QX 诊断默认折叠，隐藏账号详情，刷新时保留草稿并检�
 	assert.doesNotMatch(panel.section("诊断").textContent, /mock-access-token|mock-refresh-token|clientId|undefined/);
 });
 
+test("QX 凭证加密紧随本地存储，区分账号读取失败、未登录和后端离线", async t => {
+	qx.reset();
+	const key = seedVault(qx.store);
+	const backend = t.mock.method($task, "fetch", async () => ({ statusCode: 503, body: "{}" }));
+	const panel = await openPanel({ app: "Quantumult X" });
+	panel.expand("诊断");
+	assert.deepEqual(panel.labels("诊断").slice(-2), ["本地存储", "凭证加密"]);
+	assert.equal(panel.value("诊断", "凭证加密"), "已启用");
+	assert.deepEqual(panel.calls.map(call => call.action), ["state"]);
+	panel.type(panel.input("通用", "等待秒数"), "81");
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(panel.value("诊断", "凭证加密"), "已启用");
+	assert.equal(backend.mock.callCount(), 0);
+	qx.store.set("SiriLLMOAuthAccounts", "invalid-json");
+	for (const label of ["已启用 · 账号凭证读取失败", "已启用"]) {
+		panel.cardButton("诊断", "刷新诊断").click();
+		await panel.settle();
+		assert.equal(panel.value("诊断", "凭证加密"), label);
+		assert.match(panel.value("诊断", "OAuth 后端"), /未就绪/);
+		assert.ok(!panel.dump().includes(key));
+		qx.store.delete("SiriLLMOAuthAccounts");
+	}
+	assert.equal(backend.mock.callCount(), 2);
+});
+
 test("QX 诊断只读最新请求或放行，缺版本不能沿用旧版本，刷新保留草稿", async t => {
 	qx.reset();
 	const send = t.mock.method($task, "fetch", async () => ({ statusCode: 503, body: "{}" }));

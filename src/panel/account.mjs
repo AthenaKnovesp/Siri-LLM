@@ -1,3 +1,5 @@
+import { Storage } from "../core/deps.mjs";
+import { checkPassThrough } from "../security/migrate.mjs";
 import { VaultError } from "../security/vault.mjs";
 import { getBalance } from "../features/balance.mjs";
 import { base64ToBytes } from "../core/bytes.mjs";
@@ -92,6 +94,7 @@ async function accountResponse() {
 	const args = loadArgs();
 	setLogLevel(args.LogLevel);
 	if (!isEnabled(args, "account")) {
+		checkPassThrough(Storage);
 		log.info("设置页账号名已在设置里关闭，原样放行");
 		return {};
 	}

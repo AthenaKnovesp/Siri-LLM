@@ -65,6 +65,16 @@ export function serviceTarget(raw, format) {
 	return { baseURL: root + query };
 }
 
+// 分组、连接引用和批量测试按同一规则比较地址。Gemini 和 Azure 对裸域名的解释都不同于 /v1，
+// 不能把另一种协议的原始地址写回本组，Azure 的 api-version 也属于请求目标。
+export function connectionURL(args, prefix) {
+	const raw = args[prefix + "URL"] || "";
+	const format = (args[prefix + "Format"] || "").toLowerCase();
+	if (format !== "gemini" && format !== "azure") return normalizeRelayURL(raw);
+	const target = serviceTarget(raw, format);
+	return target ? JSON.stringify([format, target.baseURL, target.apiVersion]) : "";
+}
+
 /**
  * 整理 Azure OpenAI 的地址。Azure 的接口是 {资源地址}/openai/deployments/{部署名}/chat/completions?api-version=…，
  * 所以这里只留下资源地址：用户多写的 /openai、/openai/v1、/openai/deployments/…（整条接口地址）都去掉；
@@ -76,7 +86,8 @@ export function normalizeAzureURL(raw) {
 	if (!origin(raw.trim())) return null;
 	const [head, query] = splitServiceURL(raw);
 	const version = /(?:^|&)api-version=([^&#\s]+)/i.exec(query.slice(1))?.[1];
-	return { baseURL: head.replace(/\/openai(?:\/(?:deployments\/[^/]+(?:\/.*)?|v1(?:\/.*)?))?$/i, ""), apiVersion: version ?? DEFAULT_AZURE_VERSION };
+	const baseURL = head.replace(/^([^/]+:\/\/[^/].*?)\/openai(?:\/(?:deployments\/[^/]+(?:\/.*)?|v1(?:\/.*)?))?$/i, "$1");
+	return { baseURL, apiVersion: version ?? DEFAULT_AZURE_VERSION };
 }
 
 /** 脚本环境没有统一的 URL 构造器。只接受没有用户信息的 HTTP(S) 主机，按默认端口比较源。 */

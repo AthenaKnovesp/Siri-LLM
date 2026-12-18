@@ -1,12 +1,13 @@
 import { TICKET_KEY, accountList, isQX, isSecret, oauthStatus } from "../security/chatgpt.mjs";
 import { VaultError, writeSecret } from "../security/vault.mjs";
 import { Storage } from "../core/deps.mjs";
+import { fingerprint } from "../core/records.mjs";
 import { clearModelCache } from "../models/model-cache.mjs";
 import { clearConversations } from "../siri/session.mjs";
 import { clearSettings, loadArgs } from "../config/settings.mjs";
 import { readState, resetStats } from "../core/state.mjs";
-import { ApiError } from "./api-common.mjs";
-import { taskPreviews, buildView, connectionStatus } from "./view.mjs";
+import { ApiError, testRevision } from "./api-common.mjs";
+import { buildView, connectionStatus } from "./view.mjs";
 import { save } from "./save.mjs";
 import { modelCapabilities, models } from "./catalog.mjs";
 import { test, draw, balance } from "./diagnostics.mjs";
@@ -48,7 +49,7 @@ const ACTIONS = {
 	"model-capabilities": modelCapabilities,
 	"clear-model-cache": () => {
 		cleared(clearModelCache());
-		return { ok: true, modes: taskPreviews(loadArgs()) };
+		return buildView();
 	},
 	draw,
 	balance,
@@ -93,6 +94,14 @@ export async function handleApi(action, rawBody) {
 			throw new ApiError("提交的内容不是 JSON。");
 		}
 		if (!body || typeof body !== "object" || Array.isArray(body)) throw new ApiError("提交的内容格式不对。");
+	}
+	if (body.testRevision !== undefined && ["save", "test", "draw", "models", "model-capabilities"].includes(action)) {
+		if (!fingerprint(body.testRevision)) throw new ApiError("配置版本无效。");
+		if (testRevision(loadArgs()) !== body.testRevision) {
+			const error = "配置已在其他页面更改，请刷新诊断并核对中转地址和密钥。";
+			if ((action === "test" || action === "draw") && body.temporary === true && fingerprint(body.batch)) return { ok: false, changed: true, error };
+			throw new ApiError(error);
+		}
 	}
 	return handler(body);
 }

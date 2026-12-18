@@ -201,6 +201,28 @@ test("Chat 与 Claude 的额外未完成状态、混合结束事件和显式空�
 	assert.throws(() => parseResponse(200, stream(begin, empty, block, end)), UpstreamError);
 });
 
+test("Claude 流式工具必须按序开始、追加参数并结束，不能重开、交错或提前结束消息", () => {
+	const start = { type: "message_start", message: { stop_reason: null } };
+	const begin = { type: "content_block_start", index: 0, content_block: { type: "tool_use", name: IMAGE_TOOL.name, input: {} } };
+	const part = { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"prompt":"duck"}' } };
+	const stop = { type: "content_block_stop", index: 0 };
+	const finish = { type: "message_delta", delta: { stop_reason: "tool_use" } };
+	const parse = (...events) => parseResponse(200, stream(start, ...events, { type: "message_stop" }));
+	const call = { name: IMAGE_TOOL.name, arguments: { prompt: "duck" } };
+	const next = [begin, part, stop].map(event => ({ ...event, index: 1 }));
+	const text = { ...begin, index: 1, content_block: { type: "text", text: "" } };
+	assert.deepEqual(parse(begin, part, stop, ...next, finish).toolCalls, [call, call]);
+	assert.deepEqual(parse(begin, part, stop, text, { ...stop, index: 1 }, finish).toolCalls, [call]);
+	for (const events of [
+		[start, begin, part, stop], [begin, begin, part, stop], [begin, part, stop, begin, part, stop],
+		[part, begin, stop], [begin, stop, part], [begin, part, stop, stop], [begin, part], [begin, part, finish, stop],
+		[begin, part, { type: "message_delta", delta: {} }, stop], [begin, ...next, part, stop], [...next, begin, part, stop],
+		[begin, { ...part, index: 1 }, stop], [begin, part, { ...stop, index: "0" }],
+		[{ ...begin, content_block: { ...begin.content_block, input: call.arguments } }, part, stop],
+		[begin, part, stop, text, finish], [begin, part, stop, text],
+	]) assert.throws(() => parse(...events), UpstreamError, JSON.stringify(events));
+});
+
 test("Chat 多工具分片的序号不可缺失、重复或显式为空，单一工具可省略序号", () => {
 	const part = draw({ prompt: "duck" }).tool_calls[0];
 	const plain = { function: part.function };

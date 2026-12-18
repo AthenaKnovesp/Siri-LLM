@@ -1,17 +1,33 @@
 import { credentialProvider, validateCredentials } from "./credentials.mjs";
-import { MASTER, SETTINGS, PANEL_TOKEN, VaultError, WRITE_FAILED, hasEnvelope, master, object, open, readJSON, seal, validKey } from "./vault.mjs";
+import { MASTER, SETTINGS, PANEL_TOKEN, PENDING_SETUP, VaultError, WRITE_FAILED, hasEnvelope, master, object, open, readJSON, seal, validKey } from "./vault.mjs";
 import { ACCOUNT_KEY, MANAGEMENT, PENDING, TICKET_KEY, isSecret, validRegistration } from "../oauth/shared.mjs";
 
 const RECORDS = [SETTINGS, ACCOUNT_KEY, PENDING, TICKET_KEY, MANAGEMENT, PANEL_TOKEN];
 
-// 密钥遗失时在入口就提示恢复备份，避免浏览器生成新密钥。提交时仍需重新核对实际记录。
-export function panelInstallation(storage) {
-	const installation = master(storage);
-	if (installation) return installation;
+// 没有安装密钥时检查全部记录。发现密文应提示恢复备份，不能生成新密钥。
+function hasLegacyRecords(storage) {
+	let found = false;
 	for (const name of RECORDS) {
 		const value = readJSON(storage, name);
-		if (hasEnvelope(name === SETTINGS ? value?.credentials : value)) throw new VaultError();
+		if (value === undefined) continue;
+		const credentials = name === SETTINGS ? value.credentials : value;
+		if (hasEnvelope(credentials)) throw new VaultError();
+		if (credentials !== undefined || Object.keys(value).some(credentialProvider)) found = true;
 	}
+	return found;
+}
+
+export function panelInstallation(storage) {
+	const installation = master(storage);
+	if (!installation) hasLegacyRecords(storage);
+	return installation;
+}
+
+// 旧账号或面板令牌可以独立于设置存在。只在即将放行时检查，空库仍遵循模块开关。
+export function checkPassThrough(storage) {
+	const installation = master(storage);
+	if (installation?.ready) return;
+	if (installation || hasLegacyRecords(storage)) throw new VaultError(PENDING_SETUP);
 }
 
 function verifiedWrite(storage, name, value) {

@@ -9,6 +9,7 @@ import { readSettings } from "../src/config/settings.mjs";
 import { saveSearchCard } from "../src/siri/session.mjs";
 import { route, run } from "../src/web/web.mjs";
 import { TOKEN_TTL } from "../src/security/web-auth.mjs";
+import { WRITE_FAILED } from "../src/security/vault.mjs";
 import { argString, startFakeProvider } from "./helpers.mjs";
 
 const ORIGIN = `https://${OAUTH_HOST}`;
@@ -394,6 +395,7 @@ test("面板入口拒绝跨站签发，凭据写入失败不能返回带令牌�
 	await call(ENTRY_PATH);
 	const token = tokenOf();
 	assert.match(token, /^[a-f0-9]{32}$/);
+	const original = surge.store.get(TOKEN_KEY);
 	const write = globalThis.$persistentStore.write;
 	let throwing;
 	t.mock.method(globalThis.$persistentStore, "write", (value, key) => {
@@ -407,7 +409,10 @@ test("面板入口拒绝跨站签发，凭据写入失败不能返回带令牌�
 		assert.equal(failed.headers.Location, undefined);
 		assert.doesNotMatch(failed.body, /private-token-write/);
 		const save = await post(token, "save", { set: { Timeout: "77" } });
-		assert.equal(save.status, throwing ? 500 : 401);
+		assert.equal(save.status, 500);
+		assert.deepEqual(JSON.parse(save.body), { ok: false, error: WRITE_FAILED });
+		assert.equal(surge.store.get(TOKEN_KEY), original);
 		assert.equal(readSettings().Timeout, undefined);
+		assert.equal((await post("invalid", "state")).status, 401);
 	}
 });

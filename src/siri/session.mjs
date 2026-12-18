@@ -205,7 +205,7 @@ function searchCards() {
 function discardPreview(card) {
 	if (typeof card.photo === "string") return true;
 	try {
-		return Storage.removeItem(previewKey(card.preview)) !== false;
+		return Storage.clearItem(previewKey(card.preview));
 	} catch {
 		return false;
 	}

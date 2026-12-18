@@ -1,7 +1,7 @@
 import { isQX } from "../security/chatgpt.mjs";
 import { resolveConfig, resolveImageConfig } from "../config/config.mjs";
 import { customName, customProviderId, parseBody, parseCustomName, parseIds, parseProviderId } from "../config/custom.mjs";
-import { normalizeRelayURL, origin } from "../config/urls.mjs";
+import { connectionURL, origin } from "../config/urls.mjs";
 import { TEMPLATE_NAMES } from "../config/templates.mjs";
 import { isEnabled } from "../features/features.mjs";
 import { checkModes, modeContext } from "../models/mode-view.mjs";
@@ -46,7 +46,7 @@ function panelValues(raw, remove = []) {
 			if (url) values[to + "URL"] ??= url;
 			if (origin(values[to + "URL"]) !== origin(url)) {
 				// 免密连接整组改址时没有凭据需要沿用。
-				if (values[prefix + "URL"] && normalizeRelayURL(values[to + "URL"]) === normalizeRelayURL(values[prefix + "URL"]) &&
+				if (values[prefix + "URL"] && connectionURL(values, to) === connectionURL({ ...saved, ...values }, prefix) &&
 					!["Key", "Headers", "Body"].some(field => saved[prefix + field])) continue;
 				throw new ApiError(ORIGIN_ERROR);
 			}

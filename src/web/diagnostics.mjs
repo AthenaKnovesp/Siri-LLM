@@ -5,7 +5,7 @@ import { describeAccount } from "../panel/account.mjs";
 import { getBalanceInfo, supportsBalance } from "../features/balance.mjs";
 import { drawingModels, drawingArgs, savedIds } from "./view.mjs";
 import { testCapability } from "../models/capability.mjs";
-import { resolveConfig, resolveImageConfig } from "../config/config.mjs";
+import { requestTimeout, resolveConfig, resolveImageConfig } from "../config/config.mjs";
 import { generateImage, imageBase64, inspectImage } from "../features/image.mjs";
 import { UpstreamError, failureText } from "../llm/index.mjs";
 import { loadArgs } from "../config/settings.mjs";
@@ -77,7 +77,7 @@ async function testImage({ prompt, editingProvider, temporary }, args, cache) {
 	if (!image.ok) return { ok: false, error: plain(image.error) };
 	const text = (typeof prompt === "string" ? prompt.trim().slice(0, 2000) : "") || DRAW_PROMPT;
 	const started = Date.now();
-	const timeout = Math.min(resolveConfig(args, "chat", { cache }).timeout || WAIT.draw, WAIT.draw);
+	const timeout = Math.min(requestTimeout(args), WAIT.draw);
 	const metrics = { calls: 0, timeout, policy: !!args.Policy };
 	// 两项共用等待时间，文字测试只更新分配资格，界面反馈以实际绘图为准。
 	const textTest = manual && testConnection({ editingProvider, temporary }, args, cache);

@@ -82,6 +82,8 @@ function mount(boot) {
 	/** 调用本地接口，失败时返回 { ok: false, error }。 */
 	const api = async (action, body) => {
 		try {
+			// 保存过的地址不会回传页面。只改密钥时，不能把它提交给其他页面刚换过的地址。
+			if (boundKeys(body?.set || body?.values).length) body = { ...body, testRevision: view.testRevision };
 			const response = await fetch("api/" + action, {
 				method: "POST",
 				mode: "same-origin",
@@ -124,6 +126,10 @@ function mount(boot) {
 		return !!(p.image || p.oauth) && (imageOnlyPattern.test(model) || imageProviders[p.id]?.only && imageProviders[p.id].model === model);
 	};
 	const keyOptional = item => item.relay || (item.custom && !item.builtin);
+	function boundKeys(fields) {
+		if (!fields || !Object.keys(fields).some(name => name.endsWith("Key") && fields[name])) return [];
+		return providers(name => fields[name] ?? saved(name)).filter(p => keyOptional(p) && fields[keyName(p)] && !fields[p.arg + "URL"]);
+	}
 	const seconds = ms => (ms / 1000).toFixed(1) + " 秒";
 	const featureOn = id => val(featureById(id).arg) !== "0";
 	const featureById = id => view.features.find(item => item.id === id);
@@ -620,7 +626,8 @@ function mount(boot) {
 		const key = keyName(item);
 		const url = item.arg + "URL";
 		const source = val(item.arg + "From");
-		const savedKey = source ? keyName(providers(saved).find(p => p.id === source)) : key;
+		const owner = source && providers(saved).find(p => p.id === source);
+		const savedKey = owner ? keyName(owner) : key;
 		const hint = view.secrets[savedKey] ? "已填写" : keyOptional(item) ? "没有可以留空" : "必填";
 		const currentOrigin = () => origin(val(url)) || addresses[item.id];
 		let bound = currentOrigin();
@@ -1219,8 +1226,10 @@ function mount(boot) {
 		ui.checks = {};
 		ui.testResult = null;
 		ui.balanceBusy = false;
-		if (editing) renderChrome();
-		else renderAll();
+		if (editing) {
+			renderChrome();
+			renderOne("diagnostics");
+		} else renderAll();
 		syncBar();
 		if (!modeInfo || ui.before) loadModes();
 		refreshBalance();
@@ -1334,7 +1343,7 @@ function mount(boot) {
 			renderOne("tasks");
 			if (changed || ui.before) renderOne("test");
 		}
-		if (result.ok && !changes() && editingId === provider().id) {
+		if (result.ok && !changes() && result.testRevision === view.testRevision && editingId === provider().id) {
 			view.modes.chat = result;
 			renderOne("hero");
 		}
@@ -1343,17 +1352,58 @@ function mount(boot) {
 
 	// ---------- 运行状态与余额 ----------
 
-	/** 只更新已保存的运行信息，保留草稿。 */
-	function applyRuntime(result) {
-		for (const key of ["status", "config", "stats", "history", "performance", "diagnostics", "accounts", "modes", "targets", "testedProviders", "toolProviders", "visionProviders", "imageProviders", "declaredImages", "addresses", "providerGroups", "toolIssues"]) {
-			if (Object.hasOwn(result, key)) view[key] = result[key];
+	// 供应商清单整项提交。只把本页的增删应用到新清单，取消编辑时也不能恢复旧清单。
+	function mergeCustomIds(fields, values) {
+		if (fields?.CustomIds === undefined) return;
+		const previous = idsOf(saved);
+		const latest = idsOf(name => values[name]);
+		const edited = idsOf(name => fields[name]);
+		const ids = latest.filter(id => !previous.includes(id) || edited.includes(id));
+		ids.push(...edited.filter(id => !previous.includes(id) && !latest.includes(id)));
+		fields.CustomIds = ids.join(",");
+		if (fields.CustomIds === values.CustomIds) delete fields.CustomIds;
+	}
+
+	/** 已生效的设置、任务预览和测试依据来自同一次读取。未保存的修改仍覆盖在新设置上。 */
+	function applyRuntime(result, refreshModes = false) {
+		const changed = view.testRevision !== result.testRevision;
+		if (changed) {
+			for (const fields of [draft, ui.before]) {
+				for (const p of boundKeys(fields)) {
+					const id = fields[p.arg + "From"] || p.id;
+					if (view.providerGroups[id] === result.providerGroups[id]) continue;
+					delete fields[keyName(p)];
+					toast("中转地址已变更，请核对地址并重新填写密钥。", "bad");
+				}
+				mergeCustomIds(fields, result.values);
+			}
+			for (const name of Object.keys(ui.promptMode)) {
+				if (!Object.hasOwn(draft, name) && saved(name) !== result.values[name]) delete ui.promptMode[name];
+			}
+			revision++;
+			modeRequest = ui.testResult = null;
+			ui.checks = {};
+			ui.balanceBusy = false;
+			if (ui.sheet?.models) closeSheet();
 		}
-		if (!changes()) {
-			targets = view.targets;
-			tested = view.testedProviders;
+		Object.assign(view, result);
+		if (changed || !changes()) {
+			targets = !changes() && view.targets;
+			tested = changes() ? [] : view.testedProviders;
 			applyCapabilities(view);
 		}
-		for (const id of ["hero", "stats", "history", "diagnostics"]) renderOne(id);
+		if (changed) editingId = ui.before ? editor().id : provider().id;
+		if (changed || refreshModes) {
+			modeInfo = savedModes();
+			if (!modeInfo || modeRequest) loadModes();
+			else if (!changed) renderOne("modes");
+		}
+		if (changed) {
+			renderPage();
+			syncBar();
+		} else {
+			for (const id of ["hero", "stats", "history", "diagnostics"]) renderOne(id);
+		}
 		chrome.header.replaceChildren(...headerKids());
 	}
 
@@ -1372,6 +1422,7 @@ function mount(boot) {
 			toast(state.error || oauth.error, "bad");
 			return renderOne("diagnostics");
 		}
+		if (oauth?.accountReadFailed) state.diagnostics.accountReadFailed = true;
 		applyRuntime(state);
 	}
 
@@ -1386,10 +1437,11 @@ function mount(boot) {
 	async function refreshBalance(force = false) {
 		if (!view || !view.status.balanceSupported) return;
 		const current = view;
+		const connection = view.testRevision;
 		ui.balanceBusy = force || !view.status.balance;
 		if (ui.balanceBusy) renderOne("hero");
 		const result = await api("balance", { force });
-		if (view !== current) return;
+		if (view !== current || view.testRevision !== connection) return;
 		ui.balanceBusy = false;
 		if (result.ok) {
 			view.status.balance = result.balance;
@@ -1520,14 +1572,7 @@ function mount(boot) {
 			reloadStatus();
 			return loadModes();
 		}
-		if (!cache) applyRuntime(result);
-		else {
-			view.modes = result.modes;
-			renderOne("hero");
-		}
-		modeInfo = savedModes();
-		if (cache || !modeInfo || modeRequest) loadModes();
-		else renderOne("modes");
+		applyRuntime(result, true);
 		toast(all ? "已清除三项数据" : cache ? "已清除模型缓存" : "已清除");
 	}
 

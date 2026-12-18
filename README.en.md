@@ -16,7 +16,7 @@ Siri-LLM lets you choose separate models for Siri chat, image generation, writin
 
 Supported providers include Grok, Claude, GPT, Gemini, DeepSeek, and [custom providers](docs/USAGE.md#自定义服务商). Quantumult X (QX) also supports eligible ChatGPT accounts. **Model calls and tests may use plan allowances or incur charges.**
 
-> **Upgrading to 2.2.0** Back up the proxy app’s complete local data and update the subscription rules and scripts together. If you sign in to ChatGPT on QX, also update the [OAuth backend snippet](Siri.LLM.oauth.quanx.conf) in your main configuration. Open the panel once from **反馈与申诉** (Feedback) in Qianwen settings. Saved credentials stay paused until the panel finishes encrypting them.
+> **Upgrading to 2.2.0** Back up the proxy app’s complete local data and update the subscription rules and scripts together. If you sign in to ChatGPT on QX, also update the [OAuth backend snippet](Siri.LLM.oauth.quanx.conf) in your main configuration. Open the panel once from **反馈与申诉** (Feedback) in Qianwen settings. Under **设置 → 诊断** (Settings → Diagnostics), check that **凭证加密** (Credential encryption) shows **已启用** (Enabled). While saved credentials are being migrated, the scripts stop incoming tasks locally even if interception is off. Your existing switches take effect again once migration is complete.
 
 ## Installation
 

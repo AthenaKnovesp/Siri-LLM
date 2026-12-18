@@ -2,7 +2,7 @@ import { fetch, wait } from "../core/deps.mjs";
 import { headerOf } from "../core/headers.mjs";
 import { log } from "../core/log.mjs";
 import { saveVerification } from "../models/model-cache.mjs";
-import { assessMode, matchingVerification, modeContext, supportsVision, wireConfig } from "../models/mode-view.mjs";
+import { assessMode, hasImages, matchingVerification, modeContext, supportsVision, wireConfig } from "../models/mode-view.mjs";
 import { describeNow } from "../core/now.mjs";
 import { echoesCredentials, requestSecrets } from "../security/redact.mjs";
 import { UpstreamError, networkError, networkFailure, modeRejected, notJsonError, responseError } from "./errors.mjs";
@@ -79,7 +79,7 @@ export function parseResponse(status, body, contentType, secrets = [], mode, cha
 }
 
 /** 正式请求从脚本入口开始计时，独立试测从测试开始计时。 */
-export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeout, tools, now = new Date(), system = cfg.system, metrics = {}, trial = false, persistMode = true, deadline } = {}) {
+export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeout, tools, now = new Date(), system = cfg.system, metrics = {}, trial = false, persistMode = true, deadline, context } = {}) {
 	const started = Date.now();
 	const chatgpt = cfg.authType === "chatgpt";
 	metrics.authType = chatgpt ? "chatgpt" : cfg.key ? "apikey" : "custom";
@@ -90,8 +90,8 @@ export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeou
 	const authStart = secrets.length;
 	try {
 		const pending = {};
-		const hasImage = messages.some(message => message.parts.some(part => part.type === "image"));
-		const context = cfg.effort || cfg.speed || cfg.body || tools?.length || hasImage ? modeContext(cfg, { readOnly: true }) : null;
+		const hasImage = hasImages(messages);
+		if (cfg.effort || cfg.speed || cfg.body || tools?.length || hasImage) context ??= modeContext(cfg, { readOnly: true });
 		if (hasImage && !supportsVision(cfg, context.caps)) throw new UpstreamError("当前模型不支持识图。");
 		const request = buildRequest(context ? wireConfig(cfg, context) : cfg, `${system}\n\n${describeNow(now)}`, messages, { maxTokens, tools, metrics: pending });
 		const mode = pending.mode;

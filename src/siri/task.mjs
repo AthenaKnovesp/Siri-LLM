@@ -5,6 +5,7 @@ import { composeSystem, splitCompose } from "../features/compose.mjs";
 import { IMAGE_TOOL, generateImage, publishImage } from "../features/image.mjs";
 import { noVisionText } from "../features/vision.mjs";
 import { UpstreamError, callModel, failureText, imageRejected, toolsRejected } from "../llm/index.mjs";
+import { hasImages, modeContext, supportsVision } from "../models/mode-view.mjs";
 import { stripImages } from "./siri.mjs";
 
 // 工具本身不代表用户同意计费。要求明确的动作，排除询问、教程和否定指令。
@@ -13,13 +14,19 @@ const OBJECT = "(?:图片|图像|图画|图标|插图|头像|壁纸|插画|海�
 const DRAW = new RegExp(START + "(?:画(?!面|家|质|廊|展|法|笔|风|作|报|布|册|片|中|里|的|龙点睛)|绘制|绘图|作图|出图|生图|(?:生成|制作|设计|做|换|来).{0,30}" + OBJECT + ")", "i");
 const ENGLISH = /^(?:(?:please|can you|could you|would you)\s+)*(?:(?:draw|paint|sketch|illustrate)\b|(?:make|design|generate|create)\b.*\b(?:image|picture|poster|photo|logo|illustration|portrait|wallpaper|avatar)\b)/i;
 const SKIP = new RegExp("视频|动画|提示词|教程|怎么|如何|是什么|谁画|什么软件|多少钱|收费|付费|费用|要钱|的(?:方法|过程|步骤)|(?:不要|不需要|不用|无需|禁止|别)(?:再|帮我|给我|为我)*(?:画|绘|生图|生成|作图|出图)|\\b(?:video|prompt|how to|how much|(?:don['’]t|do not) (?:draw|paint|generate|make|create))\\b", "i");
-const ASK_DRAWING = new RegExp(START + "(?:画画|画图|绘图|生图|出图|生成(?:图像|图片))\\s*(?:吗|么|嘛|[?？]|(?:需?要|能用|可以用|用|有|支持)(?:等|用|花|多长)?(?:多久|多长时间|什么|哪些|多少)|模型|工具|功能)");
+const ASK_DRAWING = new RegExp(START + "(?:画画|画图|绘图|生图|出图|作图|生成(?:图像|图片))\\s*(?:吗|么|嘛|[?？]|能不能|是不是|是否|(?:需?要|能用|可以用|用|有|支持)(?:等|用|花|多长)?(?:什么|哪些)|模型|工具|功能)");
+// 询问可能跟在完整的图片描述或修改要求之后。单独出现「排队」「积分」等词也可能是画面内容。
+const ASK_LIMIT = new RegExp("多久|多长时间|(?:要|花|等)多长|几个?(?:秒|分钟|小时)|多快|什么时候|多少|几次|(?:一次|每天|一天|最多|还能|还有|剩|能|可以).{0,8}几[张幅]|多大|免费(?:的)?[。.]?$|(?:什么|哪些|有啥).{0,6}(?:要求|尺寸|限制)|耗时|用时|次数|额度|配额|限制|限额|上限|限次|限量|限流|计费|扣费|扣钱|收钱|\\bhow (?:long|many|fast)\\b", "i");
+const DRAWING_TERMS = new RegExp("时间|秒|分钟|小时|很久|[快慢](?:不[快慢]|吗|么|[?？])|速度|排队|冷却|积分|点数|耗电|要求|尺寸|分辨率|免费|价格|成本|\\b(?:tokens?|seconds?|minutes?|hours?|free|costs?|price|credits?|quotas?|limits?|restrictions?)\\b", "i");
+const QUESTION = new RegExp("[吗么嘛?？]|是否|是不是|能否|快不快|慢不慢|需要|能在|要等|消耗|用掉|会扣|有无|\\b(?:what|how|does|will|is it|for free)\\b", "i");
 const CAPABILITY = /^(?:can|could) you (?:draw|paint|generate|create)(?: (?:pictures?|images?|photos?|illustrations?))?[?.!]*$/i;
 const REVISE = new RegExp(START + "(?:上一张|这张图)?(?:(?:把|将).{1,24}(?:换成|改成|改为|变成|调整|加上|去掉|移除|放大|缩小)|再来一张|换一张|换个(?:颜色|背景)|换成|改成|改为|重新生成|重做|加上|加个|加点|去掉|移除|变成|放大|缩小|(?:please )?(?:regenerate|redo|replace|add|remove|change)\\b)", "i");
 
 function drawingRequest(messages) {
 	const text = messages.at(-1).parts.map(part => part.text).join(" ").trim();
-	return !!text && !SKIP.test(text) && !ASK_DRAWING.test(text) && !CAPABILITY.test(text) && (DRAW.test(text) || ENGLISH.test(text) || messages.at(-2)?.drawn && REVISE.test(text));
+	if (!text || SKIP.test(text) || ASK_DRAWING.test(text) || CAPABILITY.test(text)) return false;
+	if (ASK_LIMIT.test(text) || DRAWING_TERMS.test(text) && QUESTION.test(text)) return false;
+	return DRAW.test(text) || ENGLISH.test(text) || messages.at(-2)?.drawn && REVISE.test(text);
 }
 
 const failure = (cfg, reason, hint) => ({
@@ -58,6 +65,9 @@ export async function runTask(cfg, feature, messages, entered, metrics) {
 	const vision = feature === "vision";
 	const compose = feature === "compose";
 	const left = () => secondsLeft(entered, cfg.timeout);
+	// 请求与会话保存共用当前模型的实际识图能力，发送时复用同一份目录。
+	const context = cfg.vision && (vision || hasImages(messages)) ? modeContext(cfg, { readOnly: true }) : undefined;
+	if (context) cfg.vision = supportsVision(cfg, context.caps);
 	if (vision && !cfg.vision) {
 		metrics.stage = metrics.category = "config";
 		return { ok: false, kind: "text", text: noVisionText(cfg), error: "当前模型不支持识图" };
@@ -65,7 +75,7 @@ export async function runTask(cfg, feature, messages, entered, metrics) {
 	const input = cfg.vision ? messages : stripImages(messages);
 	const tools = !vision && !compose && cfg.image?.ok ? [IMAGE_TOOL] : undefined;
 	const system = compose ? composeSystem(cfg.composePrompt) : vision ? cfg.visionPrompt : cfg.system;
-	const options = { system, tools, deadline: entered + cfg.timeout * 1000, metrics };
+	const options = { system, tools, deadline: entered + cfg.timeout * 1000, metrics, context };
 	let reply;
 	try {
 		try {

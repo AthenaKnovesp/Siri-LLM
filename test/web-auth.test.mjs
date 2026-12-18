@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
 import { TOKEN_TTL, checkChallenge, checkToken, issueChallenge, issueToken, randomToken } from "../src/security/web-auth.mjs";
+import { VaultError, WRITE_FAILED } from "../src/security/vault.mjs";
 import { getSecret, putSecret } from "./vault-fixtures.mjs";
 
 const T0 = new Date("2026-11-05T08:00:00").getTime();
@@ -140,7 +141,7 @@ test("损坏令牌不能换取权限，首次写入与顺延写入失败均不�
 	surge.reset();
 	const token = issueToken(T0);
 	t.mock.method(globalThis.$persistentStore, "write", () => false);
-	assert.equal(checkToken(token, T0 + 1), false);
+	assert.throws(() => checkToken(token, T0 + 1), error => error instanceof VaultError && error.message === WRITE_FAILED);
 	assert.throws(() => issueToken(T0 + TOKEN_TTL), /保存失败/);
 	assert.equal(stored().t, T0);
 });

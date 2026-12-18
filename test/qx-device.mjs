@@ -178,7 +178,7 @@ async function device(task) {
 		assert.ok(url);
 	}
 	await assign("a", "gpt-first");
-	return { qx, assign, invoke, dispatch, url, logs, post, idle };
+	return { qx, assign, invoke, dispatch, url, logs, post, idle, run };
 }
 
 export { answer, cases, completed, device, draw, generate, jpeg, json, message, responses, stream, token };

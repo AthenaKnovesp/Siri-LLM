@@ -249,6 +249,30 @@ test("全流程：空库启用面板、管理票据、PKCE 回调验签、分配
 	hidden(secrets, await post("state"));
 });
 
+test("全流程：已关闭接管的任务在旧凭据迁移前仍在本机停止，完成后按原开关放行", async () => {
+	const off = { EnableChat: "0", EnableCompose: "0", EnableVision: "0", EnableAccount: "0" };
+	const inputs = [
+		...[cases[0], ...cases.filter(c => c.feature && !c.search)].map(task =>
+			[siri + "responses", task.body, { "User-Agent": AGENTS[task.feature ?? "chat"] }]),
+		[BAIDU_SEARCH_URL, "image=" + encodeURIComponent(jpeg), { "User-Agent": "SearchPartnerInferenceProvider/1", "Content-Type": "application/x-www-form-urlencoded" }],
+		[panel + "/gateway/oauth2/me"],
+	];
+	for (const legacy of [
+		{ [settings]: { ...off, GrokKey: random() } },
+		{ [settings]: off, SiriLLMPanelToken: { token: random(16), t: Date.now() - 1000 } },
+		{ [settings]: off, [accountKey]: [{ id: random(16), sub: "old", clientId: "client", label: "a***@example.test" }] },
+	]) {
+		const { calls, request, store, initialize } = installation(() => json({ forwarded: true }));
+		for (const [name, value] of Object.entries(legacy)) store.set(name, JSON.stringify(value));
+		for (const args of inputs) assert.match((await request(...args)).body, /设置面板/);
+		assert.equal(calls.length, 0);
+		const { post } = await initialize();
+		assert.equal((await post("state")).diagnostics.encryptionReady, true);
+		for (const args of inputs) assert.deepEqual(JSON.parse((await request(...args)).body), { forwarded: true });
+		assert.deepEqual(calls.map(call => call.url), inputs.map(([url]) => url));
+	}
+});
+
 test("全流程：旧库在面板迁移前暂停，完成后继续使用来源绑定的密钥、请求头和请求体，丢钥保留数据", async () => {
 	const { initialize, ask, calls, hidden, request, store } = installation(() => json({ choices: [{ message: { content: "原配置正常" } }] }));
 	const credentials = { Key: random(), Headers: "X-Token: " + random(), Body: JSON.stringify({ nested: { api_key: random() } }) };
@@ -263,7 +287,9 @@ test("全流程：旧库在面板迁移前暂停，完成后继续使用来源�
 	assert.equal(store.get(settings), JSON.stringify(record));
 	const { post } = await initialize();
 	const secrets = [credentials.Key, credentials.Headers.slice(9), JSON.parse(credentials.Body).nested.api_key];
-	hidden(secrets, await post("state"));
+	const migrated = await post("state");
+	assert.equal(migrated.diagnostics.encryptionReady, true);
+	hidden(secrets, migrated);
 	assert.equal((await ask("问千问第二次")).answer, "原配置正常");
 	assert.equal(calls[0].url, source + "/v1/chat/completions");
 	assert.equal(calls[0].headers.Authorization, "Bearer " + credentials.Key);
@@ -306,7 +332,7 @@ test("全流程：旧账号迁移写入中断后沿用安装密钥，恢复原�
 		secret: random(), accessToken: random(), refreshToken: random(), scope: "openid offline_access chatgpt.tokens.use.direct", expiresAt: t + 3600_000,
 	};
 	store.set(accountKey, JSON.stringify([account]));
-	store.set(settings, JSON.stringify({ Provider: "openai", OpenAIModel: "gpt-first", OpenAIAccountId: account.id, OpenAIAuthType: "chatgpt" }));
+	store.set(settings, JSON.stringify({ Provider: "openai", OpenAIModel: "gpt-first", OpenAIAccountId: account.id, OpenAIAuthType: "chatgpt", EnableAccount: "0" }));
 	const id = random(16), preview = random(16), image = random(16);
 	const images = "https://" + IMAGE_HOST + IMAGE_PATH;
 	store.set("SiriLLMImage_" + image, JSON.stringify({ mime: "image/jpeg", b64: jpeg }));
@@ -329,6 +355,7 @@ test("全流程：旧账号迁移写入中断后沿用安装密钥，恢复原�
 	assert.deepEqual(JSON.parse(store.get(keyName)), { v: 1, key, ready: false });
 	assert.equal(store.get(accountKey), JSON.stringify([account]));
 	assert.match((await ask("问千问迁移中")).answer, /设置面板/);
+	assert.match((await request(panel + "/gateway/oauth2/me")).body, /设置面板/);
 	await oldLinks();
 	assert.equal(calls.length, 0);
 	prefs.setValueForKey = write;

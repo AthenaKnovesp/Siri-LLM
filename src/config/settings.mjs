@@ -2,7 +2,7 @@ import { BLOCKED, ORIGIN_ERROR, bindCredentials, credentialProvider, validateCre
 import { parseArgument } from "./config.mjs";
 import { customName, parseCustomName, parseIds, parseProviderId } from "./custom.mjs";
 import { PROVIDERS } from "./providers.mjs";
-import { normalizeRelayURL, origin } from "./urls.mjs";
+import { connectionURL, origin } from "./urls.mjs";
 import { SETTINGS as KEY, open, readJSON, seal, storageKey } from "../security/vault.mjs";
 import { Storage } from "../core/deps.mjs";
 
@@ -109,7 +109,7 @@ export function persistSettings({ saved, credentials, args, references }, groups
 	const owners = new Map();
 	for (const prefix of [...Object.values(PROVIDERS).map(p => p.arg), ...customPrefixes(saved.CustomIds)]) {
 		if (!members.has(prefix) || args[prefix + "AuthType"] === "chatgpt") continue;
-		const url = normalizeRelayURL(args[prefix + "URL"] || ""), key = args[prefix + "Key"] || "";
+		const url = connectionURL(args, prefix), key = args[prefix + "Key"] || "";
 		if (!url && !key) continue;
 		const identity = JSON.stringify([members.get(prefix), url, key]);
 		if (!owners.has(identity)) owners.set(identity, prefix);

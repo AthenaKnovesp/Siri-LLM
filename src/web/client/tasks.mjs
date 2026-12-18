@@ -11,13 +11,10 @@ export function confirmation(ids, targets, draft, profiles) {
 		if (!ids.includes(id)) continue;
 		const target = targets[id];
 		const profile = profiles.find(p => p.id === target?.provider);
-		let label = target?.label;
-		if (profile) {
-			if (profiles.some(p => p !== profile && p.label === profile.label)) label = profile.label + " · " + profile.brand;
-			else if (profile.custom || profile.suffix) label = profile.label;
-		}
-		const model = [label, target?.model].filter(Boolean).join(" / ");
-		lines.push(title + "　" + (model || target?.issue || "未配置"));
+		// 绘图和自定义请求体可能指定另一型号。配置标签只用于区分同一品牌下的多份配置。
+		const model = [profile?.brand || target?.label, target?.model].filter(Boolean).join(" / ");
+		const distinguish = profile && profile.label !== target.model && profiles.some(p => p !== profile && p.brand === profile.brand);
+		lines.push(title + "　" + (model || target?.issue || "未配置") + (distinguish ? "（配置 " + profile.label + "）" : ""));
 	}
 	if (ids.includes("draw")) lines.push("\n本次包含实际图片生成。");
 	if (ids.includes("chat")) lines.push("对话会依次检测普通回答和多轮追问。");

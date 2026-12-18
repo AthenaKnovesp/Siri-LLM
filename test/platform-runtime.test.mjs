@@ -226,6 +226,28 @@ test("Quantumult X：设置面板——「反馈与申诉」跳到面板，页�
 	assert.equal(JSON.parse(qx.store.get("SiriLLMSettings")).Timeout, "45");
 });
 
+test("Quantumult X：账号记录损坏及 OAuth 离线不改变本机加密状态", async () => {
+	const qx = createQuantumultX();
+	const post = await openQxPanel(qx);
+	const initial = await post("state");
+	assert.equal(initial.diagnostics.encryptionReady, true);
+	assert.equal(initial.diagnostics.accountReadFailed, false);
+	assert.deepEqual(initial.accounts, []);
+	qx.store.set("SiriLLMOAuthAccounts", "damaged-secret");
+	const failed = await post("state");
+	assert.equal(failed.diagnostics.encryptionReady, true);
+	assert.equal(failed.diagnostics.accountReadFailed, true);
+	assert.doesNotMatch(JSON.stringify(failed), /damaged-secret/);
+	assert.equal(qx.calls.length, 0);
+	qx.store.delete("SiriLLMOAuthAccounts");
+	qx.route = () => "http://127.0.0.1:1/offline";
+	const check = await post("oauth", { diagnostics: true });
+	assert.equal(check.backend.ready, false);
+	assert.equal(check.accountReadFailed, false);
+	assert.equal((await post("state")).diagnostics.encryptionReady, true);
+	assert.deepEqual(qx.calls.map(call => call.url), ["http://127.0.0.1:9999/siri-llm/oauth/status"]);
+});
+
 const jpegData = Buffer.from(fakeJpeg(64, 48)).toString("base64");
 const photo = { type: "image_url", image_url: { url: "data:image/jpeg;base64," + jpegData } };
 
@@ -469,12 +491,16 @@ for (const [platform, create, argument] of [
 			const out = await run(env, "SiriLLM.web.js", { argument, url: `${origin}${PANEL_PATH}api/${action}`, headers: { "x-siri-token": token, "sec-fetch-site": "same-origin" }, body: JSON.stringify(data) });
 			return JSON.parse(response(out).body);
 		};
+		const initial = await post("state", {});
+		assert.equal(initial.diagnostics.encryptionReady, true, "未配置供应商时加密已经启用");
+		assert.ok(!JSON.stringify(initial).includes(key));
 		const values = { Provider: "openai", OpenAIKey: "test-key", ImageProvider: "openai" };
 		assert.equal((await post("test", { values })).ok, true);
 		assert.equal(JSON.parse((await account()).body).name, "Grok · 缺少密钥", "测试草稿不会改写账号名");
 		const previous = (await post("state", {})).status.lastAccount;
 		assert.equal(previous?.name, "Grok · 缺少密钥");
 		const saved = await post("save", { set: values });
+		assert.equal(saved.diagnostics.encryptionReady, true);
 		for (const secret of [values.OpenAIKey, token, key]) assert.ok(!env.store.get("SiriLLMSettings").includes(secret));
 		assert.equal(getSecret(env.store, "SiriLLMSettings").OpenAIKey.value, values.OpenAIKey);
 		assert.equal(getSecret(env.store, "SiriLLMPanelToken").token, token);
@@ -491,14 +517,16 @@ for (const [platform, create, argument] of [
 
 		const state = await post("state", {});
 		assert.equal(state.version, version);
+		assert.equal(state.diagnostics.encryptionReady, true);
 		assert.equal(state.diagnostics.accountVersion, version);
 		assert.equal(state.diagnostics.requestVersion, undefined, "连接测试不代表正式 Siri 请求");
 		const { lastAccount } = state.status;
 		assert.deepEqual(Object.keys(lastAccount).sort(), ["name", "when"]);
 		assert.equal(lastAccount.name, saved.status.accountName);
 		assert.match(lastAccount.when, /^\d\d-\d\d \d\d:\d\d:\d\d$/);
-		const data = JSON.stringify(state);
-		for (const secret of [id, jwt, token]) assert.ok(!data.includes(secret), "面板状态不能包含账号 ID 或令牌");
+		const data = JSON.stringify([saved, state]);
+		const box = JSON.parse(env.store.get("SiriLLMSettings")).credentials;
+		for (const secret of [id, jwt, token, key, values.OpenAIKey, box.data]) assert.ok(!data.includes(secret), "面板状态不能包含账号 ID、凭据、安装密钥或密文");
 		assert.equal(state.stats.total, 0, "连接测试和账号请求不计入 Siri 请求");
 		assert.deepEqual(state.history, []);
 		await run(env, "SiriLLM.request.js", { argument, body: ask });
@@ -1003,6 +1031,36 @@ test("Quantumult X：百度搜图只调用指定识图模型，卡片、缩略�
 	assert.equal((await page()).status, "HTTP/1.1 404 Not Found");
 	assert.equal((await thumb()).status, "HTTP/1.1 404 Not Found");
 	assert.deepEqual(qx.calls.map(call => call.url), [up.url + "/camera/chat/completions"]);
+});
+
+test("Quantumult X：清除搜图时跳过缺失的预览，拒删时保留待清理的编号并让旧链接失效", async () => {
+	const qx = createQuantumultX();
+	const post = await openQxPanel(qx);
+	const cards = ["a", "b"].map(letter => ({
+		id: randomBytes(16).toString("hex"), preview: letter.repeat(32), t: Date.now(), text: "模拟卡片", size: jpegData.length,
+	}));
+	const [missing, kept] = cards;
+	const index = "SiriLLMSearchCards";
+	const key = "SiriLLMSearchPhoto_" + kept.preview;
+	qx.store.set(index, JSON.stringify(cards));
+	qx.store.set(key, JSON.stringify({ id: kept.id, photo: jpegData }));
+	const page = card => run(qx, "SiriLLM.account.js", { method: "GET", url: `https://${OAUTH_HOST}${PANEL_PATH}vision/${card.id}` });
+	assert.match((await page(missing)).body, /模拟卡片/);
+	const prefs = qx.globals.$prefs;
+	const remove = prefs.removeValueForKey;
+	prefs.removeValueForKey = name => name === key ? false : remove(name);
+	const failed = await post("clear-conversations");
+	assert.equal(failed.ok, false);
+	assert.match(failed.error, /未能清除/);
+	assert.deepEqual(JSON.parse(qx.store.get(index)), [{ preview: kept.preview }]);
+	for (const card of cards) assert.equal((await page(card)).status, "HTTP/1.1 404 Not Found");
+	prefs.removeValueForKey = remove;
+	assert.equal((await post("clear-conversations")).ok, true);
+	assert.equal(qx.store.has(key), false);
+	qx.store.set(index, JSON.stringify([missing]));
+	assert.equal((await post("clear-all")).ok, true);
+	assert.deepEqual(JSON.parse(qx.store.get(index)), []);
+	assert.equal(qx.calls.length, 0);
 });
 
 test("Quantumult X：关闭识图时百度按原表单搜索，其他客户端不受接管影响", async () => {

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { surge } from "./surge-global.mjs";
+import { OAUTH_HOST, PANEL_PATH } from "../src/core/constants.mjs";
+import { issueToken } from "../src/security/web-auth.mjs";
+import { runApi } from "../src/web/api-route.mjs";
+import { buildView } from "../src/web/web-api.mjs";
 import { bytesToBase64 } from "../src/core/bytes.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "../src/features/compose.mjs";
 import { defaultSystemPrompt, resolveConfig } from "../src/config/config.mjs";
@@ -1048,7 +1052,7 @@ test("选择模型：弹出列表（按字母排序），可以搜索，点一�
 	assert.match(panel.sheet().textContent, /正在向供应商获取模型列表/);
 	await panel.settle();
 
-	assert.deepEqual(panel.calls[before], { action: "models", url: "api/models", body: { values: { RelayKey: "key-for-listing" }, target: "chat", editingProvider: "relay" }, headers: panel.calls[before].headers, method: "POST", credentials: "omit" });
+	assert.deepEqual(panel.calls[before], { action: "models", url: "api/models", body: { values: { RelayKey: "key-for-listing" }, target: "chat", editingProvider: "relay", testRevision: buildView().testRevision }, headers: panel.calls[before].headers, method: "POST", credentials: "omit" });
 	assert.deepEqual(panel.sheetItems(), ["<img>", "model-a", "model-b"], "过滤不能保存的含空格名称，其他名称按文本展示");
 	assert.equal(panel.count("IMG"), 0, "模型名里的网页代码没有被执行");
 
@@ -1251,7 +1255,7 @@ test("测试绘图：只在点击查看时打开本次图片，关闭再看不�
 	assert.ok(panel.row("任务分配", "绘图").querySelector(".spin"));
 	assert.equal(panel.layer.querySelector(".check-status").textContent, "正在检测实际绘图");
 	await panel.settle();
-	assert.deepEqual(panel.calls[before].body, { values: { RelayKey: "sk-draft" }, temporary: true });
+	assert.deepEqual(panel.calls[before].body, { values: { RelayKey: "sk-draft" }, temporary: true, testRevision: buildView().testRevision });
 	assert.match(up.requests[0].body.prompt, /penguin/);
 	assert.equal(up.requests[0].headers.authorization, "Bearer sk-draft");
 	assert.equal(up.requests[0].body.model, "img-1", "保留原来指定的绘图模型");
@@ -1689,6 +1693,32 @@ test("换页：草稿不会丢，标题和高亮的标签跟着变；只画当�
 
 	panel.go("设置");
 	assert.equal(panel.input("通用", "等待秒数").value, "90", "回来，填的内容还在");
+});
+
+test("有效令牌续写失败时保留面板草稿，存储恢复后可以原样保存", async t => {
+	let token;
+	const panel = await openPanel({
+		seed: () => { token = issueToken(); },
+		transport: async (action, { method, body }) => {
+			globalThis.$request = { url: `https://${OAUTH_HOST}${PANEL_PATH}api/${action}`, method, body, headers: { "X-Siri-Token": token } };
+			await runApi();
+			const { response } = surge.done.at(-1);
+			return { status: response.status, json: async () => JSON.parse(response.body) };
+		},
+	});
+	panel.type(panel.input("通用", "等待秒数"), "81");
+	const write = t.mock.method($persistentStore, "write", () => false);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(panel.barShown(), true);
+	assert.equal(panel.input("通用", "等待秒数").value, "81");
+	assert.match(panel.toast().textContent, /本地存储/);
+	assert.deepEqual(readSettings(), {});
+	write.mock.restore();
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(panel.barShown(), false);
+	assert.deepEqual(readSettings(), { Timeout: "81" });
 });
 
 test("链接过期（接口回 401）：整个页面换成「链接已过期」，保存栏和所有设置项都不再显示", async () => {

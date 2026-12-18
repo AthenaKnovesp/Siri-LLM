@@ -31,6 +31,7 @@ export const DEFAULT_ACCOUNT_TEXT = isQX ? "{provider} · {account} · {balance}
 
 /** 等待模型的时间（秒）：默认值与允许范围。上限要小于模块里脚本自身的超时（120 秒） */
 export const TIMEOUT = { default: 60, min: 10, max: 110 };
+export const requestTimeout = args => Math.min(TIMEOUT.max, Math.max(TIMEOUT.min, Number.parseInt(args.Timeout, 10) || TIMEOUT.default));
 
 /**
  * 模块模板把每个值都包成 Key="值"，并用 & 连接。
@@ -279,7 +280,7 @@ export function resolveConfig(args, feature = "chat", { catalog = false, cache }
 		speed: base.authType ? (text(account.prefix + "AccountSpeed") === "fast" ? "fast" : undefined)
 			: SPEEDS.find(value => value === text(account.prefix + "Speed")),
 		maxTokens: !base.authType && maxTokens > 0 ? maxTokens : undefined,
-		timeout: Math.min(TIMEOUT.max, Math.max(TIMEOUT.min, Number.parseInt(text("Timeout"), 10) || TIMEOUT.default)),
+		timeout: requestTimeout(args),
 		policy: text("Policy") || undefined,
 		system: text("SystemPrompt") || defaultSystemPrompt(image?.ok === true),
 		composePrompt: text("ComposePrompt") || DEFAULT_COMPOSE_PROMPT,

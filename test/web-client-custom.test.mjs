@@ -410,6 +410,106 @@ test("首次和再次添加中转可分别命名，同名模型按中转区分�
 	assert.doesNotMatch(JSON.stringify(requests), /团队/);
 });
 
+test("收费确认同时显示中转供应商、实际请求型号和同名配置的序号", async () => {
+	const panel = await openPanel({ args: {
+		Provider: "relay", RelayURL: "https://first.test", RelayDisplayName: "工作室", RelayModel: "same",
+		ComposeProvider: "custom:abc", CustomIds: "abc", Custom_abc_Template: "relay", Custom_abc_DisplayName: "工作室",
+		Custom_abc_URL: "https://second.test", Custom_abc_Model: "same", Custom_abc_Body: '{"model":"actual"}',
+		ImageProvider: "relay", ImageModel: "artist",
+	} });
+	for (const [card, button] of [["任务模型", "测试连接"], [TASKS, "一键测试"]]) {
+		panel.cardButton(card, button).click();
+		await panel.settle();
+		const message = panel.dialog().textContent;
+		assert.match(message, /对话.*工作室.*same/);
+		assert.match(message, /绘图.*工作室.*artist/);
+		assert.match(message, /写作.*工作室.*actual.*same 2/);
+		assert.match(message, /识图.*工作室.*same/);
+		panel.answer("取消");
+		await panel.settle();
+	}
+	assert.deepEqual(surge.calls, []);
+});
+
+test("刷新诊断同步其他页面保存的品牌、图标、型号、档位及测试资格，保留本页草稿", async () => {
+	const panel = await openPanel({ args: GROK, seed: testedGrok });
+	panel.type(panel.input("通用", "等待秒数"), "83");
+	const set = { Provider: "openai", OpenAIKey: "new-test-key", OpenAIModel: "gpt-6-luna", OpenAIEffort: "high", OpenAISpeed: "fast" };
+	saveSettings({ set });
+	recordTest({ ok: true, ms: 12, provider: "openai", connectionId: configId(resolveConfig({ ...set, Timeout: "83" }), { connectionOnly: true }) });
+	panel.expand("诊断");
+	panel.cardButton("诊断", "刷新诊断").click();
+	await panel.settle();
+	assert.equal(panel.input("通用", "等待秒数").value, "83");
+	assert.equal(panel.barCount(), "1 项未保存");
+	const row = panel.hero().querySelector(".hero").children[0];
+	assert.equal(row.querySelector(".chip").getAttribute("aria-label"), "GPT");
+	assert.equal(row.querySelector("use").getAttribute("href"), "#ic-openai");
+	assert.equal(row.querySelector(".big").textContent, "gpt-6-luna");
+	assert.equal(row.querySelector(".eyebrow").textContent, "思考 High · 响应 Fast");
+	assert.equal(panel.value(TASKS, "对话"), "gpt-6-luna · High · Fast");
+	assert.ok(taskOptions(panel, "对话").includes("gpt-6-luna · High · Fast"));
+	assert.equal(panel.input(CARD, "模型").value, "gpt-6-luna");
+	assert.deepEqual(surge.calls, []);
+});
+
+test("其他页面改址后不能把原地址的密钥草稿保存到新中转，刷新只清理失去绑定的密钥", async () => {
+	const panel = await openPanel({ seed: () => saveSettings({ set: {
+		Provider: "relay", RelayURL: "https://one.test/v1", RelayKey: "old-key", RelayModel: "model",
+	} }) });
+	groups(panel)[0].click();
+	panel.button("编辑").click();
+	panel.type(panel.input(CARD, "密钥"), "draft-for-one");
+	panel.cardButton(CARD, "完成").click();
+	await panel.settle();
+	panel.type(panel.input("通用", "等待秒数"), "73");
+	saveSettings({ set: { RelayURL: "https://two.test/v1", RelayKey: "new-key" } });
+	panel.button("保存").click();
+	await panel.settle();
+	assert.match(panel.toast().textContent, /刷新/);
+	assert.equal(panel.barCount(), "2 项未保存");
+	assert.equal(readSettings().RelayKey, "new-key");
+	assert.equal(readSettings().Timeout, undefined);
+	panel.openModel();
+	panel.cardButton(CARD, "选择").click();
+	await panel.settle();
+	assert.match(panel.sheet().textContent, /刷新/);
+	assert.deepEqual(surge.calls, [], "不会用原地址的密钥请求新中转的模型目录");
+	panel.button("取消").click();
+	panel.cardButton(CARD, "取消").click();
+	panel.button("关闭").click();
+	panel.expand("诊断");
+	panel.cardButton("诊断", "刷新诊断").click();
+	await panel.settle();
+	assert.equal(panel.barCount(), "1 项未保存");
+	assert.equal(panel.input("通用", "等待秒数").value, "73");
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(panel.barShown(), false);
+	assert.equal(readSettings().Timeout, "73");
+	assert.equal(readSettings().RelayKey, "new-key");
+	assert.deepEqual(surge.calls, []);
+});
+
+test("两页分别新增模型，刷新诊断再保存同时保留另一页的配置和本页草稿", async () => {
+	const panel = await openPanel({ args: GROK });
+	panel.cardButton(CARD, "添加供应商").click();
+	panel.button("Grok").click();
+	panel.type(panel.input(CARD, "模型"), "local");
+	const local = finish(panel).slice("custom:".length);
+	saveSettings({ set: { CustomIds: "other", Custom_other_Builtin: "grok", Custom_other_Model: "remote", Custom_other_Key: "remote-key" } });
+	panel.expand("诊断");
+	panel.cardButton("诊断", "刷新诊断").click();
+	await panel.settle();
+	assert.deepEqual(configNames(panel), [GROK_NAME, "local", "remote"]);
+	panel.button("保存").click();
+	await panel.settle();
+	assert.equal(panel.barShown(), false, panel.toast().textContent);
+	assert.equal(field(local, "Model"), "local");
+	assert.equal(field("other", "Model"), "remote");
+	assert.equal(field("other", "Key"), "remote-key");
+});
+
 test("编辑中转名称同步本组模型，可撤销和清空，保留测试资格", async t => {
 	const panel = await openPanel({ args: { Provider: "relay", RelayURL: "https://relay.test/v1", RelayModel: "first" } });
 	const requests = stubProvider(t);

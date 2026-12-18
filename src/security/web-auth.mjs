@@ -1,6 +1,6 @@
 import { Storage } from "../core/deps.mjs";
 import { digestUtf8 } from "./digest.mjs";
-import { PANEL_TOKEN as KEY, VaultError, open, readJSON, seal, sessionToken, storageKey } from "./vault.mjs";
+import { PANEL_TOKEN as KEY, VaultError, WRITE_FAILED, open, readJSON, seal, sessionToken, storageKey } from "./vault.mjs";
 
 /**
  * 设置面板的访问令牌。
@@ -76,5 +76,9 @@ export function checkToken(candidate, now = Date.now()) {
 	const key = storageKey(Storage, box);
 	const token = liveToken(box, key, now);
 	if (!token || !sameText(candidate, token)) return false;
-	return !!Storage.setItem(KEY, seal(KEY, { token, t: now }, key));
+	// 有效令牌续写失败时仍须拦截本次操作，但不能让面板按链接过期处理并清空草稿。
+	try {
+		if (Storage.setItem(KEY, seal(KEY, { token, t: now }, key))) return true;
+	} catch {}
+	throw new VaultError(WRITE_FAILED);
 }

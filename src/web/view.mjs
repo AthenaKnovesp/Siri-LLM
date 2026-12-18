@@ -8,8 +8,9 @@ import { TIMEOUT, defaultSystemPrompt, resolveConfig, resolveImageConfig } from 
 import { USER_AGENT } from "../core/constants.mjs";
 import { CUSTOM_FIELDS, FORMATS, MAX_CUSTOM, TEMPLATES, customName, parseBody, parseHeaders, parseIds, parseProviderId } from "../config/custom.mjs";
 import { digest } from "../security/digest.mjs";
-import { normalizeRelayURL, origin } from "../config/urls.mjs";
-import { time } from "../core/deps.mjs";
+import { master } from "../security/vault.mjs";
+import { connectionURL, origin } from "../config/urls.mjs";
+import { Storage, time } from "../core/deps.mjs";
 import { describeFeatures } from "../features/features.mjs";
 import { configId } from "../llm/index.mjs";
 import { checkModes, modeContext, modeView, supportsVision, wireConfig } from "../models/mode-view.mjs";
@@ -214,7 +215,7 @@ export function connectionStatus(args, state, cache = {}) {
 	const addresses = {}, providerGroups = {}, groups = new Map();
 	for (const id of providerIds(args)) {
 		const prefix = PROVIDERS[id]?.arg ?? customName(parseProviderId(id), "");
-		const url = normalizeRelayURL(args[prefix + "URL"] || "");
+		const url = connectionURL(args, prefix);
 		// 只在本机比较连接。面板收到的分组编号来自配置 ID，不包含密钥或密钥摘要。
 		if (args[prefix + "AuthType"] !== "chatgpt" && (url || args[prefix + "Key"])) {
 			const headers = args[prefix + "Headers"], body = args[prefix + "Body"];
@@ -226,7 +227,7 @@ export function connectionStatus(args, state, cache = {}) {
 			const group = JSON.stringify([args[prefix + "Builtin"] || (PROVIDERS[id] ? id : "relay"), url, ...credentials]);
 			if (!groups.has(group)) groups.set(group, digest(id + " " + url));
 			providerGroups[id] = groups.get(group);
-			if (url) addresses[id] = origin(url).replace(/(\/\/.).*/, "$1***") + " · " + providerGroups[id].slice(0, 6);
+			if (url) addresses[id] = origin(args[prefix + "URL"]).replace(/(\/\/.).*/, "$1***") + " · " + providerGroups[id].slice(0, 6);
 		}
 		const drawing = imageProviders[id];
 		// 手动开启时，绘图和文本各自核对测试结果。仅绘图通过时不授予文本任务资格。
@@ -344,6 +345,7 @@ export function buildView({ saved, args } = settingsSnapshot(), cache = {}) {
 		testRevision: testRevision(args, cache),
 		diagnostics: {
 			platform: APP, requestVersion: records[0]?.metrics?.version, accountVersion: state.lastAccount?.version,
+			encryptionReady: master(Storage)?.ready === true,
 			accountReadFailed: !!cache.accountReadFailed, cacheFailed: !!cache.cacheFailed,
 			stateFailed: !!state.readFailed, storageIssue: lastStorageIssue(),
 		},

@@ -105,7 +105,7 @@ const RULES = {
 		if (line.error || !line.value) return line;
 		const url = normalizeRelayURL(line.value);
 		if (!url || /\s/.test(url)) return fail("中转地址要以 http:// 或 https:// 开头，不能含账号、认证参数或 URL 片段。");
-		return ["azure", "gemini"].includes(format) ? line : ok(url);
+		return ["azure", "gemini"].includes(format.toLowerCase()) ? line : ok(url);
 	},
 	RelayFormat: raw => {
 		const text = raw.trim().toLowerCase();

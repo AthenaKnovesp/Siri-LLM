@@ -42,6 +42,21 @@ const rejects = (promise, status, pattern) =>
 		return true;
 	});
 
+test("凭证加密诊断只读取安装状态，未初始化和迁移中不标为已启用", () => {
+	fresh({});
+	const name = "SiriLLMStorageKey";
+	const ready = JSON.parse(surge.store.get(name));
+	for (const record of [undefined, { ...ready, ready: false }, ready]) {
+		if (record) surge.store.set(name, JSON.stringify(record));
+		else surge.store.delete(name);
+		const before = new Map(surge.store);
+		const state = buildView();
+		assert.equal(state.diagnostics.encryptionReady, record === ready);
+		assert.ok(!JSON.stringify(state).includes(ready.key));
+		assert.deepEqual(surge.store, before);
+	}
+});
+
 test("state：值来自模块参数，密钥只给「有没有填」和遮住的样子（太短的连样子也不给）", async () => {
 	fresh({ Provider: "deepseek", DeepSeekKey: "sk-ds-1234567890abcdef", GrokKey: "short", ImageProvider: "grok", Timeout: "45" });
 	const view = await api("state");
@@ -200,6 +215,57 @@ test("连接引用按界面品牌隔离，旧模板和等价地址合并后批�
 	await api("save", { set: { Custom_aaa_Key: "changed" } });
 	assert.equal(loadArgs().Custom_bbb_Key, "changed");
 	assert.equal(loadArgs().Custom_ccc_Key, "shared-key");
+});
+
+for (const format of ["gemini", "azure"]) {
+	test(`${format}：连接分组只合并等价地址，保存前后请求目标一致，改址使旧批次失效`, async t => {
+		fresh({});
+		const root = "https://example.test";
+		const set = { CustomIds: "one,two,three" };
+		const equivalent = format === "gemini" ? "/v1beta/" : "/openai/v1";
+		for (const [id, path] of [["one", ""], ["two", "/v1"], ["three", equivalent]]) {
+			set[`Custom_${id}_Format`] = format;
+			set[`Custom_${id}_Model`] = id;
+			set[`Custom_${id}_URL`] = root + path;
+			set[`Custom_${id}_Key`] = "shared-key";
+		}
+		const body = format === "gemini" ? { candidates: [{ content: { parts: [{ text: "pong" }] }, finishReason: "STOP" }] }
+			: { choices: [{ message: { content: "pong" } }] };
+		const requests = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, JSON.stringify(body)));
+		const check = async values => {
+			for (const id of set.CustomIds.split(",")) {
+				const result = await api("test", { values, editingProvider: "custom:" + id });
+				assert.equal(result.ok, true, result.error);
+				const base = root + (id === "two" ? "/v1" : format === "gemini" ? "/v1beta" : "");
+				const path = format === "gemini" ? `/models/${id}:generateContent` : `/openai/deployments/${id}/chat/completions?api-version=2024-10-21`;
+				assert.equal(requests.at(-1).url, base + path);
+			}
+		};
+		await check(set);
+		const saved = await api("save", { set, panel: true });
+		await check();
+		assert.notEqual(saved.addresses["custom:one"], saved.addresses["custom:two"]);
+		assert.equal(saved.addresses["custom:one"], saved.addresses["custom:three"]);
+		assert.deepEqual(JSON.parse(surge.store.get("SiriLLMSettings")).references, { Custom_three_: "Custom_one_" });
+		assert.equal(saved.testRevision, (await api("state")).testRevision);
+		await api("save", { set: { Custom_two_URL: root } });
+		assert.equal((await api("test", { batch: saved.testRevision, temporary: true })).changed, true);
+		assert.equal(requests.length, 6);
+	});
+}
+
+test("Azure：保留名为 openai 的主机和各连接的 api-version", async t => {
+	fresh({ RelayFormat: "AZURE" });
+	const set = {
+		RelayURL: "https://openai", RelayModel: "model", RelayKey: "shared-key",
+		CustomIds: "one", Custom_one_Template: "relay", Custom_one_Format: "azure",
+		Custom_one_URL: "https://openai/openai?api-version=other", Custom_one_Model: "model", Custom_one_Key: "shared-key",
+	};
+	const saved = await api("save", { set });
+	assert.notEqual(saved.addresses.relay, saved.addresses["custom:one"]);
+	const requests = stubHttp(t, "post", (_, done) => done(null, { status: 200 }, '{"choices":[{"message":{"content":"pong"}}]}'));
+	for (const editingProvider of ["relay", "custom:one"]) assert.equal((await api("test", { editingProvider })).ok, true);
+	assert.deepEqual(requests.map(r => r.url), ["2024-10-21", "other"].map(version => "https://openai/openai/deployments/model/chat/completions?api-version=" + version));
 });
 
 test("免密连接新增模型与整组改址可一起保存，不携带原站凭据", async () => {
@@ -1404,6 +1470,46 @@ test("测试资格、统计与清理分别反映宿主拒写或异常，重新�
 		blocked = "SiriLLMModelChecks";
 		surge.store.set(blocked, "[]");
 		await rejects(api("clear-model-cache"), 500, /清除/);
+	}
+});
+
+test("其他页面更换中转地址后，旧密钥草稿不能请求新地址或覆盖配置", async t => {
+	fresh({});
+	const first = await api("save", { set: {
+		Provider: "relay", RelayURL: "https://first.test", RelayModel: "model", ImageProvider: "relay", ImageModel: "img",
+	} });
+	const credentials = { RelayKey: "draft-secret" };
+	const preview = await api("model-capabilities", { testRevision: first.testRevision, values: credentials, cacheOnly: true });
+	const current = await api("save", { set: { RelayURL: "https://second.test" } });
+	const before = new Map(surge.store);
+	const gets = stubHttp(t, "get", (_, done) => done(null, { status: 200 }, '{"data":[{"id":"model"}]}'));
+	const posts = stubHttp(t, "post", (request, done) => {
+		const result = request.url.endsWith("/generations") ? { data: [{ b64_json: bytesToBase64(fakePng(64, 48)) }] }
+			: { choices: [{ message: { content: "pong" } }] };
+		done(null, { status: 200 }, JSON.stringify(result));
+	});
+	const actions = ["models", "model-capabilities", "test", "draw", "save"];
+	const submit = (action, testRevision) => api(action, { testRevision, [action === "save" ? "set" : "values"]: credentials });
+	for (const action of actions) {
+		for (const invalid of [null, 1, [current.testRevision], "x".repeat(64), ""]) {
+			await rejects(submit(action, invalid), 400, /无效/);
+		}
+		await rejects(submit(action, first.testRevision), 400, /刷新诊断/);
+	}
+	for (const action of ["test", "draw"]) {
+		const stale = await api(action, { testRevision: first.testRevision, values: credentials, temporary: true, batch: preview.testRevision });
+		assert.equal(stale.ok, false);
+		assert.equal(stale.changed, true, "版本冲突应停止整批检测");
+	}
+	assert.deepEqual(surge.store, before);
+	assert.deepEqual([...gets, ...posts], []);
+	for (const action of actions) assert.equal((await submit(action, current.testRevision)).ok, true, action);
+	assert.equal(loadArgs().RelayKey, credentials.RelayKey);
+	assert.equal(posts.length, 2);
+	assert.equal(gets.length, 1);
+	for (const request of [...gets, ...posts]) {
+		assert.equal(new URL(request.url).origin, "https://second.test");
+		assert.equal(request.headers.Authorization, "Bearer " + credentials.RelayKey);
 	}
 });
 
