@@ -150,7 +150,6 @@ textarea[readonly]{color:var(--muted)}
 .task-name .label{font-weight:600}
 .assignments .row.chevron{min-width:0;min-height:44px;padding:0}
 .assignments .row.chevron .value{flex:1;min-width:0;min-height:44px;padding-inline:10px 32px;line-height:26px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.image-task .row.chevron .value{white-space:normal;line-height:1.4;align-content:center}
 .assignments .value:has(.option-provider){display:flex;align-items:center}
 .value .option-model{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .option-provider{margin-left:auto;color:var(--muted);font-size:.88em;white-space:nowrap}

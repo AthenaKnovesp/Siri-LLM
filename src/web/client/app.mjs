@@ -801,7 +801,7 @@ function mount(boot) {
 		for (const [prefix, title] of Object.entries(TASKS)) {
 			const id = taskId(prefix);
 			const image = id === "draw";
-			const assignment = (...content) => h("div", { class: "row assignment" + (image ? " image-task" : ""), role: "group", "aria-label": title },
+			const assignment = (...content) => h("div", { class: "row assignment", role: "group", "aria-label": title },
 				h("span", { class: "task-name" }, icon(image ? "image" : FEATURE_ICON[id], 18), label(title)),
 				...content,
 			);

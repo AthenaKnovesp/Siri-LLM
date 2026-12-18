@@ -117,10 +117,10 @@ test("下拉列表：保留原生选择，增强菜单限制尺寸，区分选�
 	assert.match(STYLE, /option:focus-visible\{[^}]*outline:2px/);
 });
 
-test("任务选择区对齐，保留操作列和触控空间，检测结果跨整行", () => {
+test("任务选择区统一单行省略，保留操作列和触控空间，检测结果跨整行", () => {
 	assert.match(STYLE, /\.assignments \.row\.chevron\{min-width:0;min-height:44px/);
 	assert.match(STYLE, /\.assignments \.row\.chevron \.value\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
-	assert.match(STYLE, /\.image-task \.row\.chevron \.value\{white-space:normal/);
+	assert.doesNotMatch(STYLE, /\.image-task \.row\.chevron \.value\{[^}]*white-space:normal/);
 	assert.match(STYLE, /\.assignments \.row\.chevron select\{inset:0;max-width:100%/);
 	assert.match(STYLE, /\.check-action\{[^}]*min-height:44px;min-width:44px[^}]*white-space:nowrap/);
 	assert.match(STYLE, /\.row\.assignment\{display:grid;grid-template-columns:max-content minmax\(0,1fr\) 44px/);
