@@ -79,11 +79,13 @@ The test in the provider editor checks that profile. **概览 → 测试连接**
 | Writing | Compose in Writing Tools uses a dedicated prompt for drafting, rewriting, continuing, and revising. | Checks the main text and three distinct revision suggestions. |
 | Vision | Ask supports follow-up questions about a photo. Search returns a name, feature, thumbnail, and local detail page. | Identifies a built-in color sample and checks a search card locally, with no extra search call. |
 
-Tests use built-in samples and don’t read personal messages or photos. Editing settings stops the remaining checks. Batch tests leave provider connection status unchanged. Reloading the page clears temporary results.
+Tests use built-in samples and don’t read personal messages or photos. Editing settings stops the remaining checks. The provider list shows each model’s current task results. Reloading the page restores the saved provider test status. New assignments still require a provider test.
 
 ### Image generation costs
 
-ChatGPT can recognize drawing requests. Generating an image requires [a separate image-capable API key or relay profile](docs/USAGE.md#画图). Choose a model that supports image output from the provider’s catalog. Once the profile passes its test, select it under **任务分配 → 绘图** (Task assignments → Image generation). **测试工具组合** checks tool arguments with the chat model without generating an image. The script sends at most one image generation request per task. A timed-out request may still incur charges, so check before trying again.
+ChatGPT can recognize drawing requests. Generating an image requires [a separate image-capable API key or relay profile](docs/USAGE.md#画图). Choose a model that supports image output from the provider’s catalog. Once the profile passes its test, select it under **任务分配 → 绘图** (Task assignments → Image generation).
+
+**测试连接** (Test connection) checks drawing tool calls only when you manually enable **图片生成** (Image generation) for that model. The test then sends two chat requests (a regular reply and a tool call) and one image generation request. All three may incur charges. The script sends at most one image generation request per task. A timed-out request may still incur charges, so check before trying again.
 
 ### Models and drafts
 

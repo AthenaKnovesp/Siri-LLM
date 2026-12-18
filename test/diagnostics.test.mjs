@@ -207,6 +207,32 @@ test("一键清除后，迟到的绘图测试结果不会重新显示", async ()
 	assert.equal(panel.section("任务分配").querySelector(".result"), null);
 });
 
+test("任务通过后去掉旧提示，跟随对话的任务按型号汇总，复测失败更新结果", async t => {
+	const panel = await openPanel({ args: { ...args, ComposeProvider: "relay", VisionProvider: "" } });
+	const requests = stubHttp(t, "post", ({ body, url }, done, n) => {
+		if (url.endsWith("/images/generations")) return done(null, { status: 200 }, JSON.stringify({ data: [{ b64_json: Buffer.from(fakePng(32, 32)).toString("base64") }] }));
+		const content = body.includes("周末问候") ? "你好\n@@@\n一\n二\n三" : body.includes("image_url") && n === 5 ? "红色" : "7319";
+		done(null, { status: 200 }, JSON.stringify({ choices: [{ message: { content } }] }));
+	});
+	const modelStatus = () => {
+		panel.section("模型供应商").querySelector(".provider-group").click();
+		const status = panel.sheet().querySelector(".badge").textContent;
+		panel.button("关闭").click();
+		return status;
+	};
+	panel.cardButton("任务分配", "一键测试").click();
+	await panel.approveBatch();
+	await panel.settle();
+	for (const task of ["对话", "绘图", "写作", "识图"]) assert.deepEqual(taskResults(panel, task), ["通过"], task);
+	assert.doesNotMatch(panel.section("任务分配").textContent, /此配置需要重新测试|请先测试供应商连接/);
+	assert.equal(modelStatus(), "本次 3/3 通过", "独立的绘图型号不计入对话型号");
+	taskButton(panel, "识图").click();
+	await panel.settle();
+	assert.deepEqual(taskResults(panel, "识图"), ["未通过"]);
+	assert.equal(modelStatus(), "本次 2/3 通过");
+	assert.equal(requests.length, 6);
+});
+
 test("一键测试完成普通和多轮对话检测后出图一次，再测写作和识图，不覆写连接测试", async t => {
 	const panel = await openPanel({ args });
 	const card = "模型供应商";

@@ -745,7 +745,8 @@ test("二级编辑只更新当前供应商的连接，合并引用并保留各�
 	providerRows(panel, "custom:second").click();
 	panel.cardButton(CARD, "测试连接").click();
 	await panel.settle();
-	assert.equal(requests.length, 2);
+	assert.equal(requests.length, 3);
+	assert.equal(requests.filter(req => JSON.parse(req.body).tools).length, 1);
 	for (const req of requests) {
 		assert.match(req.url, /^https:\/\/after\.test\/v1\//);
 		assert.equal(req.headers.Authorization, "Bearer new-key");
@@ -765,7 +766,71 @@ test("二级编辑官方服务只显示密钥，固定地址不变", async () =>
 	assert.deepEqual(readSettings(), { GrokKey: "replacement" });
 });
 
-test("三级添加未声明能力的型号，开启图片生成后测试连接同时验证文本与绘图，按型号保存", async t => {
+test("任务绘图通过后同步到当前供应商，同名型号不共用结果，修改配置后清除", async t => {
+	const model = "MiniMax-H3-Image-Highspeed";
+	const panel = await openPanel({ args: {
+		...GROK, ImageProvider: "relay", RelayURL: "https://first.test", RelayModel: model,
+		CustomIds: "other", Custom_other_Template: "relay", Custom_other_URL: "https://second.test", Custom_other_Model: model,
+	} });
+	const requests = stubProvider(t);
+	panel.row(TASKS, "绘图").querySelector(".check-action").click();
+	providerRows(panel, "relay");
+	await panel.settle();
+	assert.equal(panel.sheet().querySelector(".badge").textContent, "本次绘图通过");
+	panel.sheet().querySelector(".provider").click();
+	panel.cardButton(CARD, "取消").click();
+	await panel.settle();
+	assert.equal(panel.sheet().querySelector(".badge").textContent, "本次绘图通过");
+	panel.button("关闭").click();
+	assert.doesNotMatch(panel.row(TASKS, "绘图").textContent, /需要重新测试/);
+	assert.equal(providerRows(panel, "custom:other").querySelector(".badge").textContent, "未测试");
+	panel.button("关闭").click();
+	assert.deepEqual(taskOptions(panel, "绘图"), ["不画图"]);
+	assert.deepEqual(buildView().testedProviders, []);
+	providerRows(panel, "relay").click();
+	panel.type(panel.input(CARD, "模型"), "gpt-image-2");
+	panel.cardButton(CARD, "完成").click();
+	await panel.settle();
+	assert.equal(providerRows(panel, "relay").querySelector(".badge").textContent, "未测试");
+	assert.equal(requests.length, 1);
+});
+
+test("供应商和任务交替复测绘图时显示最新结果，不清除其他型号的任务结果", async t => {
+	const panel = await openPanel({ args: {
+		...GROK, ImageProvider: "relay", RelayURL: "https://relay.test/v1", RelayModel: "gpt-image-2",
+	} });
+	let fail = false;
+	stubHttp(t, "post", ({ url }, done) => {
+		if (!url.endsWith("/images/generations")) return done(null, { status: 200 }, '{"choices":[{"message":{"content":"7319"}}]}');
+		if (fail) return done(null, { status: 400 }, "{}");
+		done(null, { status: 200 }, JSON.stringify({ data: [{ b64_json: bytesToBase64(fakePng(32, 32)) }] }));
+	});
+	const retest = async () => {
+		providerRows(panel, "relay").click();
+		panel.cardButton(CARD, "测试绘图").click();
+		await panel.settle();
+		panel.cardButton(CARD, "完成").click();
+		await panel.settle();
+	};
+	panel.row(TASKS, "对话").querySelector(".check-action").click();
+	await panel.settle();
+	await draw(panel);
+	fail = true;
+	await retest();
+	assert.equal(providerRows(panel, "relay").querySelector(".badge").textContent, "未通过");
+	panel.button("关闭").click();
+	assert.equal(panel.row(TASKS, "绘图").querySelector(".badge").textContent, "通过", "保留独立的任务测试结果");
+	assert.equal(panel.row(TASKS, "对话").querySelector(".badge").textContent, "通过");
+	fail = false;
+	await retest();
+	fail = true;
+	panel.row(TASKS, "绘图").querySelector(".check-action").click();
+	await panel.settle();
+	assert.equal(providerRows(panel, "relay").querySelector(".badge").textContent, "本次绘图未通过");
+	assert.deepEqual(buildView().testedProviders, ["relay"]);
+});
+
+test("三级添加未声明能力的型号，开启图片生成后测试连接同时验证文本、绘图工具和实际出图，按型号保存", async t => {
 	const args = { Provider: "relay", RelayURL: "https://relay.test/v1", RelayModel: "chat" };
 	const panel = await openPanel({ args });
 	const requests = stubProvider(t);
@@ -793,12 +858,16 @@ test("三级添加未声明能力的型号，开启图片生成后测试连接�
 	await panel.settle();
 	assert.equal(toggle().getAttribute("aria-checked"), "true");
 	assert.ok(!panel.hasButton("测试绘图"));
+	assert.ok(!panel.hasButton("测试工具组合"));
 	assert.deepEqual(taskOptions(panel, "绘图"), ["不画图"]);
 	assert.equal(requests.length, 0);
 	panel.cardButton(CARD, "测试连接").click();
 	await panel.settle();
-	assert.deepEqual(requests.map(r => new URL(r.url).pathname).sort(), ["/v1/chat/completions", "/v1/images/generations"]);
+	assert.deepEqual(requests.map(r => new URL(r.url).pathname).sort(), ["/v1/chat/completions", "/v1/chat/completions", "/v1/images/generations"]);
+	assert.equal(requests.filter(r => JSON.parse(r.body).tools?.[0].function.name === "generate_image").length, 1);
 	assert.ok(requests.every(r => JSON.parse(r.body).model === "alias"));
+	assert.match(panel.section(CARD).textContent, /绘图通过/);
+	assert.match(panel.section(CARD).textContent, /绘图工具调用未通过/);
 	assert.ok(panel.section(CARD).querySelector(".view-image"));
 	panel.cardButton(CARD, "完成").click();
 	await panel.settle();
@@ -829,7 +898,8 @@ test("三级添加未声明能力的型号，开启图片生成后测试连接�
 test("图片生成和文本独立决定任务资格，文字失败静默，绘图失败明确提示", async t => {
 	const panel = await openPanel({ args: { ...GROK, RelayURL: "https://relay.test/v1", RelayModel: "alias" } });
 	let text = true, image = false;
-	const requests = stubHttp(t, "post", ({ url }, done) => {
+	const requests = stubHttp(t, "post", ({ url, body }, done) => {
+		if (JSON.parse(body).tools) return done(null, { status: 200 }, JSON.stringify(pong));
 		const draw = url.endsWith("/images/generations");
 		if (!(draw ? image : text)) return done(null, { status: 400 }, JSON.stringify({ error: { message: draw ? "image unavailable" : "text unavailable" } }));
 		done(null, { status: 200 }, JSON.stringify(draw ? { data: [{ b64_json: bytesToBase64(fakePng(32, 32)) }] } : pong));
@@ -853,12 +923,13 @@ test("图片生成和文本独立决定任务资格，文字失败静默，绘�
 	assert.ok(panel.section(CARD).querySelector(".view-image"));
 	image = false;
 	await check();
-	assert.equal(requests.length, 6);
+	assert.equal(requests.length, 9);
 	panel.row(CARD, "图片生成").querySelector("button").click();
 	await panel.settle();
 	text = true;
 	await verifyConnection(panel);
-	assert.equal(requests.length, 7);
+	assert.equal(requests.length, 10);
+	assert.equal(JSON.parse(requests.at(-1).body).tools, undefined);
 });
 
 test("二级添加模型沿用已保存的中转连接，取消不留草稿，多选不覆盖原模型和任务", async t => {

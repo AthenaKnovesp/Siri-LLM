@@ -319,8 +319,9 @@ function mount(boot) {
 
 	const FEATURE_ICON = { chat: "message", compose: "pen", vision: "eye", account: "user" };
 
-	const testResultRow = result => {
-		const title = result.metrics?.storage === "test" && result.ok ? "连接正常，测试资格未保存" : result.pending ? "连接正常，档位未确认" : result.ok ? (result.draft ? "测试通过，保存后生效" : "测试通过") : (result.draft ? "草稿测试失败" : "失败");
+	const testResultRow = (result, tools = false) => {
+		const title = tools ? "绘图工具调用" + (result.ok ? "通过" : "未通过") :
+			result.metrics?.storage === "test" && result.ok ? "连接正常，测试资格未保存" : result.pending ? "连接正常，档位未确认" : result.ok ? (result.draft ? "测试通过，保存后生效" : "测试通过") : (result.draft ? "草稿测试失败" : "失败");
 		const meta = result.ms === undefined ? title : title + SEP + seconds(result.ms);
 		const model = [result.label, result.model].filter(Boolean).join(SEP);
 		const details = (model || result.metrics || result.reply) && [
@@ -397,7 +398,7 @@ function mount(boot) {
 			latest && [label("最近测试"), h("span", { class: "value " + (latest.testOk ? "good" : "bad") }, latest.test)],
 			tasks.includes("draw") && paragraph("hint", "含实际绘图，可能收费"));
 		const test = button({ text: "测试连接", primary: true, glyph: "play", busy: !!ui.checking, disabled: ui.testBusy || !tasks.length,
-			onclick: () => runCheck(tasks, "overview") });
+			onclick: () => runCheck(tasks, true) });
 		return card(
 			{ title: "任务模型", action: linkButton("模型设置", () => go("models")) },
 			div("list hero", Object.entries(TASKS).map(taskRow)),
@@ -498,7 +499,6 @@ function mount(boot) {
 			editingId = editor().id;
 			revision++;
 			targets = !changes() && view.targets;
-			ui.checks = {};
 			ui.testResult = null;
 			syncBar();
 		}
@@ -528,13 +528,26 @@ function mount(boot) {
 	const compareNames = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 	const byLabel = (a, b) => compareNames(a.label, b.label);
 	const selectedMode = (item, suffix) => val(item.arg + suffix) || "original";
+	// 任务结果只用于本次展示。独立绘图型号不能算作同一连接下的对话型号。
+	const modelChecks = item => Object.keys(TASKS).filter(prefix => {
+		const result = ui.checks[taskId(prefix)];
+		return result && !result.providerRetested && (val(prefix + "Provider") || val("Provider")) === item.id &&
+			(prefix !== "Image" || result.model === modelTitle(item));
+	});
+	const modelBadge = item => {
+		const tasks = modelChecks(item);
+		if (ui.testResult?.id === item.id && !ui.testResult.ok) return badge("未通过", "bad");
+		if (!tasks.length) return tested.includes(item.id) && badge(imageOnly(item) ? "绘图通过" : "对话通过", "good");
+		const passed = tasks.filter(t => ui.checks[taskId(t)].ok).length;
+		const text = tasks.length === 1 ? TASKS[tasks[0]] + (passed ? "通过" : "未通过") : " " + passed + "/" + tasks.length + " 通过";
+		return badge("本次" + text, passed === tasks.length ? "good" : "bad");
+	};
 	const providerInfo = p => {
 		const title = modelTitle(p) + (p.suffix || "");
 		const modes = imageOnly(p) ? "仅绘图" : modeSummary(selectedMode(p, "Effort"), selectedMode(p, speedField(p)));
 		return grow(paragraph("l1", title),
-			div("l2 provider-meta", modes, tested.includes(p.id) ? passedBadge(p) : badge("未测试")));
+			div("l2 provider-meta", modes, modelBadge(p) || badge("未测试")));
 	};
-	const passedBadge = item => badge(imageOnly(item) ? "绘图通过" : "对话通过", "good");
 	function showModels(group) {
 		ui.sheet = group;
 		const open = (p, connection = false) => {
@@ -831,20 +844,21 @@ function mount(boot) {
 				return true;
 			};
 			const select = selectRow({ title, name, options, display, inline: true, intercept: id => !options.some(entry => !entry.disabled && entry.value === id) || change(id) });
-			const target = targets?.[id];
-			const issue = target?.issue || (current && selected && !tested.includes(current) && "此配置需要重新测试");
+			const issue = targets?.[id]?.issue;
+			const result = ui.checks[id];
+			const message = text => paragraph(result?.ok ? "hint task-target" : "err task-target", text);
 			rows.push(assignment(
 				select,
 				taskTestButton(title, id, checks.includes(id)),
-				issue && paragraph("err task-target", issue),
-				!prefix && draw && Object.entries(toolIssues).map(([key, text]) => key === current ? null : paragraph("err task-target", (items.find(p => p.id === key)?.label || key) + "：" + text)),
-				ui.checks[id] && checkFeedback(id, ui.checks[id]),
+				issue && message(issue),
+				!prefix && draw && Object.entries(toolIssues).map(([key, text]) => key === current ? null : message((items.find(p => p.id === key)?.label || key) + "：" + text)),
+				result && checkFeedback(id, result),
 			));
 		}
 		return h("section", { class: "card open" }, head,
 			div("list assignments", rows),
-			checks.length > 0 && !available.length && foot("请先测试供应商连接。"),
-			row(button({ text: "一键测试", primary: true, glyph: "play", disabled: !checks.length || !!ui.checking || ui.testBusy, onclick: () => runCheck(checks, "batch") }),
+			checks.length > 0 && !available.length && foot("分配新模型前，请在「模型供应商」中测试。"),
+			row(button({ text: "一键测试", primary: true, glyph: "play", disabled: !checks.length || !!ui.checking || ui.testBusy, onclick: () => runCheck(checks, true) }),
 				grow(paragraph("hint", !checks.length ? "请先在概览开启接管。" : draw ? "含实际绘图，可能收费。图片要小于 9 MB。" : "检测可能产生费用。"))),
 		);
 	};
@@ -888,17 +902,20 @@ function mount(boot) {
 	const testReply = (item, draw) => {
 		if (ui.testBusy) return wait(ui.testBusy !== item.id ? "其他模型正在测试。" : draw ? "正在生成测试图片，最多 55 秒。" : "正在等待模型回答，最多 50 秒。");
 		if (ui.testResult?.id !== item.id) return null;
-		return ui.testResult.draw ? checkFeedback("draw", ui.testResult) : testResultRow(ui.testResult);
+		const result = ui.testResult;
+		if (!result.draw) return testResultRow(result);
+		return [checkFeedback("draw", result), result.tools && testResultRow(result.tools, true)];
 	};
 	const testCard = () => {
 		const item = editor();
 		const draw = imageOnly(item) && !manualImage(item);
 		if (draw && item.oauth) return list([]);
-		const tools = !draw && val("ImageProvider") && featureOn("chat");
-		const test = button({ text: draw ? "测试绘图" : "测试连接", primary: true, busy: ui.testBusy === item.id, disabled: !!ui.testBusy || !!ui.checking || item.oauth && !item.account?.active, glyph: draw ? "image" : "play", onclick: () => runTest() });
+		const manual = drawEnabled(item);
+		const test = button({ text: draw ? "测试绘图" : "测试连接", primary: true, busy: ui.testBusy === item.id, disabled: !!ui.testBusy || !!ui.checking || item.oauth && !item.account?.active, glyph: draw ? "image" : "play", onclick: runTest });
 		return list([
-			actionRow(test, tools && linkButton("测试工具组合", () => runTest(true)), !ui.testBusy && ui.testResult?.id !== editingId && tested.includes(editingId) && passedBadge(item)),
-			testReply(item, draw || drawEnabled(item)),
+			actionRow(test, !ui.testBusy && ui.testResult?.id !== editingId && modelBadge(item)),
+			manual && foot("含普通回答、工具调用和一次实际绘图，可能收费。"),
+			testReply(item, draw || manual),
 		]);
 	};
 
@@ -906,11 +923,11 @@ function mount(boot) {
 		const busy = id === ui.checking;
 		return h("button", {
 			class: "link check-action", "aria-label": "测试" + title,
-			"aria-busy": String(busy), disabled: !enabled || !!ui.checking || ui.testBusy, onclick: () => runCheck([id], "single"),
+			"aria-busy": String(busy), disabled: !enabled || !!ui.checking || ui.testBusy, onclick: () => runCheck([id]),
 		}, busy ? h("span", { class: "spin" }) : "测试");
 	};
 	const checkFeedback = (id, result) => {
-		const status = badge(result.ok ? "通过" : result.draw ? "绘图未通过" : "未通过", result.ok ? "good" : "bad");
+		const status = badge((result.draw ? "绘图" : "") + (result.ok ? "通过" : "未通过"), result.ok ? "good" : "bad");
 		const model = [result.label, result.model].filter(Boolean).join(SEP);
 		const elapsed = result.ms === undefined ? "" : seconds(result.ms);
 		if (id === "draw") {
@@ -1458,33 +1475,37 @@ function mount(boot) {
 
 	function renderTests() {
 		for (const id of ["hero", "test", "tasks"]) renderOne(id);
+		if (ui.sheet?.models) showModels(ui.sheet);
 	}
 
-	async function runTest(tools = false) {
+	async function runTest() {
 		if (ui.testBusy || ui.checking) return;
 		const current = view;
 		const item = editor();
 		const id = item.id;
-		const draw = !tools && (manualImage(item) ? drawEnabled(item) : imageOnly(item));
+		const draw = manualImage(item) ? drawEnabled(item) : imageOnly(item);
 		ui.testBusy = id;
 		ui.testResult = null;
 		renderTests();
 		const start = revision;
-		const result = await api(draw ? "draw" : "test", { values: draft, editingProvider: id, ...(tools && { capability: "tools" }) });
+		const result = await api(draw ? "draw" : "test", { values: draft, editingProvider: id });
 		ui.testBusy = false;
 		if (!view) return;
 		// 等回复时用户可能已经修改、保存或放弃了草稿。
-		if (start === revision) ui.testResult = { ...result, id, draw, draft: !!changes() };
+		if (start === revision) {
+			// 供应商列表改用本次复测结果，保留任务页的各项详情与批量汇总。
+			for (const prefix of modelChecks(item)) ui.checks[taskId(prefix)].providerRetested = true;
+			ui.testResult = { ...result, id, draw, draft: !!changes() };
+		}
 		renderTests();
 		if (draw || result.metrics) await loadModes();
 		if (view === current) reloadStatus();
 	}
 
-	async function runCheck(ids, source) {
+	async function runCheck(ids, batch = false) {
 		if (ui.checking || ui.testBusy || !ids.length) return;
 		const start = revision;
 		const current = () => view && start === revision;
-		const batch = source !== "single";
 		const options = { values: { ...draft }, temporary: true };
 		if (batch) {
 			ui.checking = "confirm";
@@ -1501,7 +1522,7 @@ function mount(boot) {
 		}
 		const began = Date.now();
 		let refresh = false;
-		if (source === "overview") ui.testResult = null;
+		ui.testResult = null;
 		delete ui.checks.summary;
 		for (const id of ids) delete ui.checks[id];
 		for (const id of ids) {
@@ -1524,7 +1545,7 @@ function mount(boot) {
 		checkStatus.textContent = start === revision
 			? ids.map(id => CHECKS[id] + (ui.checks[id].ok ? "通过" : "未通过")).join("，")
 			: "配置已更改，检测已停止";
-		if (source !== "single" && start === revision) {
+		if (batch && start === revision) {
 			const count = ids.filter(id => ui.checks[id].ok).length;
 			const now = new Date();
 			const pad = n => String(n).padStart(2, "0");

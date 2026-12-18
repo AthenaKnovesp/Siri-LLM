@@ -71,7 +71,7 @@ export function assessMode(cfg, mode, context, tools) {
 		if (status === "unsupported") return { conflict: "当前模型不支持" + label + "，请调整配置。" };
 		if (status === "unknown") pending.push(label);
 	}
-	return pending.length ? { pending: pending.join("、") + " 待验证，请手动测试" + (mode.tools ? "工具组合" : "连接") + "。" } : {};
+	return pending.length ? { pending: pending.join("、") + (mode.tools ? " 与绘图工具的组合待验证，请改用支持的档位或关闭绘图。" : " 待验证，请手动测试连接。") } : {};
 }
 
 export function checkModes(cfg, tools, context = modeContext(cfg)) {

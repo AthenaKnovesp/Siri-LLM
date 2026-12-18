@@ -62,7 +62,7 @@ function pool(source, browser = false) {
 	}
 	visit(parse(source, { ecmaVersion: "latest", sourceType: "module" }));
 	// 网页脚本直接复用重复字符串。长中文文案合并编码，每个汉字用 4 位十六进制代替 6 位转义。
-	const longLabel = text => text.length >= 3 && text.replace(/[\x00-\x7f]/g, "").length >= text.length * 0.8;
+	const longLabel = text => text.length >= 2 && text.replace(/[\x00-\x7f]/g, "").length >= text.length * 0.8;
 	const texts = new Map();
 	let code = "", offset = 0;
 	for (const { start, end, text, template, member } of edits.sort((a, b) => a.start - b.start)) {

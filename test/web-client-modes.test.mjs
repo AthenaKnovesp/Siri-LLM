@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { stubHttp } from "./helpers.mjs";
+import { fakePng, stubHttp } from "./helpers.mjs";
 import { openPanel } from "./panel-harness.mjs";
 import { readSettings } from "../src/config/settings.mjs";
 import { recordRequest } from "../src/core/state.mjs";
@@ -384,28 +384,40 @@ test("连接测试和最近请求只在档位不同或回执缺失时补充实�
 	assert.equal(requests.length, 1);
 });
 
-test("工具组合试测需要有效工具调用，思考降档也通过，试测本身不画图", async t => {
+test("已分配绘图也只在当前型号开启图片生成时加测工具，检查工具参数和带工具档位，每次只出一张图", async t => {
 	const panel = await openPanel({ args: { ...args, RelayEffort: "high", ImageProvider: "relay", ImageModel: "draw" } });
-	const calls = stubHttp(t, "post", (_, done, n) => {
+	let valid = false;
+	const calls = stubHttp(t, "post", ({ url, body }, done) => {
+		if (url.endsWith("/images/generations")) return done(null, { status: 200 }, JSON.stringify({ data: [{ b64_json: Buffer.from(fakePng(32, 32)).toString("base64") }] }));
+		const tools = JSON.parse(body).tools;
 		const tool_calls = [{ function: { name: "generate_image", arguments: '{"prompt":"企鹅"}' } }];
-		const message = n <= 2 ? { content: "pong" } : { tool_calls };
-		done(null, { status: 200 }, JSON.stringify({ choices: [{ message }], reasoning_effort: n === 3 ? "low" : "high" }));
+		const message = tools && valid ? { tool_calls } : { content: "pong" };
+		done(null, { status: 200 }, JSON.stringify({ choices: [{ message }], reasoning_effort: tools ? "low" : "high" }));
 	});
-	const trial = async title => {
-		panel.cardButton(card, title).click();
+	panel.openModel();
+	const trial = async () => {
+		assert.equal(panel.hasButton("测试工具组合"), false);
+		panel.cardButton(card, "测试连接").click();
 		await panel.settle();
-		return handleApi("state", "{}");
+		return handleApi("model-capabilities", JSON.stringify({ values: panel.calls.findLast(c => c.action === "draw" || c.action === "test").body.values, cacheOnly: true }));
 	};
-	const first = await trial("测试连接");
+	const first = await trial();
 	assert.deepEqual(first.testedProviders, ["relay"]);
 	assert.deepEqual(first.toolProviders, []);
-	assert.deepEqual((await trial("测试工具组合")).toolProviders, []);
+	assert.doesNotMatch(first.pending, /测试工具组合/);
+	assert.equal(calls.length, 1);
+	assert.equal(JSON.parse(calls[0].body).tools, undefined);
+	panel.row(card, "图片生成").querySelector("button").click();
+	await panel.settle();
+	assert.deepEqual((await trial()).toolProviders, []);
 	assert.match(panel.section(card).textContent, /未收到带绘图描述/);
-	assert.deepEqual((await trial("测试工具组合")).toolProviders, ["relay"]);
+	valid = true;
+	assert.deepEqual((await trial()).toolProviders, ["relay"]);
+	assert.match(panel.section(card).textContent, /绘图工具调用通过/);
 	assert.match(panel.section(card).textContent, /思考：发送 High · 实际 Low · 上游降档/);
 	assert.match(panel.value(card, "思考强度"), /实测通过/);
-	assert.deepEqual((await trial("测试工具组合")).toolProviders, ["relay"]);
-	assert.match(panel.value(card, "思考强度"), /实测通过/);
-	assert.deepEqual(calls.map(request => !!JSON.parse(request.body).tools), [false, true, true, true]);
-	assert.ok(calls.every(request => request.url.endsWith("/chat/completions")));
+	const chats = calls.filter(c => c.url.endsWith("/chat/completions")).map(c => JSON.parse(c.body));
+	assert.deepEqual(chats.map(request => !!request.tools), [false, false, true, false, true]);
+	assert.ok(chats.every(request => request.reasoning_effort === "high"));
+	assert.equal(calls.filter(c => c.url.endsWith("/images/generations")).length, 2);
 });

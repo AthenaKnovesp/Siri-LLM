@@ -79,8 +79,9 @@ async function testImage({ prompt, editingProvider, temporary }, args, cache) {
 	const started = Date.now();
 	const timeout = Math.min(requestTimeout(args), WAIT.draw);
 	const metrics = { calls: 0, timeout, policy: !!args.Policy };
-	// 两项共用等待时间，文字测试只更新分配资格，界面反馈以实际绘图为准。
+	// 仅手动开启图片生成的型号同时测试普通回答和绘图工具。工具调用只验证参数，不执行出图。
 	const textTest = manual && testConnection({ editingProvider, temporary }, args, cache);
+	const toolTest = manual && testConnection({ editingProvider, capability: "tools", temporary }, args, cache);
 	let result;
 	try {
 		const bytes = await generateImage(image, text, { timeout, metrics, ...(args.Policy && { policy: args.Policy }) });
@@ -93,7 +94,10 @@ async function testImage({ prompt, editingProvider, temporary }, args, cache) {
 		result = { ok: false, error: error instanceof UpstreamError ? failureText(error, ...secrets) : "绘图测试失败，请检查本地设置。" };
 	}
 	const ms = Date.now() - started;
-	if (manual) await textTest;
+	if (manual) {
+		await textTest;
+		result.tools = await toolTest;
+	}
 	if (!temporary) {
 		try {
 			if (!recordImageTest(imageConnectionId(image, args.Policy), result.ok, editingProvider, () => savedIds(true), started)) metrics.storage = "test";
