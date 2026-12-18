@@ -16,7 +16,7 @@ Siri-LLM 让你为 Siri 对话、绘图、写作和识图分别选择模型。�
 
 支持 Grok、Claude、GPT、Gemini、DeepSeek 和[自定义服务商](docs/USAGE.md#自定义服务商)。Quantumult X（QX）还可绑定符合条件的 ChatGPT 账号。**模型调用和测试可能消耗套餐额度或产生费用。**
 
-> **升级到 2.0.0** 请更新订阅和配套脚本。使用 QX 登录 ChatGPT 时，还需更新主配置中的 [OAuth 后端片段](Siri.LLM.oauth.quanx.conf)，再到「设置 → 诊断」核对版本。
+> **升级到 2.1.0** 请更新订阅和配套脚本。使用 QX 登录 ChatGPT 时，还需更新主配置中的 [OAuth 后端片段](Siri.LLM.oauth.quanx.conf)，再到「设置 → 诊断」核对版本。
 
 ## 安装
 
@@ -42,25 +42,27 @@ Surge 可用模块参数或本地脚本，Loon 支持插件参数，Stash 5.0 �
 
 1. 保留远程重写，将匹配版本的 [HTTP Backend 片段](Siri.LLM.oauth.quanx.conf)加入 QX **主配置**，启用本机后端 `127.0.0.1:9999`。已有 `[http_backend]` 时只添加脚本行。无需对 OpenAI 域名开启 MITM。
 2. 在 GPT 配置里选「ChatGPT 账号」，从面板进入 Safari 账号管理页，点「Continue with ChatGPT」。只在 OpenAI 官方页面输入登录信息。返回面板刷新账号，选择账号和模型，再测试、分配和保存。
-3. 2.0 中，本机后端用于登录、回调和账号管理。请求与面板脚本会按需[直接续期](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)。普通续期保留会话和测试资格，重新授权后需重新测试。
+3. 本机后端用于登录、回调和账号管理。请求与面板脚本会按需[直接续期](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)。普通续期保留会话和测试资格，重新授权后需重新测试。
 4. 收到明确的套餐或应用用量上限时，该账号暂停新推理。到「管理账号」[查看用量](https://chatgpt.com/settings/usage)，确认可用后点「恢复使用」。脚本不会自动切换账号或改用 API Key。
 
 QX 将长期凭据保存在 `$prefs`，其他脚本可能读取。使用前请确认所有 QX 脚本可信。仅使用 API Key 时无需配置后端。[详细安装、权限与退出步骤](docs/USAGE.md#qx-登录-chatgpt)
 
 ## 页面截图
 
-以下为既有界面示例，2.0 的文案和控件可能不同。第一张来自 iOS「千问扩展」，其余为浏览器手机模式下的模拟数据。点击可查看原图。
+第一张来自 iOS「千问扩展」，其余截图来自 WebKit 手机模式下的 Quantumult X 示例面板。点击图片可查看原图。
+
+示例中，对话使用 `gemini-3.5-flash-lite`，写作和识图使用 `gpt-6.1-terra`（思考 Low、响应 Fast），绘图未启用。模型页列出 B.Ai、ChatGPT、Claude、DeepSeek、Gemini、Grok 和 SCNet 共七家供应商。
 
 | iOS 千问扩展 | 概览 | 模型与任务分配 | 设置 |
 | :---: | :---: | :---: | :---: |
-| [![iOS 千问扩展中的账号名与反馈入口](docs/screenshots/ios-qianwen.jpg)](docs/screenshots/ios-qianwen.jpg) | [![各项任务的模型、开关和请求统计](docs/screenshots/overview.png)](docs/screenshots/overview.png) | [![六份模型配置及对话、绘图、写作和识图的任务分配](docs/screenshots/models.png)](docs/screenshots/models.png) | [![等待时间、回答长度、账号名和日志等级](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
+| [![iOS 千问扩展中的账号名与反馈入口](docs/screenshots/ios-qianwen.jpg)](docs/screenshots/ios-qianwen.jpg) | [![任务模型与最近六次请求，成功率 100%，平均耗时 1.4 秒](docs/screenshots/overview.png)](docs/screenshots/overview.png) | [![七家供应商的八个模型及各项任务分配](docs/screenshots/models.png)](docs/screenshots/models.png) | [![通用设置、维护、脚本版本与模型目录诊断](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
 
 <details>
 <summary>查看添加供应商、配置模型和编辑提示词的界面</summary>
 
-| 添加供应商 | 供应商配置 | 提示词 |
+| 添加供应商 | 模型设置 | 提示词 |
 | :---: | :---: | :---: |
-| [![选择内置服务商、通用协议或常用服务](docs/screenshots/add-provider.png)](docs/screenshots/add-provider.png) | [![选择 ChatGPT 账号、模型、思考强度和响应速度，查看测试详情](docs/screenshots/configure.png)](docs/screenshots/configure.png) | [![查看 Siri 内置对话提示词或切换到自定义提示词](docs/screenshots/prompts.png)](docs/screenshots/prompts.png) |
+| [![选择内置服务商、通用协议或常用服务](docs/screenshots/add-provider.png)](docs/screenshots/add-provider.png) | [![ChatGPT 模型的思考强度、响应速度和连接测试详情](docs/screenshots/configure.png)](docs/screenshots/configure.png) | [![查看 Siri 内置对话提示词或切换到自定义提示词](docs/screenshots/prompts.png)](docs/screenshots/prompts.png) |
 
 </details>
 
@@ -101,7 +103,7 @@ ChatGPT 账号可判断绘图意图，出图需[另配支持绘图的 API Key �
 
 官方 QX 远程重写会按内容更新请求、账号、图片、面板四个脚本地址，使用 ChatGPT 的用户还要单独核对主配置里的后端片段。保留有效配置、凭据、任务分配、登录及图片。归属或参数无法确认的旧记录需要重新测试。[升级与配置安全](docs/USAGE.md#配置来源与安全)
 
-本轮检查使用本机模拟和离线样例。真实设备的等待上限、账号轮换、搜索卡片、写作显示、图片加载和各家模型权限仍待核实。参见[验证记录](docs/VERIFICATION-2.0.md)、[QX 真机验收清单](docs/QX-CHECKLIST.md)、[接口兼容性](docs/API-COMPATIBILITY.md)和[使用限制](docs/USAGE.md#已知限制)。
+本轮检查使用本机模拟和离线样例。真实设备的等待上限、账号轮换、搜索卡片、写作显示、图片加载和各家模型权限仍待核实。参见[2.0 验证记录](docs/VERIFICATION-2.0.md)、[QX 真机验收清单](docs/QX-CHECKLIST.md)、[接口兼容性](docs/API-COMPATIBILITY.md)和[使用限制](docs/USAGE.md#已知限制)。
 
 ## 开发与发布
 

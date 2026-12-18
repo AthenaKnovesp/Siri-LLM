@@ -548,7 +548,7 @@ test("模型设置和添加模型都能选择 None，保存后按各自的请求
 		await panel.settle();
 		for (const [label, value] of [["思考强度", "none"], ["响应速度", speed]]) {
 			const option = choice(label, value);
-			assert.match(option.textContent, /官方文档/);
+			assert.match(option.textContent, label === "思考强度" ? /^None · 官方支持$/ : / · 官方文档$/);
 			assert.ok(!option.disabled);
 			panel.choose(panel.select(card, label), value);
 			await panel.settle();

@@ -856,7 +856,8 @@ function mount(boot) {
 			const options = [{ value: "original", label: preset ? "默认（" + modeLabel(preset) + "）" : "默认" }];
 			for (const { value, status } of modeInfo?.[field] || view.modeOptions[field].map(value => ({ value }))) {
 				if (suffix === "AccountSpeed" && value !== "fast") continue;
-				options.push({ value, label: [modeLabel(value), MODE_STATUS[status]].filter(Boolean).join(SEP),
+				const note = field === "effort" && status === "documented" ? "官方支持" : MODE_STATUS[status];
+				options.push({ value, label: [modeLabel(value), note].filter(Boolean).join(SEP),
 					disabled: !status || ["unsupported", "rejected", "toolConflict"].includes(status) });
 			}
 			rows.push(selectRow({ title, name: p.arg + suffix, options, fallback: selectedMode(p, suffix) }));

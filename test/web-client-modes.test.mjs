@@ -27,7 +27,9 @@ test("Grok 默认显示预设 Low，手动改档不改变默认项，切换模�
 	choose(panel, "思考强度", "high");
 	await panel.settle();
 	assert.equal(option(panel, "思考强度", "original").textContent, "默认（Low）");
-	assert.equal(panel.value(card, "思考强度"), "High · 官方文档");
+	assert.equal(panel.value(card, "思考强度"), "High · 官方支持");
+	assert.equal(option(panel, "思考强度", "high").textContent, "High · 官方支持");
+	assert.equal(option(panel, "响应速度", "fast").textContent, "Fast · 官方文档");
 	choose(panel, "思考强度", "original");
 	await panel.settle();
 	assert.equal(panel.value(card, "思考强度"), "默认（Low）");

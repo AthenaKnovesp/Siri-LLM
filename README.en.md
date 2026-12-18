@@ -16,7 +16,7 @@ Siri-LLM lets you choose separate models for Siri chat, image generation, writin
 
 Supported providers include Grok, Claude, GPT, Gemini, DeepSeek, and [custom providers](docs/USAGE.md#自定义服务商). Quantumult X (QX) also supports eligible ChatGPT accounts. **Model calls and tests may use plan allowances or incur charges.**
 
-> **Upgrading to 2.0.0** Update the subscription and its scripts together. If you sign in to ChatGPT on QX, also update the [OAuth backend snippet](Siri.LLM.oauth.quanx.conf) in your main configuration. Check the versions under **设置 → 诊断** (Settings → Diagnostics).
+> **Upgrading to 2.1.0** Update the subscription and its scripts together. If you sign in to ChatGPT on QX, also update the [OAuth backend snippet](Siri.LLM.oauth.quanx.conf) in your main configuration. Check the versions under **设置 → 诊断** (Settings → Diagnostics).
 
 ## Installation
 
@@ -44,25 +44,27 @@ The panel is in Chinese. The steps below include the labels you’ll see on scre
 
 1. Keep the remote rewrite. Add the matching [HTTP Backend snippet](Siri.LLM.oauth.quanx.conf) to your **main QX configuration** and enable the local backend at `127.0.0.1:9999`. If `[http_backend]` already exists, add only the script line. OpenAI domains need no MITM.
 2. In a GPT profile, select **ChatGPT 账号**. Open account management in Safari from the panel and tap **Continue with ChatGPT**. Enter credentials only on OpenAI’s official site. Return to the panel, refresh the accounts, select an account and model, then test, assign, and save.
-3. In 2.0 the backend handles sign-in, callbacks, and account management. Request and panel scripts [refresh tokens directly](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions) when needed. Routine renewal preserves conversations and test status. Re-test after granting access again.
+3. The backend handles sign-in, callbacks, and account management. Request and panel scripts [refresh tokens directly](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions) when needed. Routine renewal preserves conversations and test status. Re-test after granting access again.
 4. An explicit plan or app usage limit pauses new inference for that account. Open **管理账号** (Manage accounts), [check your usage](https://chatgpt.com/settings/usage), and tap **恢复使用** (Resume) when ready. The script never switches accounts or starts using an API key automatically.
 
 QX stores long-lived credentials in `$prefs`, which other scripts may be able to read. Check that you trust all QX scripts first. An API-key-only setup needs no local backend. [Detailed setup, permissions, and sign-out instructions (中文)](docs/USAGE.md#qx-登录-chatgpt)
 
 ## Screenshots
 
-These screenshots illustrate the existing interface. Labels and controls may differ in 2.0. The first image shows the Qianwen extension in iOS Settings. The others show sample data in a mobile browser emulator. Select an image to view it at full size.
+The first image shows the Qianwen extension in iOS Settings. The others show the Quantumult X panel with sample data in WebKit’s mobile view. Select an image to view it at full size.
+
+In this example, chat uses `gemini-3.5-flash-lite`. Writing and vision use `gpt-6.1-terra` with Low reasoning effort and Fast response speed. Image generation is off. The Models tab lists seven providers, including B.Ai, ChatGPT, Claude, DeepSeek, Gemini, Grok, and SCNet.
 
 | Qianwen on iOS | Overview | Models and tasks | Settings |
 | :---: | :---: | :---: | :---: |
-| [![Qianwen account name and feedback link in iOS Settings](docs/screenshots/ios-qianwen.jpg)](docs/screenshots/ios-qianwen.jpg) | [![Task models, feature switches, and request statistics](docs/screenshots/overview.png)](docs/screenshots/overview.png) | [![Six profiles and task assignments for chat, image generation, writing, and vision](docs/screenshots/models.png)](docs/screenshots/models.png) | [![Timeout, response length, account name, and log level](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
+| [![Qianwen account name and feedback link in iOS Settings](docs/screenshots/ios-qianwen.jpg)](docs/screenshots/ios-qianwen.jpg) | [![Task models and six successful requests averaging 1.4 seconds](docs/screenshots/overview.png)](docs/screenshots/overview.png) | [![Eight models across seven providers and their task assignments](docs/screenshots/models.png)](docs/screenshots/models.png) | [![General settings, maintenance, script versions, and model catalog diagnostics](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
 
 <details>
 <summary>View provider selection, model configuration, and prompts</summary>
 
-| Add a provider | Provider configuration | Prompts |
+| Add a provider | Model settings | Prompts |
 | :---: | :---: | :---: |
-| [![Built-in providers, API protocols, and popular services](docs/screenshots/add-provider.png)](docs/screenshots/add-provider.png) | [![ChatGPT account, model, reasoning effort, response speed, and test details](docs/screenshots/configure.png)](docs/screenshots/configure.png) | [![Built-in Siri chat prompt and the option to write a custom prompt](docs/screenshots/prompts.png)](docs/screenshots/prompts.png) |
+| [![Built-in providers, API protocols, and popular services](docs/screenshots/add-provider.png)](docs/screenshots/add-provider.png) | [![Reasoning effort, response speed, and connection test details for a ChatGPT model](docs/screenshots/configure.png)](docs/screenshots/configure.png) | [![Built-in Siri chat prompt and the option to write a custom prompt](docs/screenshots/prompts.png)](docs/screenshots/prompts.png) |
 
 </details>
 
@@ -103,7 +105,7 @@ ChatGPT can recognize drawing requests. Generating an image requires [a separate
 
 The official QX rewrite uses content hashes in the script URLs for requests, accounts, images, and the web panel. ChatGPT users must also check the backend snippet in the main configuration. Valid profiles, credentials, assignments, sign-ins, and images are preserved. Re-test any profile whose previous test can no longer be matched to its identity or parameters. [Upgrade and configuration security (中文)](docs/USAGE.md#配置来源与安全)
 
-This round used local simulations and offline samples. Device time limits, token rotation, search cards, writing output, image loading, and provider permissions still require verification. See the [verification report](docs/VERIFICATION-2.0.md), [QX device checklist](docs/QX-CHECKLIST.md), [API compatibility notes](docs/API-COMPATIBILITY.md), and [known limitations](docs/USAGE.md#已知限制).
+This round used local simulations and offline samples. Device time limits, token rotation, search cards, writing output, image loading, and provider permissions still require verification. See the [2.0 verification report](docs/VERIFICATION-2.0.md), [QX device checklist](docs/QX-CHECKLIST.md), [API compatibility notes](docs/API-COMPATIBILITY.md), and [known limitations](docs/USAGE.md#已知限制).
 
 ## Development and releases
 
