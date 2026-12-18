@@ -70,7 +70,7 @@ button.row{border:0;background:none;text-align:left}
 .row:is(.provider,.provider-group) .l1{font-size:15px}
 .provider-group .provider-account{font-size:12px;font-weight:400;color:var(--muted)}
 .provider-group .l1,.provider-group .l2,.provider .l1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pick>.grow,.hero .big,.hero .eyebrow{overflow-wrap:anywhere;white-space:normal}
+.pick>.grow,.hero .eyebrow{overflow-wrap:anywhere;white-space:normal}
 .provider-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:4px}
 .provider-meta .badge{margin-left:auto;padding-inline:8px}
 .provider-modes span{white-space:nowrap}
@@ -236,7 +236,7 @@ overflow:auto;overscroll-behavior:contain;padding:6px;border:1px solid var(--lin
 .hero .row{gap:8px;padding-block:9px;overflow-wrap:anywhere}
 .hero .row>.label{flex-basis:2em}
 .hero .chip{width:34px;height:34px}
-.hero .big{font-weight:600}
+.hero .big{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hero .provider-meta{margin-top:2px;font-size:12.5px;color:var(--muted)}
 .hero .badge{height:20px;padding-inline:6px;margin-left:0}
 .last-test{flex:1;min-width:0;text-align:right;font-size:13px}
@@ -407,9 +407,9 @@ input,textarea,.row input,.search{font-size:14px}
 }
 @supports (font:-apple-system-body){
 html{font:-apple-system-body}
-body,.row.pick,.row:is(.provider,.provider-group),.btn,.value,.link,.hero .big{font-size:1rem}
+body,.row.pick,.row:is(.provider,.provider-group),.btn,.value,.link{font-size:1rem}
 .card-head h2,.dialog h3,.sheet-head strong{font-size:1.08rem}
-.hint,.foot,.dialog p,.l2,.eyebrow,.log-title{font-size:.88rem}
+.hint,.foot,.dialog p,.l2,.eyebrow,.log-title,.hero .big{font-size:.88rem}
 input,textarea,select,.row input,.search{font-size:max(16px,1rem)}
 .dialog .actions{flex-wrap:wrap}
 .dialog .actions .btn{min-width:max-content}

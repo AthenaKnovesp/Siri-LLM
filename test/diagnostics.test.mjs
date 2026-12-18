@@ -115,6 +115,44 @@ test("保存中编辑同一字段、改回原值和新增字段都保留，下�
 const taskButton = (panel, task) => panel.row("任务分配", task).querySelector(".check-action");
 const taskResults = (panel, task) => panel.row("任务分配", task).findAll(el => el.hasClass("badge")).map(el => el.textContent);
 
+test("测试绘图只在详情显示上游列出的型号和错误号，不改写用户输入或再次生成", async t => {
+	const model = "minimax-h3-image";
+	const message = 'invalid params, unknown model "minimax-h3-image", must be one of MiniMax-H3-Image, MiniMax-H3-Image-Highspeed (2013)';
+	const panel = await openPanel({ args });
+	const calls = stubHttp(t, "post", (_, done) => done(null, { status: 400 }, JSON.stringify({ error: { type: "bad_request_error", message } })));
+	const card = "模型供应商";
+	panel.type(panel.input(card, "模型"), model);
+	panel.cardButton(card, "测试绘图").click();
+	await panel.settle();
+	assert.deepEqual(calls.map(call => JSON.parse(call.body).model), [model]);
+	assert.equal(panel.input(card, "模型").value, model);
+	const result = panel.section(card).querySelector(".result");
+	assert.equal(result.querySelector(".reply").textContent, "上游返回 400：无法识别该模型。请核对模型名称，大小写可能有误。");
+	assert.ok(result.querySelector("details").textContent.includes(message));
+	assert.doesNotMatch(JSON.stringify([...surge.store]), /MiniMax-H3-Image|unknown model/);
+});
+
+test("一键测试分开显示各任务的上游原因，兼容 HTTP、JSON 和流内错误", async t => {
+	const panel = await openPanel({ args });
+	const calls = stubHttp(t, "post", (_, done, n) => {
+		const error = { code: 9000 + n, message: "provider reason " + n };
+		if (n === 2) return done(null, { status: 200 }, "event: response.failed\ndata: " + JSON.stringify({ response: { error } }) + "\n\n");
+		done(null, { status: n === 1 ? 400 : 200 }, JSON.stringify({ error }));
+	});
+	panel.expand("任务分配");
+	panel.button("一键测试").click();
+	await panel.approveBatch();
+	await panel.settle();
+	assert.equal(calls.length, 5);
+	for (const [task, ids] of [["对话", [1, 2]], ["绘图", [3]], ["写作", [4]], ["识图", [5]]]) {
+		const detail = panel.row("任务分配", task).querySelector("details").textContent;
+		for (const i of ids) {
+			assert.ok(detail.includes("provider reason " + i), detail);
+			assert.ok(detail.includes(String(9000 + i)), detail);
+		}
+	}
+});
+
 test("绘图测试按用户超时和 55 秒中的较小值请求，缺少对话密钥或只配绘图时也适用", async t => {
 	surge.reset();
 	setInput();

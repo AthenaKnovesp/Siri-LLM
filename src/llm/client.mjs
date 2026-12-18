@@ -5,7 +5,7 @@ import { saveVerification } from "../models/model-cache.mjs";
 import { assessMode, hasImages, matchingVerification, modeContext, supportsVision, wireConfig } from "../models/mode-view.mjs";
 import { describeNow } from "../core/now.mjs";
 import { echoesCredentials, requestSecrets } from "../security/redact.mjs";
-import { UpstreamError, networkError, networkFailure, modeRejected, notJsonError, responseError } from "./errors.mjs";
+import { UpstreamError, addTestReason, networkError, networkFailure, modeRejected, notJsonError, responseError } from "./errors.mjs";
 import { buildRequest, isDashScopeChat } from "./request.mjs";
 import { extractReply, readReport, stripThinking } from "./response.mjs";
 import { parseStream } from "./stream.mjs";
@@ -79,7 +79,7 @@ export function parseResponse(status, body, contentType, secrets = [], mode, cha
 }
 
 /** 正式请求从脚本入口开始计时，独立试测从测试开始计时。 */
-export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeout, tools, now = new Date(), system = cfg.system, metrics = {}, trial = false, persistMode = true, deadline, context } = {}) {
+export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeout, tools, now = new Date(), system = cfg.system, metrics = {}, trial = false, testDetails = false, persistMode = true, deadline, context } = {}) {
 	const started = Date.now();
 	const chatgpt = cfg.authType === "chatgpt";
 	metrics.authType = chatgpt ? "chatgpt" : cfg.key ? "apikey" : "custom";
@@ -147,6 +147,11 @@ export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeou
 		delete metrics.status;
 		return reply;
 	} catch (error) {
+		if (testDetails && stage === "response") {
+			const inputs = messages.flatMap(message => message.parts.map(part => part.text ?? part.data));
+			if (cfg.image?.ok) inputs.push(...requestSecrets(cfg.image));
+			addTestReason(metrics, error, cfg, [...secrets, system, cfg.composePrompt, ...inputs]);
+		}
 		if (chatgpt) error = handleChatgptError(cfg, error, secrets);
 		if (error.streamRequired && isDashScopeChat(cfg)) {
 			error.message += "（百炼要求流式输出，请检查 stream 设置或换用支持非流式输出的模型。）";

@@ -49,7 +49,7 @@
 | [Gemini 原生](https://ai.google.dev/api/generate-content) | 首个候选以 `finishReason=STOP` 完成。忽略思考内容和签名。 | `usageMetadata` 中的 `promptTokenCount`、`candidatesTokenCount`、`thoughtsTokenCount`、`cachedContentTokenCount`、`serviceTier`。 |
 | [Claude Messages](https://platform.claude.com/docs/en/build-with-claude/streaming) | 必须收到 `message_stop`，工具块还要完整结束。检查 [`stop_reason`](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)，达到长度上限或上下文窗口上限时按截断处理。 | 输入量包含 `input_tokens`、`cache_creation_input_tokens` 和 `cache_read_input_tokens`，命中量只取[缓存读取量](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)。输出量取最终累计的 `output_tokens`。 |
 
-普通非流式 JSON 兼容省略结束原因的中转。明确的错误事件优先，截断和中断只能在允许显示部分正文的任务中保留已有文字，不能执行绘图、写入正常会话或通过测试。只返回思考内容、工具参数无效或缺少绘图描述均不能通过。用量只记录上游可靠的非负整数，零值保留，缺失值视为未知。上游原始错误只在内存中分类，对外提供受控中文提示、状态码和必要的已知字段。
+普通非流式 JSON 兼容省略结束原因的中转。明确的错误事件优先，截断和中断只能在允许显示部分正文的任务中保留已有文字，不能执行绘图、写入正常会话或通过测试。只返回思考内容、工具参数无效或缺少绘图描述均不能通过。用量只记录上游可靠的非负整数，零值保留，缺失值视为未知。Siri 和历史记录只使用本地生成的错误说明、状态码和必要的已知字段。面板的模型测试详情还可临时显示脱敏、限长后的上游错误码和原因，不写入本机记录。
 
 只有本次任务允许且实际请求声明的 `generate_image` 可以进入绘图流程，还需核对用户意图和非空描述。普通连接、追问检测、写作和识图请求不携带绘图工具。工具组合试测只检查工具参数。视觉测试使用内置色卡，视觉搜索卡片使用本地样例校验名称、特征和详情，避免为搜索额外请求模型。
 

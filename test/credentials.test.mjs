@@ -117,6 +117,54 @@ test("认证请求禁止自动跳转，嵌套请求体凭据不进入模型回�
 	assert.equal(requests[0].headers["X-Token"], "header-private-value");
 });
 
+test("测试详情只提供限长的上游原因，先过滤凭据、地址和测试内容，不保存到记录", async t => {
+	fresh();
+	const prompt = "private-question", system = "private-system";
+	const values = { ...custom, SystemPrompt: system, ImageProvider: custom.Provider, ImageModel: "draw" };
+	const message = ["region not enabled", key, "header-private-value", "https://host.test/?sig=private-link", prompt].join(" ");
+	const responses = [
+		JSON.stringify({ error: { code: "region_denied", message: message + " " + system + " body-private-value" }, request: "private-payload" }),
+		JSON.stringify({ error: { code: key, message }, debug: "private-debug" }),
+		JSON.stringify({ error: { message: "x".repeat(500) + key + "y".repeat(500) } }),
+		"<html>private-html</html>",
+		JSON.stringify({ error: { message: ["private-invalid"], code: { reason: "private-invalid" } } }),
+	];
+	stubHttp(t, "post", (_, done) => done(null, { status: 400 }, responses.shift()));
+	for (const action of ["test", "draw"]) {
+		const result = await api(action, { prompt, values });
+		assert.match(result.metrics.upstreamReason, /region not enabled/);
+		assert.doesNotMatch(JSON.stringify(result), /PrivateMarker|private-|host\.test/);
+		assert.doesNotMatch(JSON.stringify([...surge.store]), /region not enabled|region_denied/);
+	}
+	const long = await api("test", { prompt, values });
+	assert.ok(long.metrics.upstreamReason.endsWith("…"));
+	assert.doesNotMatch(long.metrics.upstreamReason, /Private/);
+	for (const action of ["test", "draw"]) assert.equal((await api(action, { prompt, values })).metrics.upstreamReason, undefined);
+});
+
+test("上游原因保留实际型号，过滤额外请求体、转义提示词、账号和请求报文", async t => {
+	fresh();
+	const values = { ...custom, Custom_abc_UserAgent: "private-agent", Custom_abc_Body: '{"model":"mixed-ID","metadata":{"user":"private-tenant"}}' };
+	const prompt = "private-line1\nprivate-line2";
+	let message;
+	stubHttp(t, "post", (_, done) => done(null, { status: 400 }, JSON.stringify({ error: { message } })));
+	for (const [reason, expected] of [
+		['unknown model "mixed-ID" for private-tenant, client private-agent', /mixed-ID/],
+		["rejected argument private-line1\\nprivate-line2", /rejected argument/],
+		["provided API key is incorrect: PrivateMarkerFirst-****-PrivateMarkerEnd (user@internal.test)", /API key/],
+		["request failed\nPOST /service HTTP/1.1\nHost: internal.test\nX-Data: private-header\n\nfield=private-data"],
+		['Failed parsing body: {\\"foo\\":\\"private-body\\"}'],
+		['["private-body"]'],
+	]) {
+		message = reason;
+		const result = await api("test", { values, prompt });
+		assert.equal(result.ok, false);
+		if (expected) assert.match(result.metrics.upstreamReason, expected);
+		else assert.equal(result.metrics.upstreamReason, undefined);
+		assert.doesNotMatch(JSON.stringify(result), /private-|PrivateMarker|internal\.test|HTTP\/1\.1/);
+	}
+});
+
 test("编辑供应商只影响本次连接和模型查询，非法编辑对象在发请求前被拒绝", async t => {
 	fresh({ ...relay, GrokKey: "grok-key", ChatEffort: "high" });
 	const get = stubHttp(t, "get", (_, done) => done(null, { status: 200 }, '{"data":[{"id":"m"}]}'));

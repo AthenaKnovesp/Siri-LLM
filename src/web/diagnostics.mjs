@@ -7,7 +7,7 @@ import { drawingModels, drawingArgs, savedIds } from "./view.mjs";
 import { testCapability } from "../models/capability.mjs";
 import { requestTimeout, resolveConfig, resolveImageConfig } from "../config/config.mjs";
 import { generateImage, imageBase64, inspectImage } from "../features/image.mjs";
-import { UpstreamError, failureText } from "../llm/index.mjs";
+import { UpstreamError, addTestReason, failureText } from "../llm/errors.mjs";
 import { loadArgs } from "../config/settings.mjs";
 import { readState, recordImageTest, recordTest } from "../core/state.mjs";
 import { testModel } from "../models/test-model.mjs";
@@ -88,7 +88,9 @@ async function testImage({ prompt, editingProvider, temporary }, args, cache) {
 		const info = inspectImage(bytes);
 		result = { ok: true, mime: info.mime, width: info.width, height: info.height, size: bytes.length, b64: imageBase64(bytes) };
 	} catch (error) {
-		result = { ok: false, error: error instanceof UpstreamError ? failureText(error, ...requestSecrets(image)) : "绘图测试失败，请检查本地设置。" };
+		const secrets = requestSecrets(image);
+		addTestReason(metrics, error, image, [...secrets, text]);
+		result = { ok: false, error: error instanceof UpstreamError ? failureText(error, ...secrets) : "绘图测试失败，请检查本地设置。" };
 	}
 	const ms = Date.now() - started;
 	if (manual) await textTest;

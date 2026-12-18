@@ -49,6 +49,7 @@ export function modeDiagnostics(m, image = false) {
 	const times = { inputMs: "请求解析", configMs: "配置", authMs: "授权", networkMs: "网络", parseMs: "回答解析", deliveryMs: "交付" };
 	lines.push(Object.entries(times).filter(([key]) => Number.isFinite(m[key])).map(([key, name]) => name + " " + m[key] + " ms").join(SEP));
 	if (m.stage) lines.push(["失败阶段 " + stages[m.stage], m.status && "HTTP " + m.status, reasons[m.category] || stages[m.category]].filter(Boolean).join(SEP));
+	if (m.upstreamReason) lines.push("上游原因" + SEP + m.upstreamReason);
 	if (m.context) lines.push("前文缺失" + SEP + context[m.context]);
 	if (m.storage) lines.push("本地存储异常" + SEP + storage[m.storage]);
 	if (m.imageCalls) lines.push("绘图用量" + SEP + tokens(m.imageUsage));

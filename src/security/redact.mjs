@@ -67,3 +67,26 @@ export function safeError(text, ...secrets) {
 		.replace(/((?:auth(?:orization)?|api[-_ ]?key|(?:access[-_]?|refresh[-_]?|id[-_]?)?token|password|credential|secret|cookie|signature|prompt|content|input|text|\u5bc6\u94a5)["']?\s*[:=\uff1a]\s*).*/gi, "$1[已隐藏]")
 		.replace(/\b(?:sk-|xai-|AIza)[\w-]{8,}/g, "[已隐藏]");
 }
+
+/** 测试报错可能引用额外参数或 JSON 转义后的输入。顶层 model 已在面板展示。 */
+export function safeTestReason(text, cfg, secrets) {
+	const hidden = new Set(secrets.filter(Boolean));
+	if (cfg.userAgent) hidden.add(cfg.userAgent);
+	function collect(value) {
+		if (value && typeof value === "object") {
+			for (const item of Object.values(value)) collect(item);
+		} else if (typeof value === "string" && value) hidden.add(value);
+	}
+	for (const [name, value] of Object.entries(cfg.body ?? {})) if (name !== "model") collect(value);
+	for (const value of [...hidden]) {
+		if (/["\\\x00-\x1f]/.test(value)) hidden.add(JSON.stringify(value).slice(1, -1));
+		if (/[\r\n]/.test(value)) {
+			for (const line of value.split(/[\r\n]+/)) if (line.trim()) hidden.add(line.trim());
+		}
+	}
+	const longestFirst = [...hidden].sort((a, b) => b.length - a.length);
+	const clean = safeError(text, ...longestFirst)
+		.replace(/\S+/g, word => /\*{3}|@[^@]+\./.test(word) ? "[已隐藏]" : word)
+		.replace(/[\s\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+/g, " ").trim();
+	return clean.length > 512 ? clean.slice(0, 512) + "…" : clean;
+}

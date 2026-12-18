@@ -1,6 +1,6 @@
-import { safeError } from "../security/redact.mjs";
+import { safeError, safeTestReason } from "../security/redact.mjs";
 
-/** message 只放本机生成的说明。上游内容仅在分类时读取。 */
+/** message 只放本机生成的说明，供分类、Siri 和历史记录使用。 */
 export class UpstreamError extends Error {
 	constructor(message, status, param) {
 		super(message);
@@ -56,6 +56,17 @@ const IMAGE = /image|vision|multimodal|multi-modal|\u56fe/i;
 export const imageRejected = error => error instanceof UpstreamError && [400, 415, 422].includes(error.status) && IMAGE.test(error.message);
 
 export const failureText = (error, ...secrets) => safeError(error?.message ?? error, ...secrets);
+
+// 原因不挂在异常对象上，避免随日志或历史记录序列化。只有测试结果会读取它。
+const testReasons = new WeakMap();
+const RAW_PAYLOAD = /^\s*[<{]|^\s*\[\s*\\*["']|\{\s*\\*["']|\bHTTP\/\d|data:image\//i;
+
+export function addTestReason(metrics, error, cfg, secrets) {
+	const reason = testReasons.get(error);
+	if (!reason) return;
+	const text = safeTestReason(reason, cfg, secrets);
+	if (text) metrics.upstreamReason = text;
+}
 
 /** 宿主异常可能包含请求地址、原始报文或凭据，不直接交给用户。 */
 export function networkFailure(error) {
@@ -137,6 +148,10 @@ function classify(status, body, brief = false) {
 	const explanation = reason(status, code, message, param, rejected);
 	if (brief) return explanation;
 	const error = new UpstreamError((status ? "上游返回 " + status : "上游报错") + "：" + explanation, status, param);
+	// 只取简短的错误说明和错误码。超长原文不能在脱敏前截断，避免留下半截密钥。
+	const label = Number.isSafeInteger(id) || /^[\w.-]{1,64}$/.test(code) ? String(id) : "";
+	const description = message && text.length <= 4096 && !RAW_PAYLOAD.test(message) ? message : "";
+	if (label || description) testReasons.set(error, [label, description].filter(Boolean).join(" · "));
 	if (Object.hasOwn(ACCOUNT_ERRORS, code) || REVOKED.test(code) || code === "model_not_found") error.code = code;
 	error.parameterRejected = !!(rejected && param && param !== "other" && (!status || [400, 422].includes(status)));
 	if (STREAM_REQUIRED.test(message)) error.streamRequired = true;

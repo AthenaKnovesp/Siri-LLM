@@ -12,7 +12,7 @@ const SEARCH_SAMPLE = "名称：色卡\n特征：纯红色\n\n正方形。";
 
 /** 每次仅检测用户选中的能力。工具测试只检查调用参数，绝不执行绘图。 */
 async function check(cfg, capability, timeout, metrics, persistMode) {
-	const ask = (messages, options) => callModel(cfg, messages, { timeout, metrics, persistMode, trial: capability === "tools", ...options });
+	const ask = (messages, options) => callModel(cfg, messages, { timeout, metrics, persistMode, trial: capability === "tools", testDetails: true, ...options });
 	if (capability === "tools") {
 		const reply = await ask([say("user", "请调用 generate_image 画一只小企鹅。")], { tools: [IMAGE_TOOL], system: "请按要求调用绘图工具。" });
 		const call = reply.toolCalls.find(item => item.name === IMAGE_TOOL.name);

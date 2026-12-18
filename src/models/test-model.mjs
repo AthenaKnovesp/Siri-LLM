@@ -20,7 +20,7 @@ export async function testModel(cfg, { text = PING, timeout = cfg.timeout, persi
 	const sent = cfg.thirdParty && cfg.speed ? wireConfig(cfg, modeContext(cfg)) : cfg;
 	const base = { provider: cfg.provider, model: cfg.model, configId: configId(cfg), connectionId: configId(sent, { connectionOnly: true }), metrics };
 	try {
-		const result = await callModel(cfg, [{ role: "user", parts: [{ type: "text", text }] }], { timeout, metrics, trial: true, persistMode });
+		const result = await callModel(cfg, [{ role: "user", parts: [{ type: "text", text }] }], { timeout, metrics, trial: true, testDetails: true, persistMode });
 		const reply = result.text.trim();
 		const ms = Date.now() - started;
 		if (!reply) return { ...base, ok: false, ms, error: "模型没有返回内容。" };

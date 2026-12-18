@@ -11,6 +11,7 @@ const { Storage } = await import("../src/core/deps.mjs");
 const { initialize } = await import("../src/security/migrate.mjs");
 const { authorizeChatgpt } = await import("../src/llm/chatgpt.mjs");
 const { callModel, configId } = await import("../src/llm/index.mjs");
+const { testModel } = await import("../src/models/test-model.mjs");
 const { getCatalog } = await import("../src/models/models.mjs");
 const { accountList, accountScope, oauthStatus } = await import("../src/security/chatgpt.mjs");
 
@@ -396,6 +397,21 @@ test("QX 拦截模型回显的所有当前登录凭据，诊断只返回受控�
 		await assert.rejects(callModel(config(), [], { metrics }), /认证信息/);
 		assert.ok(!JSON.stringify([accountList(), metrics]).includes(token));
 	}
+});
+
+test("QX 仅在模型测试详情显示上游原因，过滤实际登录令牌", async t => {
+	qx.reset();
+	store({});
+	const tokens = [account.accessToken, account.refreshToken, account.idToken, account.secret];
+	const message = "Model is restricted " + tokens.join(" ");
+	t.mock.method($task, "fetch", async () => result({ error: { message } }, 403));
+	const cfg = config();
+	const test = await testModel(cfg);
+	assert.match(test.metrics.upstreamReason, /Model is restricted/);
+	for (const token of tokens) assert.ok(!JSON.stringify(test).includes(token));
+	const metrics = {};
+	await assert.rejects(callModel(cfg, [], { metrics }), /403/);
+	assert.equal(metrics.upstreamReason, undefined);
 });
 
 test("QX 面板忽略损坏记录，账号标签和授权范围不得直接回显原始信息", () => {

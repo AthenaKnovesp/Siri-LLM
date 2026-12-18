@@ -146,10 +146,17 @@ test("设置页各卡片表头统一高度，维护按钮保留 44px 触控区",
 	assert.match(STYLE, /\.link\.cleanup\{min-height:44px/);
 });
 
-test("设置列表截断长名称，选择器和概览支持换行、动态字体及安全区", () => {
+test("概览任务模型名单行省略，跟随系统字号，档位和错误仍可换行", () => {
+	assert.match(STYLE, /\.hero \.big\{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/);
+	assert.match(STYLE, /@supports \(font:-apple-system-body\)[\s\S]*\.hero \.big\{font-size:\.88rem\}/);
+	assert.match(STYLE, /\.hero \.eyebrow\{overflow-wrap:anywhere;white-space:normal/);
+	assert.match(STYLE, /\.err\{[^}]*overflow-wrap:anywhere/);
+});
+
+test("设置列表截断长名称，选择器支持换行，保留动态字体及安全区", () => {
 	assert.match(STYLE, /\.provider-group \.provider-account\{font-size:12px;font-weight:400;color:var\(--muted\)/);
 	assert.match(STYLE, /\.provider \.l1\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
-	assert.match(STYLE, /\.pick>\.grow,\.hero \.big,\.hero \.eyebrow\{overflow-wrap:anywhere;white-space:normal/);
+	assert.match(STYLE, /\.pick>\.grow[^{]*\{overflow-wrap:anywhere;white-space:normal/);
 	assert.match(STYLE, /@supports \(font:-apple-system-body\)[\s\S]*font-size:max\(16px,1rem\)/);
 	assert.match(STYLE, /\.mask\.center\{[^}]+safe-area-inset-top[^}]+safe-area-inset-bottom/);
 	assert.match(STYLE, /\.provider-meta\{display:flex;align-items:center;flex-wrap:wrap/);
